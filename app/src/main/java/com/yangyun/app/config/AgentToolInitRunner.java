@@ -21,7 +21,7 @@ public class AgentToolInitRunner implements CommandLineRunner {
 
     @Override
     public void run(String @NonNull ... args) throws Exception {
-        // 1. 全局注册所有可用工具
+        // 1. 全局注册所有可用动态工具
         bindManager.registerTool(new ToolMeta(
                 "queryWeather",
                 "根据城市名称查询当日天气",
@@ -34,29 +34,20 @@ public class AgentToolInitRunner implements CommandLineRunner {
                 )
         ));
 
-        bindManager.registerTool(new ToolMeta(
-                "queryOrder",
-                "根据订单号查询订单状态",
-                Map.of(
-                        "type", "object",
-                        "properties", Map.of("orderNo", Map.of("type", "string", "description", "订单号")),
-                        "required", List.of("orderNo")
-                )
-        ));
+//        bindManager.registerTool(new ToolMeta(
+//                "queryOrder",
+//                "根据订单号查询物流状态",
+//                Map.of(
+//                        "type", "object",
+//                        "properties", Map.of("orderNo", Map.of("type", "string")),
+//                        "required", List.of("orderNo")
+//                )
+//        ));
 
-        bindManager.registerTool(new ToolMeta(
-                "queryLogistics",
-                "根据订单号查询物流信息",
-                Map.of(
-                        "type", "object",
-                        "properties", Map.of("orderNo", Map.of("type", "string", "description", "订单号")),
-                        "required", List.of("orderNo")
-                )
-        ));
-
-        // 2. 绑定 Agent → 工具集
+        // 2. 绑定：ChatAgent（BeanName=chatAgentAgent）绑定两个工具
         bindManager.bindAgentTools("chatAgentAgent", Set.of("queryWeather", "queryOrder"));
-        bindManager.bindAgentTools("weatherAgentAgent", Set.of("queryWeather"));
-        bindManager.bindAgentTools("orderAgentAgent", Set.of("queryOrder", "queryLogistics"));
+
+        // 其他Agent单独绑定示例
+        // bindManager.bindAgentTools("routerAgentAgent", Set.of("queryOrder"));
     }
 }

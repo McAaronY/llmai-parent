@@ -1,12 +1,12 @@
 package com.yangyun.app.dto;
 
-import java.util.List;
-
 public record RouteResult(
-        List<IntentTask> tasks,
-        String summary
+        String intent,
+        Double confidence,
+        String targetAgent,
+        String toolHint
 ) {
-    public RouteResult(List<IntentTask> tasks) {
-        this(tasks, tasks.size() + "个意图");
+    public RouteResult(String intent, Double confidence, String targetAgent) {
+        this(intent, confidence, targetAgent, "none");
     }
 }

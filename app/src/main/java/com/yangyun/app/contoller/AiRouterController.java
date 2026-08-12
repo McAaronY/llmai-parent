@@ -37,8 +37,8 @@ public class AiRouterController {
     }
 
     @GetMapping("/ai/chat")
-    @Operation(summary = "智能多意图对话",
-               description = "用户查询先经过意图识别（可能包含多个意图），路由到多个Agent并行处理，最后合并结果")
+    @Operation(summary = "智能对话（意图识别 + 处理）",
+               description = "用户查询先经过意图识别Agent，再路由到对应处理Agent")
     public AgentRouterService.RouterResponse chat(@RequestParam("query") String query) {
         return routerService.routeAndProcess(query);
     }
