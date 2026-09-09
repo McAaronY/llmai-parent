@@ -1,0 +1,20 @@
+[Unit]
+Description=llmai-app Service Hub (Spring Boot)
+After=network-online.target mysql.service redis.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 按服务器实际 JDK 路径修改（要求 Java 21+）
+ExecStart=/usr/lib/jvm/java-21-openjdk/bin/java -Xms256m -Xmx512m -jar /opt/llmai/llmai-app.jar
+# 工作目录：应用从这里加载同目录 .env（spring.config.import=optional:file:.env[.properties]）
+WorkingDirectory=/opt/llmai
+Environment=SPRING_PROFILES_ACTIVE=prod
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=143
+# 低配服务器建议（对应迁移规格：1C1G 收紧连接池）
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
