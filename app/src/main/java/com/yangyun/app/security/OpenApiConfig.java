@@ -5,8 +5,32 @@ import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
+import org.springdoc.core.models.GroupedOpenApi;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * Swagger UI / OpenAPI 文档封装。
+ *
+ * <p>整体说明：</p>
+ * <ul>
+ *   <li>全局 {@link OpenAPIDefinition} 定义标题/版本/全局 {@code bearerAuth} 安全要求；</li>
+ *   <li>{@link #adminApi()} 把 <b>Redis 系统监控</b>（{@code /api/admin/redis/**}）和
+ *       <b>Bot 后台管理</b>（{@code /api/bot/admin/**}）连同 {@code /api/admin/**}
+ *       统一收口到一个 {@code "admin"} Swagger 分组，Swagger UI 顶部下拉里只看到一个
+ *       "后台管理"分组；</li>
+ *   <li>{@link #publicApi()} 收录剩余公开/业务接口（认证、文件、Webhook、系统信息等），作为默认
+ *       分组，避免被误打到 admin 组里。</li>
+ * </ul>
+ *
+ * <p>对应 Controller 上的 {@code @Tag(name=...)} 在 Swagger UI 中
+ * 会作为该分组（"后台管理"）下的二级标签展示：
+ * {@code Redis 系统监控} / {@code Bot 后台管理} / {@code 通用管理员工具}。</p>
+ *
+ * <p>分组描述（{@code description}）由 springdoc 的 {@code springdoc.group-configs}
+ * 配置提供（见 {@code application.yml}），避免在代码层调用 2.8.x
+ * {@code Builder} 上未提供的 {@code description(String)} API。</p>
+ */
 @Configuration
 @OpenAPIDefinition(
         info = @Info(title = "LLM AI API", version = "1.0", description = "LLM AI Agent 服务接口"),
@@ -19,4 +43,36 @@ import org.springframework.context.annotation.Configuration;
         scheme = "bearer"
 )
 public class OpenApiConfig {
+
+    /**
+     * 后台管理分组：把 Redis 系统监控 + Bot 后台管理 + 管理员通用接口（数据库/Shell）
+     * 全部聚合到 Swagger UI 的 "后台管理" 分组下。
+     */
+    @Bean
+    public GroupedOpenApi adminApi() {
+        return GroupedOpenApi.builder()
+                .group("admin")
+                .displayName("后台管理")
+                .pathsToMatch(
+                        "/admin/**",
+                        "/api/admin/**",
+                        "/api/bot/admin/**"
+                )
+                .build();
+    }
+
+    /**
+     * 默认分组：除后台管理之外的公开/业务接口。
+     */
+    @Bean
+    public GroupedOpenApi publicApi() {
+        return GroupedOpenApi.builder()
+                .group("public")
+                .displayName("公开接口")
+                .pathsToExclude(
+                        "/api/admin/**",
+                        "/api/bot/admin/**"
+                )
+                .build();
+    }
 }

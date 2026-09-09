@@ -15,15 +15,17 @@ public class SecurityUtils {
         if (auth == null || !(auth.getPrincipal() instanceof Jwt jwt)) {
             return "anonymous";
         }
-        return jwt.getSubject();
+        Object userId = jwt.getClaims().get("user_id");
+        return userId == null ? jwt.getSubject() : userId.toString();
     }
 
-    public static String getCurrentUserEmail() {
+    /** 当前登录用户名（token 的 sub 与 username claim）。 */
+    public static String getCurrentUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof Jwt jwt)) {
             return "anonymous";
         }
-        return jwt.getClaimAsString("email");
+        return jwt.getClaimAsString("username");
     }
 
     public static Map<String, Object> getCurrentUserClaims() {
