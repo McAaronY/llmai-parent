@@ -1,0 +1,73 @@
+# llmai-parent
+
+> AGENT + BOT + BLOG + Bot 多模块 Java 项目，基于 Spring Boot 4.1 + JDK 21 + MyBatis-Plus + MCP
+
+## 快速开始
+
+```bash
+# 1. 安装依赖 + 编译
+mvn -pl app -am compile
+
+# 2. 启动（dev 环境用本地 docker-compose MySQL/Redis）
+mvn -pl app spring-boot:run
+
+# 3. 访问 Swagger
+open http://localhost:8081/swagger-ui.html
+```
+
+## 模块结构
+
+```
+llmai-parent/
+├── llmai-annotation    # 自定义注解（@Agent / @AgentTool）
+├── llmai-common        # 公共：JWT / DB / Web 响应规范
+├── llmai-auth          # 第三方授权（GitHub/Gitee OAuth2）
+├── llmai-bot           # Telegram Bot 集成
+├── llmai-git           # Git 操作（JGit）
+├── llmai-file          # 文件管理
+├── llmai-agent         # ⭐ AI 业务栈：Agent 编排、LLM 客户端、MCP 集成
+└── app                 # ⭐ 启动入口 + Web 层（Controller / 配置）
+```
+
+## 文档索引
+
+| 文档 | 说明 |
+|---|---|
+| [AGENTS.md](./AGENTS.md) | **项目开发规范**（强制阅读）：响应规范、安全配置、Swagger 分组等 |
+| [docs/devolper.md](./docs/devolper.md) | 技术架构与依赖选型 |
+| [docs/llmai-agent.md](./docs/llmai-agent.md) | llmai-agent 模块设计 |
+| [docs/llmai-bot.md](./docs/llmai-bot.md) | llmai-bot 模块设计 |
+| [docs/DEPLOY.md](./docs/DEPLOY.md) | 部署指南 |
+| [docs/TROUBLESHOOTING_BUILD_ERRORS.md](./docs/TROUBLESHOOTING_BUILD_ERRORS.md) | 编译错误排查 |
+| [docs/MCP_ARCHITECTURE.md](./docs/MCP_ARCHITECTURE.md) | **🆕 MCP 架构图与数据流向** |
+| [docs/README_MCP.md](./docs/README_MCP.md) | **🆕 MCP 接入指南**（3 分钟上手 + 配置 + 调优 + FAQ）|
+
+## MCP 接入速览
+
+本项目支持 **Model Context Protocol (MCP)** 接入，让 Agent 能调用外部工具服务（行情、地图、文件等）。已内置支持：
+- fuyao-a-share（A 股行情）
+- fuyao-a-share-index（指数行情）
+- fuyao-fund（基金净值）
+- fuyao-meta（市场概况）
+
+**3 分钟接入**：
+```bash
+export FUYAO_API_KEY=<你的 fuyao key>
+mvn -pl app spring-boot:run
+```
+
+详见 [docs/README_MCP.md](./docs/README_MCP.md)。
+
+## 开发规范
+
+> **必读 [AGENTS.md](./AGENTS.md)** —— 接口响应结构、安全配置、Swagger 分组等强制规范。
+
+核心要点：
+1. 所有 HTTP 接口返回 `Result<T>`（`code` / `message` / `data` 三段式）
+2. 业务错误 HTTP 状态恒为 200，错误码由 `code` 字段表达
+3. 业务异常抛 `BusinessException`，由 `GlobalExceptionHandler` 统一处理
+4. 不要在 Controller 里 `try/catch` 后手动 `return Resp.err(...)`
+
+## License
+
+Internal use only.
