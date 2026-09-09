@@ -1,0 +1,176 @@
+package com.yangyun.llmai.common.db;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+/**
+ * 数据库 Schema 初始化（对应 Go internal/database/database.go）。
+ *
+ * <p>启动时同步执行：幂等建表 → 兼容旧库补 role 列 → bots.token 唯一索引 →
+ * 种子数据（默认管理员 xiaoyang/admin）。在 Web 容器接受请求前完成，消除竞态。</p>
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class SchemaInitializer {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final PasswordEncoder passwordEncoder;
+
+    @jakarta.annotation.PostConstruct
+    public void init() {
+        try {
+            createTables();
+            ensureRoleColumn();
+            ensurePasswordVersionColumn();
+            ensureBotsTokenUniqueIndex();
+            seedAdmin();
+            log.info("数据库 Schema 初始化完成");
+        } catch (Exception e) {
+            log.error("数据库初始化失败，应用退出", e);
+            throw new IllegalStateException("数据库初始化失败：" + e.getMessage(), e);
+        }
+    }
+
+    private void createTables() {
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS t_users (
+                    user_id       BIGINT PRIMARY KEY,
+                    username      VARCHAR(100),
+                    chat_id       BIGINT,
+                    token         TEXT,
+                    first_message DATETIME NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id       BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    username VARCHAR(100),
+                    password VARCHAR(100),
+                    role     VARCHAR(20) NOT NULL DEFAULT 'user'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS bots (
+                    id     BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    token  TEXT,
+                    active INT NOT NULL DEFAULT 1
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS user_message (
+                    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    token        TEXT,
+                    user_id      BIGINT NOT NULL,
+                    message_id   BIGINT NOT NULL,
+                    video_id     BIGINT NULL,
+                    file_name    TEXT,
+                    message_type VARCHAR(32),
+                    content      TEXT,
+                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 日志预留表（当前仅建表未使用，保留占位）
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS logs (
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    bot_token  TEXT,
+                    type       VARCHAR(50),
+                    content    TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 博客文章表（blogs）：用户可发布、编辑、删除自己的文章
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS blogs (
+                    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    author_id    BIGINT NOT NULL,
+                    title        VARCHAR(255) NOT NULL,
+                    summary      TEXT,
+                    content_md   MEDIUMTEXT NOT NULL,
+                    status       VARCHAR(20) NOT NULL DEFAULT 'draft',
+                    view_count   INT NOT NULL DEFAULT 0,
+                    tags         VARCHAR(500),
+                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    published_at DATETIME NULL,
+                    INDEX idx_blogs_author (author_id),
+                    INDEX idx_blogs_status_published (status, published_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 博客评论表（blog_comments）：任意登录用户可对博客发表评论
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS blog_comments (
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    blog_id    BIGINT NOT NULL,
+                    author_id  BIGINT NOT NULL,
+                    content    TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_blog_comments_blog (blog_id),
+                    INDEX idx_blog_comments_author (author_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+    }
+
+    /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */
+    private void ensureRoleColumn() {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'users'
+                  AND COLUMN_NAME = 'role'
+                """, Integer.class);
+        if (count == null || count == 0) {
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'");
+            log.info("已为 users 表补充 role 列");
+        }
+    }
+
+    /**
+     * 兼容旧库：users 表无 password_version 列则补列（默认 0）。
+     * 用于让"修改密码后旧 JWT 失效"功能平滑上线。
+     */
+    private void ensurePasswordVersionColumn() {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'users'
+                  AND COLUMN_NAME = 'password_version'
+                """, Integer.class);
+        if (count == null || count == 0) {
+            jdbcTemplate.execute(
+                    "ALTER TABLE users ADD COLUMN password_version INT NOT NULL DEFAULT 0");
+            // 老用户历史密码都没"变更过"，显式置 0 以匹配未来新签发的 token claim
+            jdbcTemplate.execute("UPDATE users SET password_version = 0 WHERE password_version IS NULL");
+            log.info("已为 users 表补充 password_version 列");
+        }
+    }
+
+    /** 迁移规格 15.2：给 bots.token 加唯一索引，保证 upsert 幂等。 */
+    private void ensureBotsTokenUniqueIndex() {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'bots'
+                  AND INDEX_NAME = 'uk_bots_token'
+                """, Integer.class);
+        if (count == null || count == 0) {
+            jdbcTemplate.execute("ALTER TABLE bots ADD UNIQUE KEY uk_bots_token (token(255))");
+            log.info("已为 bots.token 创建唯一索引");
+        }
+    }
+
+    /** 种子数据：users 表为空时插入默认管理员 xiaoyang / admin。 */
+    private void seedAdmin() {
+        Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
+        if (total != null && total == 0) {
+            jdbcTemplate.update(
+                    "INSERT INTO users(username, password, role) VALUES (?, ?, 'admin')",
+                    "xiaoyang", passwordEncoder.encode("admin"));
+            log.info("已插入默认管理员 xiaoyang");
+        }
+    }
+}
