@@ -1,0 +1,363 @@
+package com.yangyun.llmai.ai.runtime;
+
+import com.yangyun.llmai.ai.agent.Agent;
+import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.agent.IntentRouter;
+import com.yangyun.llmai.ai.client.LlmChatClient;
+import com.yangyun.llmai.ai.client.model.ChatMessage;
+import com.yangyun.llmai.ai.dto.LlmResult;
+import com.yangyun.llmai.ai.dto.PendingToolCall;
+import com.yangyun.llmai.ai.dto.RouteResult;
+import com.yangyun.llmai.ai.dto.TokenUsage;
+import com.yangyun.llmai.ai.memory.AgentMemoryService;
+import com.yangyun.llmai.ai.memory.SemanticMemoryService;
+import com.yangyun.llmai.ai.session.ConversationSession;
+import com.yangyun.llmai.ai.session.ConversationSessionStore;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * AI 对话服务：完整流程编排。
+ *
+ * <pre>
+ * 用户提问题 → 意图识别(IntentRouter) → Agent调用(AgentRegistry+LlmChatClient)
+ *            → 工具调用(ToolFactory, 异步/同步) → 输出用户
+ *                                  ↘ 语义记忆(SemanticMemoryService) 按 sessionId 追踪
+ * </pre>
+ *
+ * <p>FRONTEND 工具支持：当 LLM 调用的工具声明为 executor=FRONTEND 时，
+ * 后端把会话中间态存入 {@link ConversationSessionStore}，返回
+ * (sessionId, pendingToolCalls) 给前端；前端把工具执行结果通过
+ * {@link #resume(String, String, String)} 回喂，后端恢复推理并继续。</p>
+ *
+ * <p><b>两套 sessionId 的区别</b>：</p>
+ * <ul>
+ *   <li>{@code sessionId} —— 工具循环被中断时的「暂停态」会话（Redis，默认 5 分钟 TTL），
+ *       只在前端需要回喂工具结果时出现</li>
+ *   <li>{@code memorySessionId} —— 语义记忆 / 异常记录归属的会话（见 docs/LLM_Memory.md 需求5），
+ *       每次对话都会返回，前端带上它就能持续同一会话的语义记忆</li>
+ * </ul>
+ */
+@Service
+@Slf4j
+public class AiConversationService {
+
+    private final IntentRouter intentRouter;
+    private final AgentRegistry agentRegistry;
+    private final LlmChatClient chatClient;
+    private final ConversationSessionStore sessionStore;
+    private final SemanticMemoryService semanticMemoryService;
+
+    public AiConversationService(IntentRouter intentRouter,
+                                 AgentRegistry agentRegistry,
+                                 LlmChatClient chatClient,
+                                 ConversationSessionStore sessionStore,
+                                 SemanticMemoryService semanticMemoryService) {
+        this.intentRouter = intentRouter;
+        this.agentRegistry = agentRegistry;
+        this.chatClient = chatClient;
+        this.sessionStore = sessionStore;
+        this.semanticMemoryService = semanticMemoryService;
+    }
+
+    /**
+     * 完整对话入口（新会话、不指定 sessionId）。
+     *
+     * <p>不传 sessionId 时落到默认会话（与重构前「按 Agent 单线记忆」的行为一致），
+     * 想要隔离多个并行会话就调用 {@link #ask(String, String)} 并回传返回的 memorySessionId。</p>
+     */
+    public ConversationAnswer ask(String userQuery) {
+        return ask(userQuery, null);
+    }
+
+    /**
+     * 完整对话入口。
+     *
+     * @param userQuery 用户问题
+     * @param sessionId 语义记忆会话 ID；空 = 默认会话
+     * @return 意图识别结果 + 最终回答 + 累计 token 用量 + 实际命中的模型 + 语义记忆会话 ID
+     */
+    public ConversationAnswer ask(String userQuery, String sessionId) {
+        String memorySessionId = normalizeSession(sessionId);
+        log.info("========== 用户提问 (session={}): {} ==========", memorySessionId, userQuery);
+
+        // 1. 意图识别
+        List<RouteResult> routes = intentRouter.recognize(userQuery);
+
+        // 收集本次 ask 内所有的 LLM 调用统计
+        StringBuilder answer = new StringBuilder();
+        List<LlmCall> calls = new ArrayList<>();
+        List<PendingToolCall> pending = new ArrayList<>();
+        TokenUsage totalUsage = TokenUsage.EMPTY;
+        String primaryModel = null;
+        String pauseSessionId = null; // 出现 FRONTEND 工具时才生成
+
+        // 0) 意图识别本身的调用（最优先调，按调用顺序作为 calls[0]）
+        if (!routes.isEmpty()) {
+            RouteResult first = routes.get(0);
+            if (first.model() != null) {
+                calls.add(new LlmCall("__intent_router__",
+                        LlmResult.of("", first.model(), first.usage())));
+                totalUsage = totalUsage.add(first.usage());
+            }
+        }
+
+        // 2~4. 按意图逐个调用 Agent（含工具调用循环）
+        for (RouteResult route : routes) {
+            AgentDispatch dispatch = dispatch(userQuery, route, memorySessionId);
+            if (!dispatch.text.isBlank()) {
+                if (!answer.isEmpty()) {
+                    answer.append("\n");
+                }
+                answer.append(dispatch.text);
+            }
+            if (dispatch.result != null) {
+                if (primaryModel == null) {
+                    primaryModel = dispatch.result.model();
+                }
+                totalUsage = totalUsage.add(dispatch.result.usage());
+                // 收集本 Agent 遇到的前端待执行工具
+                if (dispatch.result.hasPendingToolCalls()) {
+                    pending.addAll(dispatch.result.pendingToolCalls());
+                }
+                calls.add(new LlmCall(route.targetAgent(), dispatch.result));
+
+                // 第一个被 FRONTEND 工具中断的 Agent: 创建 session
+                if (dispatch.result.isPaused() && pauseSessionId == null) {
+                    pauseSessionId = persistSession(route.targetAgent(), userQuery, dispatch.result, memorySessionId);
+                }
+            }
+        }
+
+        String finalAnswer = answer.isEmpty()
+                ? "抱歉，我暂时无法处理您的问题，请换个方式描述。"
+                : answer.toString();
+
+        if (!pending.isEmpty()) {
+            String pendingHint = "\n\n⏸️ 检测到需要前端执行的工具调用（共 " + pending.size()
+                    + " 个，会话 sessionId=" + pauseSessionId + "），请按 pendingToolCalls 执行后回传结果。";
+            finalAnswer = finalAnswer.isBlank() ? pendingHint.trim() : finalAnswer + pendingHint;
+        } else if (pauseSessionId != null) {
+            // 链路意外产生了 sessionId 但没 pending：清理掉避免污染 Redis
+            sessionStore.delete(pauseSessionId);
+            pauseSessionId = null;
+        }
+
+        log.info("========== 输出用户: {} ==========", finalAnswer);
+        log.info("📊 本次 LLM 统计: session={} model={} totalUsage={} calls={} pending={} 暂停会话={}",
+                memorySessionId, primaryModel, totalUsage, calls.size(), pending.size(), pauseSessionId);
+        return new ConversationAnswer(routes, finalAnswer, primaryModel, totalUsage, calls,
+                pending, pauseSessionId, memorySessionId);
+    }
+
+    /**
+     * 恢复会话：把前端执行 FRONTEND 工具的结果回喂 LLM，继续推理直到拿到最终回答。
+     *
+     * <p>调用流程：</p>
+     * <ol>
+     *   <li>从 {@link ConversationSessionStore} 取出 session</li>
+     *   <li>把前端结果作为 {@code tool} role 消息，按 toolCallId 顺序追加进 messages</li>
+     *   <li>从上次中断的轮次继续 LLM 工具循环</li>
+     *   <li>若又遇到 FRONTEND 工具，更新 session 后返回 pendingToolCalls</li>
+     *   <li>若到达终态（最终文本），删除 session，返回最终答案</li>
+     * </ol>
+     *
+     * @param sessionId    会话 ID
+     * @param toolCallId   前端执行的工具调用 ID
+     * @param toolResult   工具执行结果（字符串，将作为 tool 角色消息体回传）
+     * @return 继续推理后的 ConversationAnswer
+     */
+    public ConversationAnswer resume(String sessionId, String toolCallId, String toolResult) {
+        ConversationSession session = sessionStore.loadAndTouch(sessionId,
+                        ConversationSessionStore.DEFAULT_TTL_SECONDS)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在或已过期: " + sessionId));
+
+        Agent agent = agentRegistry.get(session.getAgentName())
+                .orElseThrow(() -> new IllegalStateException(
+                        "会话对应的 Agent 已不存在: " + session.getAgentName()));
+
+        String memorySessionId = normalizeSession(session.getMemorySessionId());
+
+        // 追加前端回传的工具结果（按 toolCallId 关联）
+        List<ChatMessage> messages = new ArrayList<>(session.getMessages());
+        messages.add(new ChatMessage("tool", toolResult, toolCallId));
+
+        log.info("🔄 恢复会话: sessionId={}, agent={}, memorySession={}, 已回喂 toolCallId={}, 携带 token={}",
+                sessionId, agent.getName(), memorySessionId, toolCallId, session.getCarriedUsage());
+
+        try {
+            LlmResult result = chatClient.continueToolLoop(
+                    agent,
+                    session.getConfig(),
+                    messages,
+                    session.getLlmTools(),
+                    session.getCarriedUsage(),
+                    session.getLastModel(),
+                    session.getNextRound(),
+                    memorySessionId,
+                    session.getOriginalUserQuery());
+
+            // pending 已包含本次前端结果，要从 pending 列表里清除这一条
+            List<PendingToolCall> stillPending = new ArrayList<>(result.pendingToolCalls().stream()
+                    .filter(p -> !p.id().equals(toolCallId))
+                    .toList());
+
+            String sessionIdNext = null;
+            if (result.isPaused() && !stillPending.isEmpty()) {
+                // 又遇到 FRONTEND 工具，更新 session
+                sessionIdNext = updateSession(session, result);
+            } else {
+                // 到达终态：清理 session
+                sessionStore.delete(sessionId);
+            }
+
+            String hint = stillPending.isEmpty() ? ""
+                    : "\n\n⏸️ 检测到需要前端执行的工具调用（共 " + stillPending.size()
+                            + " 个，会话 sessionId=" + sessionIdNext + "），请按 pendingToolCalls 执行后回传结果。";
+
+            List<LlmCall> calls = List.of(new LlmCall(agent.getName(), result));
+            return new ConversationAnswer(
+                    List.of(),
+                    result.text().isBlank() ? hint.trim() : result.text() + hint,
+                    result.model(),
+                    result.usage(),
+                    calls,
+                    stillPending,
+                    sessionIdNext,
+                    memorySessionId
+            );
+        } catch (Exception e) {
+            // 失败时清理 session，避免污染；并把这次失败落成语义记忆的异常记录
+            sessionStore.delete(sessionId);
+            semanticMemoryService.markException(memorySessionId, agent.getName(),
+                    "恢复会话(" + sessionId + ")", describe(e));
+            throw new RuntimeException("恢复会话失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 主动放弃会话（前端取消 / 报错重置） */
+    public void discardSession(String sessionId) {
+        sessionStore.delete(sessionId);
+        log.info("🗑️ 主动放弃会话: {}", sessionId);
+    }
+
+    // ==================== 内部 ====================
+
+    private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId) {
+        String target = route.targetAgent();
+        Agent agent = agentRegistry.get(target).orElse(null);
+
+        if (agent == null) {
+            log.warn("意图指向的 Agent 不存在: {}，尝试默认 Agent", target);
+            agent = agentRegistry.get(IntentRouter.DEFAULT_AGENT).orElse(null);
+            if (agent == null) {
+                semanticMemoryService.markException(memorySessionId, target,
+                        "路由分发", "系统未配置可用的处理智能体");
+                return new AgentDispatch("系统未配置可用的处理智能体，请联系管理员。", null);
+            }
+        }
+
+        try {
+            LlmResult result = chatClient.runWithToolsResult(agent, userQuery, memorySessionId);
+            return new AgentDispatch(result.text(), result);
+        } catch (Exception e) {
+            log.error("Agent[{}] 处理失败", target, e);
+            // 需求：异常也要进记忆实体（异常记录 + 语义状态推到「异常」）
+            semanticMemoryService.markException(memorySessionId, target, "Agent 调用", describe(e));
+            return new AgentDispatch("处理失败：" + e.getMessage(), null);
+        }
+    }
+
+    /** 首次中断：把 LlmResult 的 pauseState 落 Redis */
+    private String persistSession(String agentName, String userQuery, LlmResult result, String memorySessionId) {
+        String sessionId = UUID.randomUUID().toString();
+        LlmResult.PauseState ps = result.pauseState();
+        ConversationSession session = new ConversationSession(
+                sessionId,
+                agentName,
+                ps.config(),
+                ps.messages(),
+                ps.llmTools(),
+                ps.usedTools(),
+                result.pendingToolCalls(),
+                ps.carriedUsage(),
+                ps.lastModel(),
+                ps.nextRound(),
+                ps.originalUserQuery() == null ? userQuery : ps.originalUserQuery(),
+                memorySessionId
+        );
+        sessionStore.save(session, ConversationSessionStore.DEFAULT_TTL_SECONDS);
+        log.info("💾 持久化会话: sessionId={}, agent={}, memorySession={}, pending={}, TTL={}s",
+                sessionId, agentName, memorySessionId, result.pendingToolCalls().size(),
+                ConversationSessionStore.DEFAULT_TTL_SECONDS);
+        return sessionId;
+    }
+
+    /** 再次中断：覆盖已有 session，pendingToolCalls 用最新一批 */
+    private String updateSession(ConversationSession old, LlmResult result) {
+        LlmResult.PauseState ps = result.pauseState();
+        ConversationSession updated = new ConversationSession(
+                old.getSessionId(),
+                old.getAgentName(),
+                ps.config(),
+                ps.messages(),
+                ps.llmTools(),
+                ps.usedTools(),
+                result.pendingToolCalls(),
+                ps.carriedUsage(),
+                ps.lastModel(),
+                ps.nextRound(),
+                old.getOriginalUserQuery(),
+                old.getMemorySessionId()
+        );
+        sessionStore.save(updated, ConversationSessionStore.DEFAULT_TTL_SECONDS);
+        return old.getSessionId();
+    }
+
+    /** sessionId 归一：空 → 默认会话 */
+    private static String normalizeSession(String sessionId) {
+        return sessionId == null || sessionId.isBlank()
+                ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId.trim();
+    }
+
+    private static String describe(Exception e) {
+        return e.getClass().getSimpleName() + ": " + (e.getMessage() == null ? "unknown" : e.getMessage());
+    }
+
+    /**
+     * @param intents         意图识别结果列表（每条已带 model / usage）
+     * @param answer          最终输出给用户的回答
+     * @param model           本次 ask 主要命中的模型（取第一个成功的 Agent 调用）
+     * @param usage           本次 ask 全部 LLM 调用的累计 token（含意图识别 + 各 Agent 多轮工具调用）
+     * @param calls           本次 ask 内的 LLM 调用明细（按调用顺序）
+     * @param pendingToolCalls 本次 ask 内需要前端执行的工具调用列表（executor=FRONTEND）
+     * @param sessionId       本次 ask 创建/恢复的「工具暂停」会话 ID；前端回喂 FRONTEND 工具结果时使用
+     * @param memorySessionId 本次对话的语义记忆会话 ID（需求5）；下次提问带上它即可延续语义记忆
+     */
+    public record ConversationAnswer(
+            List<RouteResult> intents,
+            String answer,
+            String model,
+            TokenUsage usage,
+            List<LlmCall> calls,
+            List<PendingToolCall> pendingToolCalls,
+            String sessionId,
+            String memorySessionId
+    ) {
+        /** 兼容旧调用方：仅 (intents, answer)，其余字段为 null / empty */
+        public ConversationAnswer(List<RouteResult> intents, String answer) {
+            this(intents, answer, null, TokenUsage.EMPTY, List.of(), List.of(), null,
+                    AgentMemoryService.DEFAULT_SESSION_ID);
+        }
+    }
+
+    /** 本次 ask 内的一次 LLM 调用明细 */
+    public record LlmCall(String targetAgent, LlmResult result) {}
+
+    /** 内部：dispatch 一次返回的封装（含文本 + LLM 调用结果） */
+    private record AgentDispatch(String text, LlmResult result) {}
+}
