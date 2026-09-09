@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.yangyun</groupId>
+        <artifactId>llmai-parent</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>llmai-bot</artifactId>
+    <name>llmai-bot</name>
+    <description>Telegram Bot 业务：Bot 注册表、Telegram 客户端、Webhook 分发、禁言/私聊、游戏、AI 管家、Redis 热数据</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-common</artifactId>
+        </dependency>
+
+        <!-- AI 管家：委托 llmai-agent 的意图路由 + Agent 对话能力 -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-agent</artifactId>
+        </dependency>
+
+        <!-- 热数据迁入 Redis：活跃 Bot 集合 / 用户缓存 / 游戏会话 / 禁言 TTL / 限流 / 排行榜 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!-- TelegramClient 使用 JDK HttpClient，BotService 序列化用 Jackson -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <version>1.18.42</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>
