@@ -1,0 +1,34 @@
+### llmai-agent
+1. 主要有一个意图识别的agent(主要用于收集系统的开发好的agent,发送给大模型进行决策)
+2. 需要有一个建造者模式,新建agent,主要包含agent的系统提示词以及当前agent关联的functionCall,mcp,以及rag 相关元数据配置
+3. 新的agent可以通过配置为难进行新建,可以通过http请求进行创建
+4. 根据@AgentTools 注解收集functionCall的信息,形成一个function 工厂
+,也可以通过http进行function新建,一起收集到工厂中,function通过agent进
+进行区分,由于function的进行基本都是可以进行分开的,所以当程序成大模型收集
+到function的描述,可以进行异步执行,但是用个别任务需要同步执行,这个也需要考虑进去
+5. 现在llmai-agent模块有点乱了,而且部分代码以及注释了,需要重新进行设计
+  1. 配置文件加载不需要修改
+  2. @Agent现在是挂在Agent接口上的,这种方式不好,扩展性差,应该通过链式新建进行处理
+  3. OpenAiApiClient 需要重构,需要支持http可以撤换,现在jdk的模式已经实现,需要再实现一个okhttp模式
+  4. tools 现在的实现过于复杂,需要优化,需要通过反射,在llam返回的json通过字符串进行调用就可以,需要支持返回值,返回值支持支付串和pojo
+  5. memory 已按 docs/LLM_Memory.md 重构为「滑动窗口历史 + 语义记忆」双轨：
+    1. 存储实体 MemoryRecord（agentName + 历史记录 + 语义记录 + 异常记录），按 (sessionId, agentName) 唯一定位，
+       落在 MemoryStore（默认内存 InMemoryMemoryStore；llm.memory-store=redis 时走 RedisMemoryStore）
+    2. 提问前先判断是否已有语义记忆（SemanticMemoryService.prepareForQuestion），有则「语义记忆 + 用户需求」一起提交给大模型
+    3. 大模型按协议在回复末尾回带 <semantic_memory>{...}</semantic_memory>，后端剥掉标签、替换语义记忆（SemanticMemoryCodec）
+    4. 当轮没总结时由 SemanticMemorySummarizer 异步再发一次 LLM 请求补写（独立线程池，不拖慢响应）
+    5. 任务状态：开始 → 处理中/异常 → 已完成/未完成（TaskStatus），异常同时落 MemoryExceptionRecord
+    6. 配置见 llm.semantic-memory.*，查询接口在 app 的 MemoryController（Swagger 分组「AI 记忆」）
+7. Skills 技能加载模块（llmai-agent/.../ai/skill）：按官方 Agent Skills 协议加载 SKILL.md
+  1. 一个技能 = 一个目录（SKILL.md + scripts/references/assets），frontmatter 支持
+     name/description/license/version/compatibility/allowed-tools/metadata
+  2. 渐进式披露三层：<available_skills> 目录进 system 提示词 → load_skill 取正文 →
+     read_skill_file 取附属文件；也可 auto-load 直接把正文前置
+  3. 对外暴露可配：catalog（Claude 官方做法）/ tool-per-skill（OpenAI function calling 风格）/ both
+  4. 来源可插拔：DirectorySkillSource（文件系统）+ ClasspathSkillSource（classpath/jar），
+     实现 SkillSource 即可接数据库、Git、HTTP 仓库
+  5. 技能工具走 ToolFactory 统一执行链路（sync=true），与 @AgentTool / MCP 工具同一条路
+  6. 配置 llm.skills.*，管理接口 SkillAdminController（/api/admin/skills/**，Swagger 分组「AI 技能管理」）
+  7. 详见 docs/llmai-skills.md
+
+ 
