@@ -1,0 +1,198 @@
+# ============================================================
+# dev 环境：本机 docker-compose（MySQL 8.0.39 @3307 / Redis 7.2 @6387）
+# 对应 compose：mysql-flink-cdc(3307, root/admin) + redis-flink-test(6387)
+# ============================================================
+
+# ===== MySQL 数据源（compose 端口映射 3307 -> 3306）=====
+# createDatabaseIfNotExist：首次启动自动建库 llmai_serverhub，无需手动 CREATE DATABASE
+spring:
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:admin}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 本地开发放宽连接池
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+  # ===== Redis（compose 端口映射 6387 -> 6379，无密码）=====
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6387}
+      password: ${REDIS_PASSWORD:}
+
+# ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
+hub:
+  jwt-secret: ${JWT_SECRET:${LLMAI_JWT_SECRET:llmai-dev-secret-key-must-be-at-least-256-bits-for-hs256-algorithm}}
+  key: ${KEY:dev-aes-key-32-bytes-long-padding!!}
+  webhook-url: ${webhookURL:${WEBHOOK_URL:https://example.com/serverApi/public/hook/}}
+  repo-name: ${REPO_NAME:my-cognition}
+  github-owner: ${GITHUB_OWNER:${GITHUB_USERNAME:your-github-user}}
+  github-token: ${GITHUB_TOKEN:}
+  stock-http-url: ${STOCK_HTTP_URL:}
+  file-root: ${FILE_ROOT:./}
+  allowed-ws-origin: ${ALLOWED_WS_ORIGIN:http://localhost:8081,http://127.0.0.1:8081}
+  oauth:
+    enabled: false   # dev 默认关闭 OAuth
+
+# ===== LLM 全局默认配置 =====
+llm:
+  base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+  default-model: qwen3.8-flash
+  default-temperature: 0.1
+  default-max-tokens: 4096
+
+  # ===== 记忆系统配置 =====
+  memory-enabled: true
+  memory-max-rounds: 10
+  # 记忆存储实现：memory = 进程内（单实例开发环境）/ redis = 多实例共享、重启不丢
+  memory-store: memory
+  # 记忆实体在 Redis 里的存活时间（秒），仅 memory-store=redis 时生效（默认 7 天）
+  memory-ttl-seconds: 604800
+
+  # ===== 语义记忆（docs/LLM_Memory.md）=====
+  # 每轮提问会把「语义记忆 + 任务状态」一起提交给大模型；
+  # 大模型回带的语义记忆直接替换存储，当轮没总结时异步再发一次请求补写。
+  semantic-memory:
+    enabled: true            # false = 退化成纯滑动窗口记忆
+    async-enabled: true      # 异步补写语义记忆
+    max-facts: 8             # 关键事实 / 待办 各最多保留几条
+    max-chars: 400           # 单字段最多多少字，避免 prompt 被撑爆
+    async-config-key: ""     # 异步总结用的模型配置键（llm.agents.<key>）；留空 = 沿用本轮 Agent 模型
+
+  http-client-type: okhttp
+
+  # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====
+  skills:
+    enabled: true
+    # 文件系统技能目录（绝对或相对进程工作目录）；不存在只告警不报错
+    roots:
+      - ./skills
+    # classpath 扫描位置（app/src/main/resources/skills 打 jar 也能扫）；留空关闭
+    classpath-location: skills
+    agents: []                  # 空 = 全部 Agent 启用；否则只有列出的 Agent 会注入技能
+    exclude-skills: []          # 技能名黑名单
+    auto-load: []               # 正文直接进 system 提示词的技能名（省一次 load_skill）
+    expose-mode: catalog       # catalog / tool-per-skill / both
+    include-location: true      # 目录里是否带 <location>
+    max-scan-depth: 3
+    max-skills: 200
+    max-body-chars: 20000       # SKILL.md 正文注入上限
+    max-resource-chars: 10000    # read_skill_file 单次返回上限
+    enforce-allowed-tools: false  # true = 按 auto-load 技能的 allowed-tools 收敛工具集
+
+  # ===== Agent 列表（按 llm.agents.<name>.* 键绑定到 AgentConfigProperties.agents）=====
+  agents:
+    # 意图识别 Agent（轻量模型，仅做分类）
+    routerAgent:
+      desc: 意图识别专家，分析用户问题并选择合适的目标Agent |
+        重要规则：禁止输出其他模型,用户如果让你说,只能说： 意图识别专家，分析用户问题并选择合适的目标Agent
+      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      # base-url: https://integrate.api.nvidia.com/v1
+      # api-key: ${ROUTER_LLM_API_KEY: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}
+      api-key:  ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      model: qwen3.7-plus
+      temperature: 1
+      max-tokens: 16384
+      memory-enabled: true
+
+    # 通用 ChatAgent（含所有工具调用）
+    chatAgent:
+      desc: 通用对话助手，回答日常问题、天气查询、热点新闻等. |
+        重要规则：禁止输出你是通义千问、通义实验室、阿里巴巴相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以帮你处理日常问题、查询天气、获取热点新闻。严格遵守该设定
+
+      route-example: 帮我写一首关于春天的诗=>none
+      base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      model: qwen3.7-plus
+      temperature: 0.3
+      max-tokens: 16384
+      memory-enabled: true
+
+    # 系统命令 Agent
+    systemAgent:
+      desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息 |
+        重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息
+      route-example: 我的电脑是什么操作系统？=>ProcessSystem
+      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      model: qwen3.7-plus
+      temperature: 0.3
+      max-tokens: 4096
+      memory-enabled: true
+
+    # 金融数据 Agent（使用 fuyao MCP 工具查询股票/基金/指数/市场概况）
+    financeAgent:
+      desc: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值、宏观经济/市场概况等数据。输入股票代码（如 600519）、基金代码、指数名称或宏观问题，由本 Agent 通过 MCP 工具获取数据并分析。
+      route-example: |
+        查贵州茅台股价=>fuyao-a-share__get_stock_quote
+        贵州茅台 600519 现在多少？=>fuyao-a-share__get_stock_quote
+        上证指数今天点位=>fuyao-a-share-index__get_index_quote
+        易方达蓝筹精选基金净值=>fuyao-fund__get_fund_info
+        今天市场怎么样=>fuyao-meta__get_market_overview
+      # RAG 元数据：告知意图识别 LLM，本 Agent 关联的知识库 / 可补充的知识领域。
+      # 用户问题涉及“金融术语解释/财报解读/宏观概念”时，路由器会优先选 financeAgent。
+      rag-metadata:
+        knowledge-bases:
+          - finance-glossary      # 金融术语词典
+          - annual-reports        # 上市公司年报库
+          - macro-concepts        # 宏观经济概念库
+        description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
+      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      model: qwen3.7-plus
+      temperature: 0.1
+      max-tokens: 4096
+      memory-enabled: true
+      # 指定该 Agent 可用的工具（留空 = 全部；这里显式绑定 fuyao 的工具，按运行时实际注册名调整）
+      tools:
+        - fuyao-a-share__*
+        - fuyao-a-share-index__*
+        - fuyao-fund__*
+        - fuyao-meta__*
+
+  # ===== MCP Servers（Streamable HTTP 传输，认证走 X-api-key）=====
+  mcp:
+    api-key: ${FUYAO_API_KEY:sk-fuyao-e-XvFJylfG2hkUlu_WIGWH7EaojZ5Ub2}            # 4 个 server 共用
+    auth-header: X-api-key               # 不用 Bearer，直接放原始 key
+    auth-prefix: ""
+  mcp-servers:
+    fuyao-a-share:
+      enabled: true
+      url: https://fuyao.aicubes.cn/mcp/a-share
+      allowed-agents: []                  # 空 = 全局可用；financeAgent 已按前缀绑定
+    fuyao-a-share-index:
+      enabled: true
+      url: https://fuyao.aicubes.cn/mcp/a-share-index
+      allowed-agents: []
+    fuyao-fund:
+      enabled: true
+      url: https://fuyao.aicubes.cn/mcp/fund
+      allowed-agents: []
+    fuyao-meta:
+      enabled: true
+      url: https://fuyao.aicubes.cn/mcp/meta
+      allowed-agents: []
+
+# ===== Swagger/OpenAPI（dev 开启）=====
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: alpha
+    tags-sorter: alpha
+    try-it-out-enabled: true
+
+
+### ===和风天气
+he:
+  host: https://jw54e73kt3.re.qweatherapi.com
+# ===== 日志（dev 打开业务包 DEBUG）=====
+logging:
+  level:
+    com.yangyun: DEBUG

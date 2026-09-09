@@ -1,0 +1,114 @@
+# ============================================================
+# prod 环境：MySQL / Redis 外部独立部署（架构文档），全部由 .env 提供
+# 启动方式：SPRING_PROFILES_ACTIVE=prod java -jar app.jar（同目录放 .env）
+# 任何必填项缺失将直接启动失败（fail fast）
+# ============================================================
+
+# ===== MySQL 数据源 =====
+spring:
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:3306}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 低配服务器（1C1G）：收紧连接池
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+
+  # ===== Redis =====
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+# ===== 服务中枢环境变量（迁移规格 §3）=====
+hub:
+  jwt-secret: ${JWT_SECRET:${LLMAI_JWT_SECRET}}
+  key: ${KEY}
+  webhook-url: ${webhookURL:${WEBHOOK_URL}}
+  repo-name: ${REPO_NAME}
+  github-owner: ${GITHUB_OWNER:${GITHUB_USERNAME}}
+  github-token: ${GITHUB_TOKEN}
+  stock-http-url: ${STOCK_HTTP_URL:}
+  file-root: ${FILE_ROOT:./}
+  allowed-ws-origin: ${ALLOWED_WS_ORIGIN:}
+
+# ===== LLM 配置（密钥一律走环境变量）=====
+llm:
+  base-url: ${LLM_BASE_URL:https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1}
+  api-key: ${LLM_API_KEY}
+  default-model: ${LLM_MODEL:qwen3.8-max}
+  default-temperature: 0.1
+  default-max-tokens: 4096
+  memory-enabled: true
+  memory-max-rounds: 10
+  # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
+  memory-store: ${LLM_MEMORY_STORE:redis}
+  memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS:604800}
+  # 语义记忆（docs/LLM_Memory.md）：语义记录 + 任务状态 + 异步补写
+  semantic-memory:
+    enabled: ${LLM_SEMANTIC_MEMORY_ENABLED:true}
+    async-enabled: ${LLM_SEMANTIC_MEMORY_ASYNC:true}
+    max-facts: 8
+    max-chars: 400
+    async-config-key: ${LLM_SEMANTIC_MEMORY_KEY:}
+
+  # ===== Skills（技能，详见 docs/llmai-skills.md）=====
+  skills:
+    enabled: ${LLM_SKILLS_ENABLED:true}
+    # 生产环境把技能目录放在部署包外，改文档只需 reload，不用重新发版
+    roots:
+      - ${LLM_SKILLS_ROOT:./skills}
+    classpath-location: skills
+    agents: []
+    exclude-skills: []
+    auto-load: []
+    expose-mode: ${LLM_SKILLS_EXPOSE_MODE:catalog}
+    include-location: false      # 生产不外泄服务器文件路径
+    max-scan-depth: 3
+    max-skills: 100
+    max-body-chars: 12000
+    max-resource-chars: 8000
+    enforce-allowed-tools: false
+
+  # ===== Agent 列表 =====
+  agents:
+    routerAgent:
+      base-url: ${ROUTER_LLM_BASE_URL:https://integrate.api.nvidia.com/v1}
+      api-key: ${ROUTER_LLM_API_KEY}
+      model: ${ROUTER_LLM_MODEL:nvidia/nemotron-3-super-120b-a12b}
+      temperature: 1
+      max-tokens: 16384
+      memory-enabled: true
+
+    chatAgent:
+      base-url: ${CHAT_LLM_BASE_URL:${LLM_BASE_URL:https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1}}
+      api-key: ${CHAT_LLM_API_KEY}
+      model: ${CHAT_LLM_MODEL:qwen3.8-max}
+      temperature: 0.3
+      max-tokens: 4096
+      memory-enabled: true
+
+    # 系统命令 Agent
+    systemAgent:
+      desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息
+      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      model: qwen3.8-max
+      temperature: 0.3
+      max-tokens: 4096
+      memory-enabled: true
+
+# ===== Swagger/OpenAPI（生产关闭）=====
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+# ===== 日志（prod 仅 INFO）=====
+logging:
+  level:
+    root: INFO
