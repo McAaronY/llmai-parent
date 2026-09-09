@@ -26,6 +26,32 @@
             <version>3.0.0</version>
         </dependency>
 
+        <!-- ===== 内部模块：web 层依赖的全部业务模块 ===== -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-auth</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-bot</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-git</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-file</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-agent</artifactId>
+        </dependency>
+
         <!-- Spring Security + OAuth2 Resource Server -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -36,23 +62,11 @@
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
         </dependency>
 
-        <!-- JJWT for local token generation -->
+        <!-- JJWT（SecurityConfig 构建 HS256 SecretKey 用） -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
-            <version>0.12.6</version>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-impl</artifactId>
-            <version>0.12.6</version>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-jackson</artifactId>
-            <version>0.12.6</version>
-            <scope>runtime</scope>
+            <version>${jjwt.version}</version>
         </dependency>
 
         <!-- SpringDoc OpenAPI (Swagger UI) -->
@@ -75,18 +89,60 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- ===== 架构文档要求的依赖（docs/devolper.md）===== -->
+        <!-- 实时通信：Spring Boot WebSocket -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
+        <!-- 参数校验：JSR-380 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 缓存：Redis（外部独立部署） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!-- ORM：MyBatis-Plus -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+        </dependency>
+
+        <!-- 数据库驱动：MySQL -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- 系统监控：OSHI（对应 Go gopsutil） -->
+        <dependency>
+            <groupId>com.github.oshi</groupId>
+            <artifactId>oshi-core</artifactId>
+        </dependency>
+
+        <!-- ===== Micrometer + Prometheus（暴露 /actuator/prometheus，供 MCP 工具调用埋点） ===== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+
         <!-- 内部注解包 -->
         <dependency>
             <groupId>com.yangyun</groupId>
             <artifactId>llmai-annotation</artifactId>
         </dependency>
 
-        <!-- APT处理器，scope=provided 只编译期生效 -->
-        <dependency>
-            <groupId>com.yangyun</groupId>
-            <artifactId>llmai-processor</artifactId>
-            <scope>provided</scope>
-        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -103,7 +159,7 @@
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
-            <version>1.18.30</version>
+            <version>1.18.42</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>
@@ -113,6 +169,16 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <!-- 未继承 spring-boot-starter-parent，必须显式声明版本（否则 Maven 会取仓库里最新的 4.2.0-M 里程碑版）；
+                     同时必须显式绑定 repackage 才会打出可执行 fat jar -->
+                <version>${spring.boot.version}</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <!-- 绑定APT处理器，编译自动生成Impl代码 -->
             <plugin>
@@ -126,13 +192,9 @@
                     <parameters>true</parameters>
                     <annotationProcessorPaths>
                         <path>
-                            <groupId>com.yangyun</groupId>
-                            <artifactId>llmai-processor</artifactId>
-                        </path>
-                        <path>
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
-                            <version>1.18.30</version>
+                            <version>1.18.42</version>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
