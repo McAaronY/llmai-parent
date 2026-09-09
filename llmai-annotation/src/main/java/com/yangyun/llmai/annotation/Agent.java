@@ -21,4 +21,6 @@ public @interface Agent {
     int maxTokens() default -1;
 
     boolean memoryEnabled() default true;
+
+    String desc() default "";
 }
