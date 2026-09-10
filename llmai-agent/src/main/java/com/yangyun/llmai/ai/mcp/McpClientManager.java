@@ -29,14 +29,18 @@ import java.util.concurrent.TimeUnit;
  * <p>使用 {@link HttpClientStreamableHttpTransport}（对应 MCP Streamable HTTP
  *    传输，协议版本 {@code 2025-06-18}）。</p>
  *
- * <p>3 个关键调优（详见 {@link #connect} 第 2 步）：</p>
+ * <p>4 个关键调优（详见 {@link #connect} 第 2 步）：</p>
  * <ul>
  *   <li><b>endpoint(baseUri)</b>：SDK 默认 endpoint="/mcp"，拼接后会丢掉 URL 里的子路径，
  *       导致 reconnect 阶段 GET 到错误的 301 重定向页面。把 endpoint 设成与 baseUri
  *       完全相同的绝对 URL 后，resolveUri 会原样返回，POST/GET 都打到完整子路径。</li>
  *   <li><b>openConnectionOnStartup(false)</b>：fuyao 服务端不接受 SSE 长连接，
  *       主动 GET 会被返回 405 + JSON 错误。关掉后只在明确需要时升级。</li>
- *   <li><b>supportedProtocolVersions(...)</b>：优先用 2025-06-18 协商，避免回退旧版。</li>
+ *   <li><b>supportedProtocolVersions(...)</b>：注意 SDK 实际拿 list 的<b>最后一个</b>元素
+ *       作为 initialize 请求的协议版本，所以把 2024-11-05 放最后（保持原行为）。</li>
+ *   <li><b>{@link SseTolerantTransport}</b>：包一层传输，把 fuyao 不支持 SSE 通道引起的
+ *       {@code McpTransportException: Invalid SSE response. Status code: 405 ...} 只打一行
+ *       日志然后跳过，不再让 SDK 打印 "Handling exception" + 几十行 reactor 堆栈。</li>
  * </ul>
  *
  * <ul>
@@ -61,6 +65,8 @@ public class McpClientManager {
 
     /** serverName -> 已连接客户端 */
     private final Map<String, McpSyncClient> clients = new ConcurrentHashMap<>();
+    /** serverName -> 传输包装（用于统计被跳过的 SSE 异常次数） */
+    private final Map<String, SseTolerantTransport> transports = new ConcurrentHashMap<>();
     /** 注册到 ToolFactory 的工具名（serverName__toolName）集合，用于反注册 */
     private final Map<String, Set<String>> serverTools = new ConcurrentHashMap<>();
     /** 工具名 -> 远端真实工具名（去掉 serverName 前缀） */
@@ -113,6 +119,7 @@ public class McpClientManager {
             }
         });
         clients.clear();
+        transports.clear();
         serverTools.clear();
         fullToRemoteName.clear();
     }
@@ -138,31 +145,10 @@ public class McpClientManager {
         properties.getMcpServers().keySet().forEach(this::reload);
     }
 
-    /**
-     * 判断 initialize 抛出的异常是否"可忽略"——即只是 SSE reconnect 通道失败，
-     * 而非真正的协议握手失败。
-     *
-     * <p>fuyao 服务端典型表现：POST 响应是 200 + JSON-RPC，但 SDK 内部 trigger 了一个
-     *    GET 请求重连 SSE，服务端返回 405 + JSON，第一行 {@code {"id":"..."}}
-     *    被 SDK 当作非法 SSE 帧抛出 "Invalid SSE response. Status code: 405 Line: {...}"。</p>
-     */
-    private static boolean isIgnorableSseReconnectError(Throwable t) {
-        Throwable cur = t;
-        // 沿 cause 链往下找
-        for (int i = 0; i < 8 && cur != null; i++, cur = cur.getCause()) {
-            String msg = cur.getMessage();
-            if (msg == null) continue;
-            // 典型错误特征
-            if (msg.contains("Invalid SSE response") || msg.contains("SSE protocol is Unsupported")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** 断开指定 server，移除其所有工具 */
     public synchronized void disconnect(String serverName) {
         McpSyncClient old = clients.remove(serverName);
+        transports.remove(serverName);
         if (old != null) {
             try {
                 old.close();
@@ -211,9 +197,9 @@ public class McpClientManager {
             String authPrefix = (cfg.getAuthPrefix() != null)
                     ? cfg.getAuthPrefix() : auth.getAuthPrefix();
 
-            // 2. 构造 Streamable HTTP 传输（协议版本 2025-06-18）。
+            // 2. 构造 Streamable HTTP 传输 + SSE 容错包装。
             //
-            //    关键调优点 3 个：
+            //    关键调优点 a/b/c 在 builder，d 是再包一层传输装饰器：
             //    a) .endpoint(cfg.getUrl()) —— SDK builder 默认 endpoint = "/mcp"，
             //       与 baseUri = "https://fuyao.aicubes.cn/mcp/a-share" 用 URI.resolve() 拼接后
             //       会变成 "https://fuyao.aicubes.cn/mcp"（子路径 /a-share 被丢掉），
@@ -224,9 +210,10 @@ public class McpClientManager {
             //    b) .openConnectionOnStartup(false) —— 不主动 GET SSE 长连接，
             //       fuyao 服务端不接受 SSE，GET 会被返回 405 + JSON 错误。
             //       关掉后 SDK 只在服务端明确说要用 SSE 时才升级通道。
-            //    c) .supportedProtocolVersions(...) —— 优先协商 2025-06-18（fuyao 支持），
-            //       避免回退到旧协议握手失败。
-            HttpClientStreamableHttpTransport transport =
+            //    c) .supportedProtocolVersions(...) —— 注意 SDK 取 list 的【最后一个】元素
+            //       作为 initialize 里上报的协议版本（LifecycleInitializer#doInitialize），
+            //       fuyao 当前回的是 2024-11-05，保持原有顺序不变。
+            HttpClientStreamableHttpTransport httpTransport =
                     HttpClientStreamableHttpTransport.builder(cfg.getUrl())
                             .endpoint(cfg.getUrl())
                             .openConnectionOnStartup(false)
@@ -244,26 +231,29 @@ public class McpClientManager {
                             })
                             .build();
 
+            //    d) 包一层 SseTolerantTransport —— fuyao 不支持 SSE 长连接，SDK 在拿到
+            //       Mcp-Session-Id 后会自己发一个 GET 去开 SSE 通道，服务端返回 405 + JSON，
+            //       SDK 会把它当非法 SSE 帧，并通过内部异常回调打出
+            //       "WARN Handling exception" + 几十行 reactor 堆栈。
+            //       包装后：这类 405 / 非法 SSE 响应只打一行日志然后跳过，其他异常照旧交给 SDK。
+            SseTolerantTransport transport = new SseTolerantTransport(serverName, httpTransport);
+            transports.put(serverName, transport);
+
             // 3. 构造同步客户端 + 握手
             McpSyncClient client = McpClient.sync(transport)
                     .requestTimeout(Duration.ofMillis(cfg.getRequestTimeoutMs()))
                     .build();
 
-            // 尝试初始化。fuyao 服务端不接受 SSE 长连接，SDK 在拿到
-            // Mcp-Session-Id 后会强制 reconnect 发起 GET 请求，服务端返回
-            // 405 + JSON {"error":"SSE protocol is Unsupported"}，SDK 的
-            // SseLineSubscriber 会把它当作非法 SSE 响应抛出，导致 initialize() 失败。
-            //
-            // 但实际上 POST initialize 已经成功、协议已协商、sessionId 已分配，
-            // 只差一个 GET SSE 通道。fuyao 并不真的需要 SSE（一次性 POST/响应足够），
-            // 所以这里吞掉 reconnect 引起的 "Invalid SSE response. Status code: 405" 错误，
-            // 让 session 继续使用 listTools/callTool。
+            // 尝试初始化。POST initialize 完成后 SDK 会异步去开 SSE 通道（失败也不影响使用）；
+            // 极端情况下该异常会冒到 initialize() 这里。由于 POST 握手已成功、协议已协商、
+            // sessionId 已分配，fuyao 又不需要 SSE（一次性 POST/响应足够），
+            // 这里把 405 / 非法 SSE 异常归为可忽略：只打一行日志，继续使用 session。
             try {
                 client.initialize();
             } catch (Exception initEx) {
-                if (isIgnorableSseReconnectError(initEx)) {
-                    log.warn("⚠ MCP [{}] initialize 阶段 SSE reconnect 失败（fuyao 不支持 SSE 通道），" +
-                            "但 POST 握手已完成、协议已协商，继续使用 session", serverName);
+                if (McpSseErrors.isIgnorable(initEx)) {
+                    log.info("⏭ MCP [{}] initialize 阶段开 SSE 通道失败（服务端不支持 SSE），已跳过，"
+                            + "POST 握手已完成、可正常调用工具: {}", serverName, McpSseErrors.summary(initEx));
                 } else {
                     throw initEx; // 其他真正的错误往上抛
                 }
@@ -289,8 +279,24 @@ public class McpClientManager {
         } catch (Exception e) {
             long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
             recordConnectMetric(serverName, "failure", elapsedMs, 0);
-            log.error("❌ MCP [{}] 连接失败: {}", serverName, e.getMessage(), e);
+            if (McpSseErrors.isIgnorable(e)) {
+                // 服务端不支持 SSE（405 / 非法 SSE 帧）：只输出一行日志，不打堆栈
+                log.warn("❌ MCP [{}] 连接未完成（服务端 SSE 不可用，耗时 {}ms），已跳过: {}",
+                        serverName, elapsedMs, McpSseErrors.rootCauseMessages(e));
+            } else {
+                log.error("❌ MCP [{}] 连接失败: {}", serverName, e.getMessage(), e);
+            }
+            // 连接失败时清掉可能已创建的 transport 引用，避免统计污染
+            if (!clients.containsKey(serverName)) {
+                transports.remove(serverName);
+            }
         }
+    }
+
+    /** 指定 server 被跳过的非法 SSE / 405 异常次数（未连接时返回 0） */
+    public long sseSkippedCount(String serverName) {
+        SseTolerantTransport t = transports.get(serverName);
+        return t == null ? 0 : t.skippedCount();
     }
 
     private void registerRemoteTool(String serverName,
