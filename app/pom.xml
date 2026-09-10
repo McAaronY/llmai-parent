@@ -150,6 +150,15 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- Spring Boot 4 把 MVC 切片测试拆到独立模块：
+             @WebMvcTest / @AutoConfigureMockMvc 现在在
+             org.springframework.boot.webmvc.test.autoconfigure 包下（artifactId: spring-boot-webmvc-test） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>

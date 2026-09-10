@@ -1,5 +1,6 @@
 package com.yangyun.app.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.auth.UserService;
 import com.yangyun.llmai.auth.oauth.OAuthService;
@@ -7,13 +8,11 @@ import com.yangyun.llmai.common.security.JwtService;
 import com.yangyun.llmai.common.web.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -36,17 +35,17 @@ class AuthControllerExceptionReproTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private UserService userService;
 
-    @MockBean
+    @MockitoBean
     private JwtService jwtService;
 
-    @MockBean
+    @MockitoBean
     private OAuthService oauthService;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+    /** 只用于解析响应文本做断言；@WebMvcTest 切片不会加载 app 自己的 JacksonConfig，故不注入 bean。 */
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
     void wrongPassword_businessExceptionShouldBeMappedToCode400() throws Exception {
@@ -72,8 +71,11 @@ class AuthControllerExceptionReproTest {
         assertThat(body).contains("\"code\":400");
         assertThat(body).contains("\"message\":\"Invalid username or password\"");
 
-        Map<String, Object> parsed = objectMapper.readValue(body, Map.class);
-        assertThat(parsed).containsEntry("code", 400);
-        assertThat(parsed).containsEntry("message", "Invalid username or password");
+        // 5. 再用 Jackson 解一遍，确认响应结构就是规范的 {code, message, data}（data 为 null）
+        JsonNode json = objectMapper.readTree(body);
+        assertThat(json.get("code").asInt()).isEqualTo(400);
+        assertThat(json.get("message").asText()).isEqualTo("Invalid username or password");
+        assertThat(json.has("data")).isTrue();
+        assertThat(json.get("data").isNull()).isTrue();
     }
 }
