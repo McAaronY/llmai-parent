@@ -135,6 +135,30 @@ public class SemanticMemoryService {
         return summarizer.summarizeAsync(sessionId, agentName, config, round, userQuery, assistantReply);
     }
 
+    /**
+     * 正文兜底：模型只回了语义记忆块、没给用户写正文时，用本轮语义记忆组织一段回答。
+     *
+     * <p>不兜底的话剥完标签正文为空，上层会给出「抱歉，我暂时无法处理您的问题」这种误导提示。</p>
+     *
+     * @param rawAnswer 模型原始回复（剥标签前的全文，只用于日志）
+     * @return 兜底回答；拿不到本轮语义时返回空串
+     */
+    public String answerFromMemory(String sessionId, String agentName, String userQuery, String rawAnswer) {
+        if (!props.isEnabled()) {
+            return "";
+        }
+        SemanticMemory semantic = memoryService.findSemantic(sessionId, agentName).orElse(null);
+        String fallback = codec.renderAnswerFallback(semantic);
+        if (fallback.isBlank()) {
+            log.warn("⚠️ 会话[{}] Agent[{}] 本轮模型回复剥完语义记忆标签后正文为空，且本轮没有可用语义记忆"
+                    + "（提问={} 原文={}）", sessionId, agentName, brief(userQuery), abbreviate(rawAnswer));
+            return "";
+        }
+        log.warn("⚠️ 会话[{}] Agent[{}] 本轮模型只回带了语义记忆、没写正文，"
+                + "已用本轮记忆内容（助手要点 + 已确认事实）兜底生成回答", sessionId, agentName);
+        return fallback;
+    }
+
     /** 本轮拿到结果但任务还没完（例如等前端执行工具）：状态推进到「处理中」 */
     public void markProcessing(String sessionId, String agentName, String note) {
         if (!props.isEnabled()) {
@@ -176,5 +200,13 @@ public class SemanticMemoryService {
         }
         String one = query.replaceAll("\\s+", " ").trim();
         return one.length() <= 40 ? one : one.substring(0, 40) + "...";
+    }
+
+    private static String abbreviate(String text) {
+        if (text == null) {
+            return "";
+        }
+        String one = text.replace('\n', ' ');
+        return one.length() <= 200 ? one : one.substring(0, 200) + "...";
     }
 }

@@ -177,6 +177,34 @@ class SemanticMemoryConversationTest {
         assertThat(second.getFirst().get("content").asText()).doesNotContain("语义记忆协议");
     }
 
+    @Test
+    @DisplayName("模型只回带语义记忆块、没写正文：用本轮记忆内容兜底，不再误报「无法处理」")
+    void onlySemanticMemoryBlockStillAnswers() throws Exception {
+        // 还原线上场景：工具跑完了，模型把全部输出都写进了 <semantic_memory>，标签外是空的
+        ask("珠海市今天天气怎么样?", "",
+                "用户想了解珠海市今天的天气情况",
+                "已获取珠海市当前天气数据，包括温度、湿度、风速、降水等详细信息",
+                "用户问珠海今天天气，助手给出当前气温湿度等数据。",
+                List.of("珠海市当前气温为29.4°C", "相对湿度为64%"));
+
+        assertThat(lastAnswer)
+                .isNotBlank()
+                .doesNotContain("抱歉")
+                .contains("已获取珠海市当前天气数据")
+                .contains("珠海市当前气温为29.4°C");
+        // 语义记忆仍然正常累计，下一轮看得见
+        SemanticMemory semantic = graph.memory.findSemantic(SESSION, AGENT).orElseThrow();
+        assertThat(semantic.getTurns()).hasSize(1);
+
+        graph.http.script(openAiText("今天适合出门，记得防晒。"));
+        askClient("那适合出门吗？");
+        List<JsonNode> second = sentMessages(1);
+        assertThat(roles(second)).containsExactly("system", "assistant", "user");
+        assertThat(second.get(1).get("content").asText())
+                .contains("用户想了解珠海市今天的天气情况")
+                .contains("已获取珠海市当前天气数据");
+    }
+
     // ==================== 内部 ====================
 
     /** 用户可见的最后一轮回答（断言协议标签被剥掉） */

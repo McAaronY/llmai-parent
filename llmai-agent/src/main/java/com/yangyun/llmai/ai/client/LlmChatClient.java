@@ -320,12 +320,19 @@ public class LlmChatClient {
      * 一轮回答结束后落记忆：
      * 需求3（模型回带的本轮语义累加进会话记忆）+ 需求4（没回带时原文兜底 + 异步提炼）+ 历史流水。
      *
-     * @return 剥掉语义记忆标签后的正文
+     * <p>兼容一种模型常见偏差：只回带了 {@code <semantic_memory>} 块、标签外没写正文。
+     * 这时剥完标签正文为空，上层会误报「无法处理」，所以这里用本轮语义记忆兜底出一段回答。</p>
+     *
+     * @return 剥掉语义记忆标签后的正文（正文为空时用本轮语义记忆兜底）
      */
     private String saveMemory(Agent agent, Turn turn, ResolvedConfig config, String rawAnswer) {
         SemanticMemoryService.ApplyResult applied = semanticMemoryService.applyReply(
                 turn.sessionId(), agent.getName(), turn.userQuery(), rawAnswer);
         String answer = applied.answer() == null ? "" : applied.answer().trim();
+        if (answer.isEmpty()) {
+            answer = semanticMemoryService.answerFromMemory(turn.sessionId(), agent.getName(),
+                    turn.userQuery(), rawAnswer);
+        }
 
         if (turn.firstTurn()) {
             memoryService.append(turn.sessionId(), agent.getName(), "user", turn.userQuery());

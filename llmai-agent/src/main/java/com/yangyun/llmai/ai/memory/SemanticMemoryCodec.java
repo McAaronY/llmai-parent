@@ -163,8 +163,10 @@ public class SemanticMemoryCodec {
                - facts 写全部已确认事实（系统会去重累加）。
             5. status 只能按「开始 → 处理中/异常 → 已完成/未完成」流转；
                本轮就能给最终答案时填「已完成」，还要继续追问或等工具结果时填「处理中」。
-            6. 标签内的内容只给系统记录，不会展示给用户；标签外的正文才是给用户的回答。
-            7. 标签内只写一个 JSON，不要加 ```json 代码块、不要写注释。
+            6. 标签外的正文才是给用户的回答：<semantic_memory> 块不能代替正文，
+               必须先完整回答用户的问题，再在消息最后附上语义记忆块（只输出标签块、不写正文是错误的）。
+            7. 标签内的内容只给系统记录，不会展示给用户。
+            8. 标签内只写一个 JSON，不要加 ```json 代码块、不要写注释。
             """;
 
     // ==================== 入口：模型回复 → 语义记忆 ====================
@@ -224,6 +226,31 @@ public class SemanticMemoryCodec {
                 round, textOrEmpty(userQuery),
                 round, textOrEmpty(assistantReply),
                 props.getMaxFacts());
+    }
+
+    /**
+     * 正文兜底：模型只回带了 {@code <semantic_memory>} 块、标签外没写正文时，
+     * 用本轮的语义记忆（助手回复要点 + 已确认事实）组织一段给用户看的回答。
+     *
+     * @return 兜底回答；本轮没有任何可用语义时返回空串（由上层决定提示语）
+     */
+    public String renderAnswerFallback(SemanticMemory semantic) {
+        if (semantic == null) {
+            return "";
+        }
+        // 只拿本轮的要点，避免把上一轮的回答当成本轮结果输出给用户
+        SemanticTurn turn = semantic.turnFor(semantic.getRound());
+        String head = turn != null && notBlank(turn.assistant())
+                ? turn.assistant().trim() : textOrEmpty(semantic.getAssistantSummary()).trim();
+        List<String> facts = semantic.getFacts();
+        if (head.isBlank() && facts.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(head.isBlank() ? "本轮已确认的信息：" : head);
+        if (!facts.isEmpty()) {
+            facts.forEach(fact -> sb.append("\n- ").append(fact));
+        }
+        return sb.toString().trim();
     }
 
     /** 把大模型返回的 JSON 文本转成语义记忆实体；解析不出来返回 null */

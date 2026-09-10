@@ -133,9 +133,16 @@ public class AiConversationService {
             }
         }
 
-        String finalAnswer = answer.isEmpty()
-                ? "抱歉，我暂时无法处理您的问题，请换个方式描述。"
-                : answer.toString();
+        String finalAnswer;
+        if (answer.isEmpty()) {
+            // 走到这里说明 Agent 本轮没返回任何正文（排除工具暂停的情况）：
+            // 常见原因是模型只回带了 <semantic_memory> 块、标签外没写正文
+            log.warn("⚠️ 本轮没拿到任何正文回答（session={}），已记过语义记忆兜底仍为空，请查模型原始回复日志",
+                    memorySessionId);
+            finalAnswer = "抱歉，我暂时无法处理您的问题，请换个方式描述。";
+        } else {
+            finalAnswer = answer.toString();
+        }
 
         if (!pending.isEmpty()) {
             String pendingHint = "\n\n⏸️ 检测到需要前端执行的工具调用（共 " + pending.size()

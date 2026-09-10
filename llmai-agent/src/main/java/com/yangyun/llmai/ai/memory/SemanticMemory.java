@@ -109,6 +109,23 @@ public class SemanticMemory {
         return !turns.isEmpty();
     }
 
+    /** 当前轮号的逐轮要点（没有则返回 null） */
+    @JsonIgnore
+    public SemanticTurn turnOfCurrentRound() {
+        return turnFor(round);
+    }
+
+    /** 第 targetRound 轮的问答要点（没记下则返回 null） */
+    @JsonIgnore
+    public SemanticTurn turnFor(int targetRound) {
+        for (SemanticTurn turn : turns) {
+            if (turn.sameRound(targetRound)) {
+                return turn;
+            }
+        }
+        return null;
+    }
+
     /** 第 round 轮是否已经记下问答要点（用于判断「本轮已经答过」以及新提问要不要开新一轮） */
     @JsonIgnore
     public boolean hasTurnFor(int targetRound) {
