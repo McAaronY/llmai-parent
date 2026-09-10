@@ -1,6 +1,5 @@
 package com.yangyun.app.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
@@ -9,10 +8,10 @@ import com.yangyun.llmai.ai.session.ConversationSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -20,14 +19,18 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Redis 配置测试：验证 {@code GenericJackson2JsonRedisSerializer} 能正确序列化
+ * Redis 配置测试：验证 {@link RedisConfig#redisValueSerializer()}（Spring Data Redis 4 的
+ * Jackson 3 版 {@code GenericJacksonJsonRedisSerializer}）能正确序列化
  * {@link ConversationSession}（含 {@link Instant} 字段）并反序列化恢复。
  *
- * <p>真实修复点：原默认 {@code GenericJackson2JsonRedisSerializer} 使用"最小化 ObjectMapper"，
- * 不注册 JSR310 模块，会导致
- * {@code Java 8 date/time type java.time.Instant not supported by default} 错误。
- * 修改后的 {@link RedisConfig#redisObjectMapper()} 注册了
- * {@code JavaTimeModule} + 写 ISO 字符串 + default typing，能正常处理 Instant 等类型。</p>
+ * <p>历史修复点（不变）：</p>
+ * <ol>
+ *   <li>时间字段必须写 ISO 字符串（而不是数字时间戳），且必须开 default typing，
+ *       否则多态字段（List&lt;Map&gt; / 工具调用）还原不了；</li>
+ *   <li>替换掉的 {@code GenericJackson2JsonRedisSerializer}（Jackson 2）自 Spring Data Redis 4.0
+ *       起废弃并标记待移除，新写法输出的 JSON 结构与其一致，Redis 里的旧数据仍可读（见
+ *       {@link #legacyPayloadWrittenByOldSerializerIsStillReadable}）。</li>
+ * </ol>
  */
 class RedisConfigTest {
 
@@ -35,20 +38,10 @@ class RedisConfigTest {
     private StringRedisSerializer keySerializer;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
-        // 直接调用 RedisConfig 提供的私有 redisObjectMapper() 逻辑（通过包级反射），
-        // 用同一个 ObjectMapper 构造 GenericJackson2JsonRedisSerializer 来测序列化。
-        // 这样不依赖真实 Redis / mock RedisConnection。
-        try {
-            java.lang.reflect.Method m = RedisConfig.class.getDeclaredMethod("redisObjectMapper");
-            m.setAccessible(true);
-            ObjectMapper om = (ObjectMapper) m.invoke(new RedisConfig());
-            valueSerializer = new GenericJackson2JsonRedisSerializer(om);
-            keySerializer = new StringRedisSerializer();
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        // 直接复用生产代码里的工厂方法，不再用反射，保证测试与运行时是同一份配置
+        valueSerializer = RedisConfig.redisValueSerializer();
+        keySerializer = new StringRedisSerializer();
     }
 
     @Test
@@ -59,7 +52,7 @@ class RedisConfigTest {
         byte[] bytes = valueSerializer.serialize(original);
         assertThat(bytes).isNotNull();
         // 不应该把 Instant 写成数字时间戳
-        String json = new String(bytes);
+        String json = new String(bytes, StandardCharsets.UTF_8);
         assertThat(json).contains("\"createdAt\"");
         // ISO 字符串格式: 2026-08-29T...
         assertThat(json).matches(".*\"createdAt\":\"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*");
@@ -82,6 +75,34 @@ class RedisConfigTest {
         assertThat(r.getMessages()).hasSize(original.getMessages().size());
         assertThat(r.getMessages().get(0).role()).isEqualTo("user");
         assertThat(r.getConfig().model()).isEqualTo("test-model");
+    }
+
+    @Test
+    @DisplayName("序列化结果带 @class 类型标记（与旧 Jackson2 序列化器格式一致）")
+    void payloadKeepsCompatibleTypeHint() {
+        byte[] bytes = valueSerializer.serialize(newSession());
+        String json = new String(bytes, StandardCharsets.UTF_8);
+
+        assertThat(json).startsWith("{\"@class\":\"com.yangyun.llmai.ai.session.ConversationSession\"");
+    }
+
+    @Test
+    @DisplayName("旧序列化器写下的数据（@class + ISO 时间）仍能读出来")
+    void legacyPayloadWrittenByOldSerializerIsStillReadable() {
+        // 这段 JSON 就是老的 GenericJackson2JsonRedisSerializer 写进 Redis 的形状
+        String legacy = """
+                {"@class":"com.yangyun.llmai.ai.session.ConversationSession",
+                 "sessionId":"legacy-1","agentName":"chatAgent","nextRound":2,
+                 "createdAt":"2026-08-29T10:30:00Z"}""";
+
+        Object restored = valueSerializer.deserialize(legacy.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(restored).isInstanceOf(ConversationSession.class);
+        ConversationSession r = (ConversationSession) restored;
+        assertThat(r.getSessionId()).isEqualTo("legacy-1");
+        assertThat(r.getAgentName()).isEqualTo("chatAgent");
+        assertThat(r.getNextRound()).isEqualTo(2);
+        assertThat(r.getCreatedAt()).isEqualTo(Instant.parse("2026-08-29T10:30:00Z"));
     }
 
     @Test
