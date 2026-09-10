@@ -30,7 +30,7 @@ public interface MemoryStore {
     /**
      * 原子更新：记录不存在时先新建，再把实体交给 mutator 修改后写回。
      *
-     * @param mutator 直接改传入的 {@link MemoryRecord}（appendHistory / replaceSemantic / recordException）
+     * @param mutator 直接改传入的 {@link MemoryRecord}（appendHistory / mergeSemantic / beginRound / recordException）
      */
     void update(String sessionId, String agentName, Consumer<MemoryRecord> mutator);
 

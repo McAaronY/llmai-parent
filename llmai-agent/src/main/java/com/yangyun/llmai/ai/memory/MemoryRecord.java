@@ -12,8 +12,9 @@ import java.util.List;
  *
  * <p>按 {@code docs/LLM_Memory.md} 的要求，memoryStore 用实体记录三样东西：</p>
  * <ol>
- *   <li>{@link #history} —— Agent 对应的<b>历史记录</b>（原始对话流水，滑动窗口取最近 N 轮）</li>
- *   <li>{@link #semantic} —— <b>语义记录</b>（提炼后的任务状态，随每轮对话被替换）</li>
+ *   <li>{@link #history} —— Agent 对应的<b>历史记录</b>（原始对话流水，只供接口查询与
+ *       语义记忆关闭时的滑动窗口；语义记忆开启时不再直接提交给大模型）</li>
+ *   <li>{@link #semantic} —— <b>语义记录</b>（整场对话的累计语义总结，每轮问答后累加更新）</li>
  *   <li>{@link #exceptions} —— <b>异常记录</b>（哪一步失败、原因是什么）</li>
  * </ol>
  *
@@ -33,7 +34,7 @@ public class MemoryRecord {
     /** 历史记录：原始 user / assistant 对话流水 */
     private List<MemoryEntry> history = new ArrayList<>();
 
-    /** 语义记录：当前任务状态（可空 = 本会话还没生成语义记忆） */
+    /** 语义记录：整场对话的累计语义（可空 = 本会话还没生成语义记忆） */
     private SemanticMemory semantic;
 
     /** 异常记录：本会话内该 Agent 的失败点（只留最近若干条） */
@@ -68,10 +69,32 @@ public class MemoryRecord {
     }
 
     /**
-     * 替换语义记录（需求3：模型返回的当前语义记忆直接替换旧的）。
-     * 版本号、轮次在这里自增，调用方只管填业务字段。
+     * 放一条初始语义记忆（本会话第一次提问时建，不算一次问答，所以轮号从 1 开始、版本从 1 开始）。
+     * 已有语义记忆时什么都不做。
      */
-    public void replaceSemantic(SemanticMemory next) {
+    public void initSemantic(SemanticMemory fresh) {
+        if (fresh == null || semantic != null) {
+            return;
+        }
+        semantic = fresh;
+        semantic.setSessionId(sessionId);
+        semantic.setAgentName(agentName);
+        if (semantic.getVersion() <= 0) {
+            semantic.setVersion(1);
+        }
+        if (semantic.getRound() <= 0) {
+            semantic.setRound(1);
+        }
+        touch();
+    }
+
+    /**
+     * 需求3/需求4：把本轮的语义增量<b>累计</b>进会话记忆（不是整条替换）。
+     *
+     * <p>合并规则见 {@link SemanticMemory#accumulateFrom}；轮号（round）不在这里改，
+     * 由 {@link #beginRound} 在提问时递增，所以同一轮的异步补写只会提炼、不会重复追加。</p>
+     */
+    public void mergeSemantic(SemanticMemory next, SemanticMemoryBudget budget) {
         if (next == null) {
             return;
         }
@@ -79,11 +102,38 @@ public class MemoryRecord {
         next.setSessionId(sessionId);
         next.setAgentName(agentName);
         next.setVersion(old == null ? 1 : old.getVersion() + 1);
-        next.setRound(old == null ? 1 : old.getRound() + 1);
+        if (next.getRound() <= 0) {
+            next.setRound(old == null ? 1 : old.getRound());
+        }
         next.setCreatedAt(old == null ? LocalDateTime.now() : old.getCreatedAt());
         next.setUpdatedAt(LocalDateTime.now());
+        next.accumulateFrom(old, budget);
+        next.applyBudget(budget);
         this.semantic = next;
         touch();
+    }
+
+    /**
+     * 开新一轮提问（需求2）：上一轮已经记下问答要点就把轮号 +1，
+     * 上一任务是终态则状态退回「开始」，让模型知道这是新一轮需求。
+     *
+     * @param taskBrief 本轮任务名（首次提问时用来建记忆）
+     * @return 当前语义记忆（轮号已经推进）
+     */
+    public SemanticMemory beginRound(String taskBrief) {
+        if (semantic == null) {
+            initSemantic(SemanticMemory.startTask(sessionId, agentName, taskBrief));
+            return semantic == null ? null : semantic.copy();
+        }
+        if (semantic.hasTurnFor(semantic.getRound())) {
+            semantic.setRound(semantic.getRound() + 1);
+        }
+        if (semantic.isFinished()) {
+            semantic.setStatus(TaskStatus.START);
+        }
+        semantic.setUpdatedAt(LocalDateTime.now());
+        touch();
+        return semantic.copy();
     }
 
     /** 记录一次异常（只保留最近 maxKept 条，避免会话被失败刷爆） */

@@ -47,12 +47,16 @@ llm:
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
   memory-store: ${LLM_MEMORY_STORE:redis}
   memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS:604800}
-  # 语义记忆（docs/LLM_Memory.md）：语义记录 + 任务状态 + 异步补写
+  # 语义记忆（docs/LLM_Memory.md）：整场对话的累计语义 + 逐轮问答要点 + 异步提炼
   semantic-memory:
     enabled: ${LLM_SEMANTIC_MEMORY_ENABLED:true}
     async-enabled: ${LLM_SEMANTIC_MEMORY_ASYNC:true}
     max-facts: 8
     max-chars: 400
+    max-summary-chars: 2000    # 累计总结（整场对话）最多多少字
+    max-turns: 20              # 逐轮问答要点最多累计几轮
+    max-history-facts: 30      # 累计关键事实最多保留几条
+    max-history-chars: 4000    # 提交给大模型的历史语义消息最多多少字
     async-config-key: ${LLM_SEMANTIC_MEMORY_KEY:}
 
   # ===== Skills（技能，详见 docs/llmai-skills.md）=====

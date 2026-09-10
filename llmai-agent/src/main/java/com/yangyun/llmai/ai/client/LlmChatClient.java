@@ -37,9 +37,10 @@ import java.util.Set;
  * <p><b>记忆链路（见 docs/LLM_Memory.md）</b>：</p>
  * <ol>
  *   <li>提问前：{@link SemanticMemoryService#prepareForQuestion} 判断是否已有语义记忆，
- *       有就把「语义记忆 + 协议指令」作为 system 消息，连同最近 N 轮历史与本次提问提交给大模型</li>
- *   <li>回答后：解析大模型回带的语义记忆并替换存储（剥掉协议标签，正文才给用户）</li>
- *   <li>大模型当轮没总结：交给 {@link SemanticMemoryService#summarizeLater} 异步补写</li>
+ *       每轮只提交三条消息：system（人设 + 技能 + 协议指令）、
+ *       assistant（整场对话的累计语义总结）、user（本轮提问）</li>
+ *   <li>回答后：解析大模型回带的本轮语义并<b>累加</b>到会话记忆（剥掉协议标签，正文才给用户）</li>
+ *   <li>大模型当轮没总结：先按原文累加本轮要点，再交给 {@link SemanticMemoryService#summarizeLater} 异步提炼</li>
  *   <li>失败/超轮次/等前端回喂：写异常记录或把状态推到「处理中」</li>
  * </ol>
  */
@@ -317,13 +318,13 @@ public class LlmChatClient {
 
     /**
      * 一轮回答结束后落记忆：
-     * 需求3（模型回带的语义记忆替换存储） + 需求2（滑动窗口历史） + 需求4（缺语义记忆时异步补写）。
+     * 需求3（模型回带的本轮语义累加进会话记忆）+ 需求4（没回带时原文兜底 + 异步提炼）+ 历史流水。
      *
      * @return 剥掉语义记忆标签后的正文
      */
     private String saveMemory(Agent agent, Turn turn, ResolvedConfig config, String rawAnswer) {
-        SemanticMemoryService.ApplyResult applied =
-                semanticMemoryService.applyReply(turn.sessionId(), agent.getName(), rawAnswer);
+        SemanticMemoryService.ApplyResult applied = semanticMemoryService.applyReply(
+                turn.sessionId(), agent.getName(), turn.userQuery(), rawAnswer);
         String answer = applied.answer() == null ? "" : applied.answer().trim();
 
         if (turn.firstTurn()) {
@@ -331,44 +332,78 @@ public class LlmChatClient {
             memoryService.append(turn.sessionId(), agent.getName(), "assistant", answer);
         }
         if (applied.updated()) {
-            log.info("🧠 记忆已更新: session={} agent={} 历史={} 语义记忆=模型当轮回带",
+            log.info("🧠 记忆已更新: session={} agent={} 历史流水={} 本轮语义=模型当轮回带（已累加）",
                     turn.sessionId(), agent.getName(), turn.firstTurn());
             return answer;
         }
         if (semanticMemoryService.isEnabled()) {
-            log.info("🧠 模型当轮未总结语义记忆，转入异步补写: session={} agent={}",
+            log.info("🧠 模型当轮未总结语义记忆：先按原文累加本轮要点，再转入异步提炼: session={} agent={}",
                     turn.sessionId(), agent.getName());
+            // 顺序不能倒：先落库保证下一轮一定能看到本轮聊了什么，异步成功后再把同一轮提炼得更短
+            semanticMemoryService.recordFallbackRound(turn.sessionId(), agent.getName(),
+                    turn.userQuery(), answer);
             semanticMemoryService.summarizeLater(turn.sessionId(), agent.getName(), config,
                     turn.userQuery(), answer);
         }
         return answer;
     }
 
+    /**
+     * 拼装提交给大模型的消息列表（需求2：每轮只提交三条消息）。
+     *
+     * <pre>
+     *   system    = Agent 人设 + 技能目录 + 语义记忆协议指令（只一条）
+     *   assistant = 本会话到目前为止的全部历史（用户问过什么、助手答过什么，语义累计总结，只一条）
+     *   user      = 用户本轮的提问（只一条）
+     * </pre>
+     *
+     * <p>首轮提问还没有任何历史，所以只有 system + user 两条；
+     * 工具调用循环中追加的 assistant/tool 消息不在本限（那是 function calling 协议需要的）。</p>
+     *
+     * <p>{@code llm.semantic-memory.enabled=false} 时退回旧的「滑动窗口历史」行为。</p>
+     */
     private List<ChatMessage> buildMessageList(Agent agent, Turn turn,
                                                boolean useMemory, ResolvedConfig config) {
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(new ChatMessage("system", agent.getSystemPrompt()));
+        boolean semanticMode = useMemory && semanticMemoryService.isEnabled();
 
-        // 技能目录（官方渐进式披露第 1 层）：紧跟 Agent 自身人设之后
+        // 1) 只拼一条 system：人设 → 技能目录（官方渐进式披露第 1 层）→ 语义记忆协议指令
+        StringBuilder system = new StringBuilder(textOrEmpty(agent.getSystemPrompt()));
         String skillPrompt = skillService.systemPromptBlock(agent.getName());
         if (skillPrompt != null && !skillPrompt.isBlank()) {
-            messages.add(new ChatMessage("system", skillPrompt));
+            system.append("\n\n").append(skillPrompt);
         }
-
-        if (useMemory) {
-            // 需求2：先判断系统里是否已有语义记忆，存在就「语义记忆 + 用户需求」一起提交给大模型
-            SemanticMemory semantic = semanticMemoryService
+        SemanticMemory semantic = null;
+        if (semanticMode) {
+            // 需求2：先判断系统里是否已有语义记忆（同时把轮号推进到本轮）
+            semantic = semanticMemoryService
                     .prepareForQuestion(turn.sessionId(), agent.getName(), turn.userQuery());
-            String block = semanticMemoryService.promptBlock(semantic, turn.sessionId());
-            if (block != null) {
-                messages.add(new ChatMessage("system", block));
+            String instruction = semanticMemoryService.systemInstruction(turn.sessionId());
+            if (instruction != null && !instruction.isBlank()) {
+                system.append("\n\n").append(instruction);
             }
+        }
+        messages.add(new ChatMessage("system", system.toString().trim()));
+
+        int historyChars = 0;
+        if (semanticMode) {
+            // 2) 整场对话的累计语义作为一条 assistant 消息；下面再补 3) 本轮提问的 user 消息
+            String history = semanticMemoryService.historyMessage(semantic, turn.sessionId());
+            if (history != null && !history.isBlank()) {
+                messages.add(new ChatMessage("assistant", history));
+                historyChars = history.length();
+            }
+        } else if (useMemory) {
+            // 语义记忆关闭时的降级路径：仍然按滑动窗口提交最近 N 轮原话
             memoryService.getRecentHistory(turn.sessionId(), agent.getName(), props.getMemoryMaxRounds())
                     .forEach(entry -> messages.add(new ChatMessage(entry.role(), entry.content())));
         }
         if (turn.userQuery() != null && !turn.userQuery().isBlank()) {
             messages.add(new ChatMessage("user", turn.userQuery()));
         }
+        log.info("🧠 提交大模型的消息结构: session={} 条数={} 角色=[{}] 历史语义={}字",
+                turn.sessionId(), messages.size(),
+                messages.stream().map(ChatMessage::role).toList(), historyChars);
         return messages;
     }
 
@@ -388,6 +423,10 @@ public class LlmChatClient {
             return "";
         }
         return s.length() <= 200 ? s : s.substring(0, 200) + "...";
+    }
+
+    private static String textOrEmpty(String text) {
+        return text == null ? "" : text;
     }
 
     /** Agent 声明的工具名列表 → Set（空列表表示不限制） */

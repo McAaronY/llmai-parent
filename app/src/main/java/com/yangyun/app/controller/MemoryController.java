@@ -6,6 +6,7 @@ import com.yangyun.llmai.ai.memory.MemoryExceptionRecord;
 import com.yangyun.llmai.ai.memory.MemoryRecord;
 import com.yangyun.llmai.ai.memory.SemanticMemory;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
+import com.yangyun.llmai.ai.memory.SemanticTurn;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import io.swagger.v3.oas.annotations.Operation;
@@ -74,7 +75,8 @@ public class MemoryController {
 
     @GetMapping("/session/{sessionId}/semantic")
     @Operation(summary = "获取会话语义记忆",
-               description = "只返回语义记忆（任务、状态[开始/处理中/异常/已完成/未完成]、关键事实、待办）。")
+               description = "只返回语义记忆：累计总结（整场对话）、逐轮问答要点（用户问过什么/助手答过什么）、"
+                             + "关键事实、任务状态[开始/处理中/异常/已完成/未完成]、版本与轮次。")
     public Result<List<SemanticView>> getSessionSemantic(@PathVariable String sessionId) {
         List<SemanticView> views = memoryService.findRecords(sessionId).stream()
                 .filter(record -> record.getSemantic() != null)
@@ -109,6 +111,7 @@ public class MemoryController {
                     : (semantic.getStatus() == null ? null : semantic.getStatus().label()));
             row.put("semanticVersion", semantic == null ? 0 : semantic.getVersion());
             row.put("round", semantic == null ? 0 : semantic.getRound());
+            row.put("accumulatedTurns", semantic == null ? 0 : semantic.getTurns().size());
             row.put("exceptionSize", record.getExceptions().size());
             row.put("updatedAt", record.getUpdatedAt());
             rows.add(row);
@@ -138,7 +141,14 @@ public class MemoryController {
             LocalDateTime updatedAt
     ) {}
 
-    /** 语义记忆视图 */
+    /**
+     * 语义记忆视图（累计整场对话）
+     *
+     * @param summary        累计总结（整场对话）
+     * @param userIntent     本轮用户语义
+     * @param assistantSummary 本轮助手语义
+     * @param turns          逐轮问答要点（用户问过什么 / 助手答过什么，按轮次累计）
+     */
     public record SemanticView(
             String agentName,
             String task,
@@ -148,6 +158,7 @@ public class MemoryController {
             String summary,
             List<String> facts,
             List<String> nextActions,
+            List<SemanticTurn> turns,
             String error,
             String source,
             int version,
@@ -182,6 +193,7 @@ public class MemoryController {
                 semantic.getSummary(),
                 semantic.getFacts(),
                 semantic.getNextActions(),
+                semantic.getTurns(),
                 semantic.getError(),
                 semantic.getSource() == null ? null : semantic.getSource().label(),
                 semantic.getVersion(),

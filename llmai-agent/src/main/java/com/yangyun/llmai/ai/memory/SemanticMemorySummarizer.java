@@ -23,8 +23,11 @@ import java.util.concurrent.TimeUnit;
  * 语义记忆异步总结器（需求4）。
  *
  * <p>大模型当轮没有按协议回带语义记忆时，在回答已经返回给用户之后，
- * 再向大模型发一次「请把这轮对话整理成语义记忆 JSON」的请求，写回记忆存储。
+ * 再向大模型发一次「请把本轮对话并入累计语义记忆」的请求，写回记忆存储。
  * 因为发生在主链路之外，用独立线程池，不拖慢用户响应。</p>
+ *
+ * <p>写回时带上当轮的 {@code round}：{@link SemanticMemory#accumulateFrom} 会按轮号归位，
+ * 所以异步补写只会把同一轮的「系统兜底要点」提炼成真正的语义要点，不会重复追加历史。</p>
  *
  * <p>同一 (sessionId, agentName) 同时只允许一个总结任务在跑，避免连续快速提问时
  * 多条异步任务互相覆盖语义记忆。</p>
@@ -71,10 +74,11 @@ public class SemanticMemorySummarizer {
      * 提交一次异步总结。
      *
      * @param config 本轮 Agent 实际使用的模型配置（总结用同一个模型，避免额外配置）
+     * @param round  本轮轮号（提交时锁定，避免用户接着提问导致写错轮次）
      * @return 已提交的未来；被去重/未启用时返回空 future
      */
     public CompletableFuture<SemanticMemory> summarizeAsync(String sessionId, String agentName,
-                                                            ResolvedConfig config,
+                                                            ResolvedConfig config, int round,
                                                             String userQuery, String assistantReply) {
         if (!props.isAsyncEnabled()) {
             log.debug("语义记忆异步补写未开启（llm.semantic-memory.async-enabled=false）");
@@ -85,10 +89,11 @@ public class SemanticMemorySummarizer {
             log.info("🧩 语义记忆补写任务已在运行，跳过本次: {}", key);
             return CompletableFuture.completedFuture(null);
         }
-        log.info("🧩 提交语义记忆异步补写: session={} agent={} model={}", sessionId, agentName, config.model());
+        log.info("🧩 提交语义记忆异步补写: session={} agent={} 第{}轮 model={}",
+                sessionId, agentName, round, config.model());
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return summarize(sessionId, agentName, config, userQuery, assistantReply);
+                return summarize(sessionId, agentName, config, round, userQuery, assistantReply);
             } catch (Exception e) {
                 log.warn("语义记忆异步补写失败 session={} agent={}: {}", sessionId, agentName, e.getMessage());
                 memoryService.recordException(sessionId, agentName, "语义记忆异步总结", describe(e));
@@ -100,28 +105,30 @@ public class SemanticMemorySummarizer {
     }
 
     /** 同步执行一次总结（异步任务内部使用，也便于测试直接调用） */
-    public SemanticMemory summarize(String sessionId, String agentName, ResolvedConfig config,
+    public SemanticMemory summarize(String sessionId, String agentName, ResolvedConfig config, int round,
                                     String userQuery, String assistantReply) throws Exception {
         ResolvedConfig used = resolveSummaryConfig(config);
         SemanticMemory current = memoryService.findSemantic(sessionId, agentName).orElse(null);
         List<ChatMessage> messages = List.of(
                 new ChatMessage("system", "你是语义记忆整理器，只输出 JSON，不输出任何多余文字。"),
-                new ChatMessage("user", codec.renderSummarizePrompt(current, userQuery, assistantReply)));
+                new ChatMessage("user", codec.renderSummarizePrompt(current, round, userQuery, assistantReply)));
 
         long start = System.currentTimeMillis();
         ChatResponse resp = requestExecutor.chat(used, messages);
         TokenUsage usage = LlmRequestExecutor.toUsage(resp.usage());
         String raw = requestExecutor.content(resp);
-        log.info("🧩 语义记忆补写模型返回: session={} agent={} model={} tokens={} 耗时={}ms",
-                sessionId, agentName, used.model(), usage.totalTokens(), System.currentTimeMillis() - start);
+        log.info("🧩 语义记忆补写模型返回: session={} agent={} 第{}轮 model={} tokens={} 耗时={}ms",
+                sessionId, agentName, round, used.model(), usage.totalTokens(), System.currentTimeMillis() - start);
 
-        SemanticMemory parsed = codec.parseJson(sessionId, agentName,
+        SemanticMemory parsed = codec.parseJson(sessionId, agentName, round,
                 LlmRequestExecutor.extractJson(raw));
         if (parsed == null) {
             log.warn("🧩 语义记忆补写解析失败（模型返回不是合法 JSON）: session={} agent={} 原文={}",
                     sessionId, agentName, abbreviate(raw));
             return null;
         }
+        // 本轮要点模型没写时用原文兜底（历史仍然由后端累计）
+        codec.backfillRound(parsed, userQuery, assistantReply);
         parsed.setSource(SemanticMemorySource.MODEL_ASYNC);
         memoryService.saveSemantic(parsed);
         return parsed;

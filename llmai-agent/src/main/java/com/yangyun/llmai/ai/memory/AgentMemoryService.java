@@ -9,8 +9,9 @@ import java.util.Optional;
  *
  * <p>记忆按 {@code (sessionId, agentName)} 存成一条 {@link MemoryRecord} 实体：</p>
  * <ul>
- *   <li><b>历史记录</b>：原始 user / assistant 对话流水，取最近 N 轮拼进 prompt</li>
- *   <li><b>语义记录</b>：提炼后的任务状态（开始→处理中/异常→已完成/未完成）</li>
+ *   <li><b>历史记录</b>：原始 user / assistant 对话流水，只供接口查询与降级（语义记忆开启时不再拼进 prompt）</li>
+ *   <li><b>语义记录</b>：整场对话的累计语义总结（逐轮问答要点 + 累计摘要 + 任务状态
+ *       开始→处理中/异常→已完成/未完成）</li>
  *   <li><b>异常记录</b>：哪一步失败、原因是什么</li>
  * </ul>
  *
@@ -62,11 +63,20 @@ public interface AgentMemoryService {
     /** 取指定 Agent 在本会话的语义记忆 */
     Optional<SemanticMemory> findSemantic(String sessionId, String agentKey);
 
-    /** 需求3：用大模型返回的语义记忆替换旧的（版本、轮次自动 +1） */
+    /** 需求3：把本轮的语义增量累计进会话语义记忆（版本 +1，同一轮只保留一条逐轮要点） */
     void saveSemantic(SemanticMemory semantic);
 
-    /** 需求1.1：本会话第一条提问，写入「开始」状态的语义记忆 */
-    SemanticMemory startTask(String sessionId, String agentKey, String task);
+    /**
+     * 需求2：一次提问开始时调用 —— 没有语义记忆先建一条「开始」状态；
+     * 上一轮已经记下问答要点则把轮号 +1；上一任务已终态则状态退回「开始」。
+     *
+     * @param taskBrief 本轮任务名（取用户提问的简短描述）
+     * @return 当前语义记忆（已含本轮轮号）
+     */
+    SemanticMemory beginRound(String sessionId, String agentKey, String taskBrief);
+
+    /** 当前轮号（保存本轮语义时用来归位逐轮要点；本会话还没有语义记忆时返回 0） */
+    int currentRound(String sessionId, String agentKey);
 
     /**
      * 只改语义记忆的状态与备注（系统内部标记用，例如「等前端回喂工具结果」）。

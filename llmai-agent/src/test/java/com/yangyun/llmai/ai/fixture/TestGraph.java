@@ -35,7 +35,8 @@ import com.yangyun.llmai.ai.tool.ToolFactory;
  *
  * <p>注意：{@link #semanticProps} 默认把语义记忆关掉，避免既有流程测试里
  * 多出一次「异步总结」的 LLM 请求（脚本数量是写死的）。
- * 需要验证语义记忆的测试把 {@code semanticProps.setEnabled(true)} 打开即可。</p>
+ * 需要验证语义记忆的测试把 {@code semanticProps.setEnabled(true)} 打开即可
+ * （或者直接调 {@link #withSemanticMemory()}）。</p>
  */
 public class TestGraph {
 
@@ -46,7 +47,8 @@ public class TestGraph {
     public final ToolFactory toolFactory = new ToolFactory(objectMapper);
 
     public final MemoryStore memoryStore = new InMemoryMemoryStore();
-    public final AgentMemoryService memory = new DefaultAgentMemoryService(memoryStore, props);
+    public final AgentMemoryService memory =
+            new DefaultAgentMemoryService(memoryStore, props, semanticProps);
 
     public final LlmRequestExecutor requestExecutor = new LlmRequestExecutor(http);
     public final DefaultModelRouter modelRouter = new DefaultModelRouter(props);

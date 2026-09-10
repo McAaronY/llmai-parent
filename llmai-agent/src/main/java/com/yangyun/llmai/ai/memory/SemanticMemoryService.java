@@ -8,14 +8,18 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 语义记忆服务：把「语义记忆怎么进 prompt、怎么从回复里取回来、没写就异步补」这条链路收口。
+ * 语义记忆服务：把「整场对话的累计语义怎么进 prompt、怎么从回复里取回来并累加、没写就补」这条链路收口。
  *
  * <p>对应 {@code docs/LLM_Memory.md} 的开发需求：</p>
  * <ol>
- *   <li>需求1：在原有滑动窗口记忆之外增加语义记忆 —— {@link SemanticMemory} + {@link MemoryRecord}</li>
- *   <li>需求2：提问前先判断有没有语义记忆，有就连同需求一起提交 —— {@link #prepareForQuestion}</li>
- *   <li>需求3：让大模型回带当前语义记忆并替换存储 —— {@link #applyReply}</li>
- *   <li>需求4：当轮没总结就异步再问一次 —— {@link #summarizeLater}</li>
+ *   <li>需求1：在原有滑动窗口记忆之外增加语义记忆 —— {@link SemanticMemory}（累计）+ {@link MemoryRecord}</li>
+ *   <li>需求2：提问前先判断有没有语义记忆，有就连同需求一起提交 —— {@link #prepareForQuestion}
+ *       + {@link #systemInstruction} + {@link #historyMessage}
+ *       （最终只提交 system / assistant / user 三条消息）</li>
+ *   <li>需求3：让大模型回带当前语义记忆并累加进存储 —— {@link #applyReply}
+ *       （同一轮只保留一条逐轮要点，历史只增不减）</li>
+ *   <li>需求4：当轮没总结就异步再问一次 —— {@link #summarizeLater}；
+ *       异步也没产出时用 {@link #recordFallbackRound} 按原文兜底，保证下一轮一定知道本轮聊过什么</li>
  *   <li>需求5：语义记忆与 sessionId 关联 —— 所有方法都带 sessionId，落库到同一条实体记录</li>
  * </ol>
  */
@@ -36,8 +40,8 @@ public class SemanticMemoryService {
         this.codec = codec;
         this.summarizer = summarizer;
         this.props = props;
-        log.info("🧠 语义记忆已装配: enabled={} 异步补写={} 滑动窗口记忆保持原样",
-                props.isEnabled(), props.isAsyncEnabled());
+        log.info("🧠 语义记忆已装配: enabled={} 异步补写={} 累计轮数上限={}",
+                props.isEnabled(), props.isAsyncEnabled(), props.getMaxTurns());
     }
 
     public boolean isEnabled() {
@@ -45,10 +49,10 @@ public class SemanticMemoryService {
     }
 
     /**
-     * 需求2：提问前的准备 —— 判断系统里是否已存在语义记忆。
+     * 需求2：提问前的准备 —— 判断系统里是否已存在语义记忆，并推进到本轮轮号。
      *
      * <p>没有就先落一条「开始」状态的语义记忆；上一任务已是终态又继续提问，
-     * 状态回到「开始」，让模型知道这是新任务。</p>
+     * 状态回到「开始」，让模型知道这是新任务（但历史语义仍然累计保留）。</p>
      *
      * @return 当前语义记忆（未启用语义记忆时返回 null）
      */
@@ -56,57 +60,79 @@ public class SemanticMemoryService {
         if (!props.isEnabled()) {
             return null;
         }
-        Optional<SemanticMemory> existing = memoryService.findSemantic(sessionId, agentName);
-        if (existing.isEmpty()) {
-            log.info("🧩 会话[{}] Agent[{}] 尚无语义记忆，创建「开始」状态记忆", sessionId, agentName);
-            return memoryService.startTask(sessionId, agentName, brief(userQuery));
-        }
-        SemanticMemory memory = existing.get();
-        if (memory.isFinished()) {
-            log.info("🧩 会话[{}] 上一任务已是终态({})，本轮按新任务处理",
-                    sessionId, memory.getStatus() == null ? "-" : memory.getStatus().label());
-            memoryService.updateSemanticStatus(sessionId, agentName, TaskStatus.START, null);
-            memory.setStatus(TaskStatus.START);
-        }
-        return memory;
+        return memoryService.beginRound(sessionId, agentName, brief(userQuery));
     }
 
     /**
-     * 渲染要连同用户提问一起提交给大模型的语义记忆提示块。
+     * 拼进 system 消息的语义记忆协议指令（需求3：要求模型回带累计语义）。
      *
-     * @return 未启用语义记忆时返回 null（调用方就不插这条 system 消息）
+     * @return 未启用语义记忆时返回 null
      */
-    public String promptBlock(SemanticMemory semantic, String sessionId) {
+    public String systemInstruction(String sessionId) {
         if (!props.isEnabled()) {
             return null;
         }
-        return codec.renderPrompt(semantic, sessionId);
+        return codec.systemInstruction(sessionId);
     }
 
     /**
-     * 需求3：解析大模型回复里的语义记忆，替换存储，并返回剥掉协议标签后的正文。
+     * 需求2：把「本会话到目前为止的全部对话」渲染成一条 assistant 消息提交给大模型。
+     *
+     * @return 首轮提问（还没有历史）或未启用语义记忆时返回 null，调用方就不插这条消息
+     */
+    public String historyMessage(SemanticMemory semantic, String sessionId) {
+        if (!props.isEnabled()) {
+            return null;
+        }
+        return codec.renderHistoryMessage(semantic, sessionId);
+    }
+
+    /**
+     * 需求3：解析大模型回复里的语义记忆，<b>累加</b>进会话记忆，并返回剥掉协议标签后的正文。
      *
      * @param updated=false 表示模型当轮没按协议回带语义记忆，调用方应走 {@link #summarizeLater}
      */
-    public ApplyResult applyReply(String sessionId, String agentName, String reply) {
+    public ApplyResult applyReply(String sessionId, String agentName, String userQuery, String reply) {
         if (!props.isEnabled()) {
             return new ApplyResult(reply, false);
         }
-        SemanticMemoryCodec.ParsedReply parsed = codec.parseReply(sessionId, agentName, reply);
-        if (parsed.updated()) {
-            memoryService.saveSemantic(parsed.semantic());
+        int round = memoryService.currentRound(sessionId, agentName);
+        SemanticMemoryCodec.ParsedReply parsed = codec.parseReply(sessionId, agentName, round, reply);
+        if (!parsed.updated()) {
+            return new ApplyResult(parsed.answer(), false);
         }
-        return new ApplyResult(parsed.answer(), parsed.updated());
+        // 模型回带了但没提炼本轮语义时，用本轮原文补齐，保证逐轮要点不缺
+        if (codec.backfillRound(parsed.semantic(), userQuery, parsed.answer())) {
+            log.info("🧩 会话[{}] 第{}轮：模型未回带本轮 userIntent/assistantSummary，已用本轮原文补齐",
+                    sessionId, round);
+        }
+        memoryService.saveSemantic(parsed.semantic());
+        return new ApplyResult(parsed.answer(), true);
     }
 
-    /** 需求4：模型当轮没总结语义记忆时，异步再发一次请求补写 */
+    /**
+     * 本轮模型和异步补写都没产出时的兜底：直接把本轮「用户问 + 助手答」按原文落成逐轮要点，
+     * 这样下一轮大模型仍然能看到本轮聊过什么（不能因为没总结就把历史丢掉）。
+     */
+    public void recordFallbackRound(String sessionId, String agentName, String userQuery, String answer) {
+        if (!props.isEnabled()) {
+            return;
+        }
+        int round = memoryService.currentRound(sessionId, agentName);
+        memoryService.saveSemantic(codec.fallbackMemory(sessionId, agentName, round, userQuery, answer));
+        log.info("🧩 会话[{}] 第{}轮：语义记忆按原文兜底落库（异步补写稍后会覆盖同一轮）", sessionId, round);
+    }
+
+    /** 需求4：模型当轮没总结语义记忆时，异步再发一次请求补写（会把本轮提炼后覆盖同一轮的兜底要点） */
     public CompletableFuture<SemanticMemory> summarizeLater(String sessionId, String agentName,
                                                             ResolvedConfig config,
                                                             String userQuery, String assistantReply) {
         if (!props.isEnabled()) {
             return CompletableFuture.completedFuture(null);
         }
-        return summarizer.summarizeAsync(sessionId, agentName, config, userQuery, assistantReply);
+        // 轮号必须在提交时就锁定，否则用户连续提问会把异步任务写到后一轮上
+        int round = memoryService.currentRound(sessionId, agentName);
+        return summarizer.summarizeAsync(sessionId, agentName, config, round, userQuery, assistantReply);
     }
 
     /** 本轮拿到结果但任务还没完（例如等前端执行工具）：状态推进到「处理中」 */

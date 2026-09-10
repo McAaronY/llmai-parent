@@ -54,13 +54,18 @@ llm:
   memory-ttl-seconds: 604800
 
   # ===== 语义记忆（docs/LLM_Memory.md）=====
-  # 每轮提问会把「语义记忆 + 任务状态」一起提交给大模型；
-  # 大模型回带的语义记忆直接替换存储，当轮没总结时异步再发一次请求补写。
+  # 语义记忆是「整场对话的累计总结」：每轮只给大模型三条消息
+  #   system（人设+技能+协议指令）/ assistant（之前所有轮次的用户与助手语义）/ user（本轮提问）
+  # 大模型回带的本轮语义由后端累加进会话记忆，当轮没总结时先按原文兜底、再异步提炼。
   semantic-memory:
-    enabled: true            # false = 退化成纯滑动窗口记忆
-    async-enabled: true      # 异步补写语义记忆
-    max-facts: 8             # 关键事实 / 待办 各最多保留几条
+    enabled: true            # false = 退化成纯滑动窗口记忆（把最近 N 轮原话丢给大模型）
+    async-enabled: true      # 异步提炼语义记忆
+    max-facts: 8             # 单轮回带的 待办 等列表最多几条
     max-chars: 400           # 单字段最多多少字，避免 prompt 被撑爆
+    max-summary-chars: 2000  # 累计总结（整场对话）最多多少字
+    max-turns: 20            # 逐轮问答要点最多累计几轮（超出丢最旧，累计总结仍然全）
+    max-history-facts: 30    # 累计关键事实最多保留几条
+    max-history-chars: 4000  # 提交给大模型的那条历史语义消息最多多少字
     async-config-key: ""     # 异步总结用的模型配置键（llm.agents.<key>）；留空 = 沿用本轮 Agent 模型
 
   http-client-type: okhttp
@@ -94,7 +99,7 @@ llm:
       # base-url: https://integrate.api.nvidia.com/v1
       # api-key: ${ROUTER_LLM_API_KEY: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}
       api-key:  ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-plus
+      model: qwen3.7-flash
       temperature: 1
       max-tokens: 16384
       memory-enabled: true
@@ -107,7 +112,7 @@ llm:
       route-example: 帮我写一首关于春天的诗=>none
       base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-plus
+      model: qwen3.7-flash
       temperature: 0.3
       max-tokens: 16384
       memory-enabled: true
@@ -119,7 +124,7 @@ llm:
       route-example: 我的电脑是什么操作系统？=>ProcessSystem
       base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-plus
+      model: qwen3.7-flash
       temperature: 0.3
       max-tokens: 4096
       memory-enabled: true
@@ -143,7 +148,7 @@ llm:
         description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
       base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-plus
+      model: qwen3.7-flash
       temperature: 0.1
       max-tokens: 4096
       memory-enabled: true

@@ -31,11 +31,15 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
 
     private final MemoryStore store;
     private final AgentConfigProperties props;
+    private final SemanticMemoryProperties semanticProps;
 
-    public DefaultAgentMemoryService(MemoryStore store, AgentConfigProperties props) {
+    public DefaultAgentMemoryService(MemoryStore store, AgentConfigProperties props,
+                                     SemanticMemoryProperties semanticProps) {
         this.store = store;
         this.props = props;
-        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮", store.name(), props.getMemoryMaxRounds());
+        this.semanticProps = semanticProps;
+        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮 语义记忆累计上限={} 轮",
+                store.name(), props.getMemoryMaxRounds(), semanticProps.getMaxTurns());
     }
 
     // ==================== 历史记录 ====================
@@ -127,23 +131,41 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
             return;
         }
         String sessionId = sessionOf(semantic.getSessionId());
-        store.update(sessionId, semantic.getAgentName(), record -> record.replaceSemantic(semantic));
-        log.info("🧩 更新语义记忆: session={} agent={} 状态={} 任务={} 版本={}",
-                sessionId, semantic.getAgentName(), semantic.getStatus(), abbreviate(semantic.getTask()),
-                semantic.getVersion());
+        SemanticMemoryBudget budget = semanticProps.budget();
+        SemanticMemory[] holder = new SemanticMemory[1];
+        // 存副本：避免调用方后续改对象时影响到存储里的数据（内存版存储共用引用）
+        store.update(sessionId, semantic.getAgentName(),
+                record -> {
+                    record.mergeSemantic(semantic.copy(), budget);
+                    holder[0] = record.getSemantic();
+                });
+        SemanticMemory merged = holder[0];
+        log.info("🧩 累计语义记忆: session={} agent={} 状态={} 第{}轮 已累计{}轮要点 事实{}条 版本={} 来源={}",
+                sessionId, semantic.getAgentName(),
+                merged == null ? semantic.getStatus() : merged.getStatus(),
+                semantic.getRound(),
+                merged == null ? 0 : merged.getTurns().size(),
+                merged == null ? 0 : merged.getFacts().size(),
+                merged == null ? semantic.getVersion() : merged.getVersion(),
+                semantic.getSource() == null ? "-" : semantic.getSource().label());
     }
 
     @Override
-    public SemanticMemory startTask(String sessionId, String agentKey, String task) {
+    public SemanticMemory beginRound(String sessionId, String agentKey, String taskBrief) {
         String session = sessionOf(sessionId);
-        SemanticMemory fresh = SemanticMemory.startTask(session, agentKey, task);
-        store.update(session, agentKey, record -> {
-            if (record.getSemantic() == null) {
-                record.replaceSemantic(fresh);
-            }
-        });
-        // 已有语义记忆时不覆盖，把已存在的那条回给调用方
-        return findSemantic(session, agentKey).orElse(fresh);
+        SemanticMemory[] holder = new SemanticMemory[1];
+        store.update(session, agentKey, record -> holder[0] = record.beginRound(taskBrief));
+        SemanticMemory current = holder[0];
+        if (current != null) {
+            log.info("🧩 会话[{}] Agent[{}] 进入第 {} 轮提问（已累计 {} 轮要点，状态={}）",
+                    session, agentKey, current.getRound(), current.getTurns().size(), current.getStatus());
+        }
+        return current;
+    }
+
+    @Override
+    public int currentRound(String sessionId, String agentKey) {
+        return findSemantic(sessionId, agentKey).map(SemanticMemory::getRound).orElse(0);
     }
 
     @Override
@@ -152,8 +174,8 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         store.update(session, agentKey, record -> {
             SemanticMemory semantic = record.getSemantic();
             if (semantic == null) {
-                semantic = SemanticMemory.startTask(session, agentKey, note);
-                record.replaceSemantic(semantic);
+                record.initSemantic(SemanticMemory.startTask(session, agentKey, note));
+                semantic = record.getSemantic();
             }
             semantic.setStatus(status);
             if (note != null && !note.isBlank()) {
