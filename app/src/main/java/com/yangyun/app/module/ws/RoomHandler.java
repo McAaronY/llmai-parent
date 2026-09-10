@@ -2,7 +2,6 @@ package com.yangyun.app.module.ws;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yangyun.llmai.common.web.Resp;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -57,12 +56,12 @@ public class RoomHandler extends AbstractWebSocketHandler {
         var existing = roomManager.join(room, clientId, session);
 
         // 向新客户端发送已有用户
-        var existingUsers = Resp.of("type", "existing-users", "from", "server", "payload", existing);
-        RoomManager.sendQuietly(session, objectMapper.writeValueAsString(existingUsers));
+        RoomManager.sendQuietly(session, objectMapper.writeValueAsString(
+                new WsFrame("existing-users", "server", existing)));
 
         // 向房内其他人广播 user-joined
-        var joined = Resp.of("type", "user-joined", "from", clientId, "payload", null);
-        roomManager.broadcast(room, clientId, objectMapper.writeValueAsString(joined));
+        roomManager.broadcast(room, clientId, objectMapper.writeValueAsString(
+                new WsFrame("user-joined", clientId, null)));
         log.info("WS 加入 room={} client={}", room, clientId);
     }
 
@@ -95,7 +94,7 @@ public class RoomHandler extends AbstractWebSocketHandler {
         if (idx == null) {
             return;
         }
-        var left = Resp.of("type", "user-left", "from", idx[1], "payload", null);
+        WsFrame left = new WsFrame("user-left", idx[1], null);
         try {
             roomManager.broadcast(idx[0], idx[1], objectMapper.writeValueAsString(left));
         } catch (Exception ignored) {

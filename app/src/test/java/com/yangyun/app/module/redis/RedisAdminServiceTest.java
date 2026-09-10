@@ -176,7 +176,7 @@ class RedisAdminServiceTest {
         when(c.getOutputListLength()).thenReturn(0L);
         when(c.getOutputBufferMemoryUsage()).thenReturn(0L);
         when(c.getLastCommand()).thenReturn("INFO");
-        when(conn.getClientList()).thenReturn(List.of(c));
+        when(serverCommands.getClientList()).thenReturn(List.of(c));
 
         Result<List<Map<String, Object>>> resp = service.clientList();
         assertThat(resp.getCode()).isEqualTo(200);
@@ -206,7 +206,7 @@ class RedisAdminServiceTest {
         // 游标 "0" 表示结束
         Cursor.CursorId zero = Cursor.CursorId.of("0");
         when(cursor.getId()).thenReturn(zero);
-        when(conn.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
 
         when(keyCommands.type(any(byte[].class))).thenReturn(DataType.STRING);
         when(keyCommands.ttl(any(byte[].class))).thenReturn(-1L);
@@ -232,7 +232,7 @@ class RedisAdminServiceTest {
         when(cursor.next()).thenAnswer(inv -> it.next());
         Cursor.CursorId nonZero = Cursor.CursorId.of("17");
         when(cursor.getId()).thenReturn(nonZero);
-        when(conn.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
         when(keyCommands.type(any(byte[].class))).thenReturn(DataType.STRING);
         when(keyCommands.ttl(any(byte[].class))).thenReturn(-1L);
 
@@ -249,12 +249,12 @@ class RedisAdminServiceTest {
         Cursor<byte[]> cursor = mock(Cursor.class);
         when(cursor.hasNext()).thenReturn(false);
         when(cursor.getId()).thenReturn(Cursor.CursorId.of("0"));
-        when(conn.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
 
         service.scanKeys("   ", "0", 100L, 10);
 
         ArgumentCaptor<ScanOptions> cap = ArgumentCaptor.forClass(ScanOptions.class);
-        verify(conn).scan(cap.capture());
+        verify(keyCommands).scan(cap.capture());
         assertThat(cap.getValue().getPattern()).isEqualTo("*");
         assertThat(cap.getValue().getCount()).isEqualTo(100L);
     }
@@ -455,7 +455,7 @@ class RedisAdminServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
         // 不应触发 SCAN
-        verify(conn, never()).scan(any(ScanOptions.class));
+        verify(keyCommands, never()).scan(any(ScanOptions.class));
     }
 
     @Test
@@ -469,7 +469,7 @@ class RedisAdminServiceTest {
         ).iterator();
         when(cursor.hasNext()).thenAnswer(inv -> it.hasNext());
         when(cursor.next()).thenAnswer(inv -> it.next());
-        when(conn.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
         when(keyCommands.del(any(byte[].class))).thenReturn(1L);
 
         Result<Map<String, Object>> resp = service.deleteByPattern("k:*");

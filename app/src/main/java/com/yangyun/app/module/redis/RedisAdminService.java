@@ -117,7 +117,7 @@ public class RedisAdminService {
     public Result<List<Map<String, Object>>> clientList() {
         List<Map<String, Object>> out = new ArrayList<>();
         try (RedisConnection conn = connectionFactory.getConnection()) {
-            List<RedisClientInfo> clients = conn.getClientList();
+            List<RedisClientInfo> clients = conn.serverCommands().getClientList();
             for (RedisClientInfo c : clients) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 // RedisClientInfo 提供标准 CLIENT LIST 字段的统一访问
@@ -176,7 +176,7 @@ public class RedisAdminService {
         long scanned = 0;
         String nextCursor;
         try (RedisConnection conn = connectionFactory.getConnection();
-             Cursor<byte[]> cur = conn.scan(options)) {
+             Cursor<byte[]> cur = conn.keyCommands().scan(options)) {
             while (cur.hasNext() && keys.size() < limit) {
                 byte[] keyBytes = cur.next();
                 String key = new String(keyBytes, StandardCharsets.UTF_8);
@@ -363,7 +363,7 @@ public class RedisAdminService {
         long scanned = 0;
         try (RedisConnection conn = connectionFactory.getConnection()) {
             ScanOptions options = ScanOptions.scanOptions().match(pattern).count(SCAN_COUNT).build();
-            try (Cursor<byte[]> cur = conn.scan(options)) {
+            try (Cursor<byte[]> cur = conn.keyCommands().scan(options)) {
                 while (cur.hasNext()) {
                     byte[] keyBytes = cur.next();
                     scanned++;

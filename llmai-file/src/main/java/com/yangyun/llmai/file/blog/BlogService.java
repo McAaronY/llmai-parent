@@ -300,7 +300,7 @@ public class BlogService {
         if (ids == null || ids.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<UserEntity> users = userMapper.selectBatchIds(ids);
+        List<UserEntity> users = userMapper.selectByIds(ids);
         Map<Long, String> map = new HashMap<>();
         for (UserEntity u : users) {
             map.put(u.getId(), u.getUsername() == null ? "未知用户" : u.getUsername());

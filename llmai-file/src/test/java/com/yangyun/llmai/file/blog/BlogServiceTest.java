@@ -349,7 +349,7 @@ class BlogServiceTest {
         pageResult.setRecords(List.of(b));
         pageResult.setTotal(1);
         when(blogMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(pageResult);
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(userEntity(AUTHOR_ID, "alice")));
+        when(userMapper.selectByIds(any())).thenReturn(List.of(userEntity(AUTHOR_ID, "alice")));
 
         BlogDtos.PageResult<BlogDtos.BlogListItem> result =
                 blogService.listPublishedBlogs(1, 20, null, null, null);
