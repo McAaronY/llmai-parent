@@ -7,6 +7,8 @@ import com.yangyun.llmai.ai.client.LlmChatClient;
 import com.yangyun.llmai.ai.client.LlmRequestExecutor;
 import com.yangyun.llmai.ai.client.router.DefaultModelRouter;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
+import com.yangyun.llmai.ai.config.ModelProviderProperties;
+import com.yangyun.llmai.ai.config.ModelProviderRegistry;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.DefaultAgentMemoryService;
 import com.yangyun.llmai.ai.memory.InMemoryMemoryStore;
@@ -43,6 +45,9 @@ public class TestGraph {
     public final ObjectMapper objectMapper = new ObjectMapper();
     public final AgentConfigProperties props = new AgentConfigProperties();
     public final SemanticMemoryProperties semanticProps = new SemanticMemoryProperties();
+    public final ModelProviderProperties providerProps = new ModelProviderProperties();
+    public final ModelProviderRegistry providerRegistry =
+            new ModelProviderRegistry(props, providerProps, semanticProps);
     public final StubLlmHttpClient http = new StubLlmHttpClient();
     public final ToolFactory toolFactory = new ToolFactory(objectMapper);
 
@@ -51,7 +56,7 @@ public class TestGraph {
             new DefaultAgentMemoryService(memoryStore, props, semanticProps);
 
     public final LlmRequestExecutor requestExecutor = new LlmRequestExecutor(http);
-    public final DefaultModelRouter modelRouter = new DefaultModelRouter(props);
+    public final DefaultModelRouter modelRouter = new DefaultModelRouter(props, providerRegistry);
 
     /** 技能装配：默认注册表为空（等价于没有可用技能），需要时往里灌技能即可 */
     public final SkillProperties skillProps = new SkillProperties();

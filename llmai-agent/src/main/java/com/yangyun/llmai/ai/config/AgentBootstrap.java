@@ -3,10 +3,14 @@ package com.yangyun.llmai.ai.config;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentBuilder;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.config.ModelProviderProperties;
+import com.yangyun.llmai.ai.config.ModelProviderRegistry;
+import com.yangyun.llmai.ai.memory.SemanticMemoryProperties;
 import com.yangyun.llmai.ai.tool.ToolDefinition;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -32,16 +36,26 @@ public class AgentBootstrap {
     private final AgentRegistry registry;
     private final AgentConfigProperties props;
     private final ToolFactory toolFactory;
+    private final ModelProviderRegistry providerRegistry;
 
     /**
      * 幂等闸门：避免 web / devtools 上下文刷新场景下重复跑自动绑定。
      */
     private final AtomicBoolean autoBindDone = new AtomicBoolean(false);
 
-    public AgentBootstrap(AgentRegistry registry, AgentConfigProperties props, ToolFactory toolFactory) {
+    @Autowired
+    public AgentBootstrap(AgentRegistry registry, AgentConfigProperties props, ToolFactory toolFactory,
+                          ModelProviderRegistry providerRegistry) {
         this.registry = registry;
         this.props = props;
         this.toolFactory = toolFactory;
+        this.providerRegistry = providerRegistry;
+    }
+
+    /** 测试/手工装配兼容：没有显式 provider 注册中心时，从全局配置生成默认注册中心。 */
+    public AgentBootstrap(AgentRegistry registry, AgentConfigProperties props, ToolFactory toolFactory) {
+        this(registry, props, toolFactory,
+                new ModelProviderRegistry(props, new ModelProviderProperties(), new SemanticMemoryProperties()));
     }
 
     /**
@@ -67,7 +81,7 @@ public class AgentBootstrap {
                     .tools(instance.getTools())
                     .routeExample(instance.getRouteExample())
                     .memoryEnabled(instance.getMemoryEnabled() == null || instance.getMemoryEnabled())
-                    .configKey(key)
+                    .configKey(resolveConfigKey(key, instance.getProvider()))
                     .build();
             registry.registerOrReplace(agent);
         });
@@ -84,6 +98,14 @@ public class AgentBootstrap {
 
         log.info("=== Agent 引导完成（第一阶段：默认 Agent 创建）已注册: {} ===",
                 registry.list().stream().map(Agent::getName).toList());
+    }
+
+    private String resolveConfigKey(String agentKey, String providerKey) {
+        if (providerKey == null || providerKey.isBlank()) {
+            return agentKey;
+        }
+        String trimmed = providerKey.trim();
+        return providerRegistry.contains(trimmed) ? trimmed : agentKey;
     }
 
     /**

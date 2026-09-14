@@ -21,6 +21,8 @@ public class AgentConfigProperties {
     private int defaultMaxTokens = 4096;
     private boolean memoryEnabled = true;
     private int memoryMaxRounds = 10;
+    private String memoryStore = "memory";
+    private long memoryTtlSeconds = 604800L;
     private List<String> fallbackModels = new ArrayList<>();
 
     /** LLM HTTP 客户端实现类型：jdk / okhttp（可撤换，见 docs/llmai-agent.md） */

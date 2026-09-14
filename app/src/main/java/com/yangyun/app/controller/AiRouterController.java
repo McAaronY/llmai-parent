@@ -3,25 +3,41 @@ package com.yangyun.app.controller;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentBuilder;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolExecutor;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
+import com.yangyun.llmai.file.PathGuard;
+import com.yangyun.llmai.file.TextDetector;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * AI 对话与 Agent 管理入口。
  *
- * <p>核心链路：GET /ai/chat —— 用户提问题 → 意图识别 → Agent调用 → 工具调用 → 输出用户。</p>
+ * <p>核心链路：POST /ai/chat —— 用户提问题（可附加文件） → 意图识别 → Agent调用 → 工具调用 → 输出用户。</p>
  *
  * <p><b>响应统一：</b>所有方法返回 {@link Result}，业务数据放在 {@code data} 下。
  * {@code /ai/chat} 响应里的 {@link AiConversationService.ConversationAnswer} 视为
@@ -37,17 +53,27 @@ public class AiRouterController {
     private final ToolFactory toolFactory;
     private final com.yangyun.llmai.ai.agent.IntentRouter intentRouter;
     private final com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
+    private final PathGuard pathGuard;
+    private final TextDetector textDetector;
 
+    private static final String AI_CHAT_FILES_DIR = "ai_chat_files";
+    private static final int TEXT_ATTACHMENT_CHARS = 20_000;
+    private static final long IMAGE_INLINE_LIMIT_BYTES = 2L * 1024 * 1024;
+    
     public AiRouterController(AiConversationService conversationService,
                               AgentRegistry agentRegistry,
                               ToolFactory toolFactory,
                               com.yangyun.llmai.ai.agent.IntentRouter intentRouter,
-                              com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap) {
+                              com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap,
+                              PathGuard pathGuard,
+                              TextDetector textDetector) {
         this.conversationService = conversationService;
         this.agentRegistry = agentRegistry;
         this.toolFactory = toolFactory;
         this.intentRouter = intentRouter;
         this.financeAgentBootstrap = financeAgentBootstrap;
+        this.pathGuard = pathGuard;
+        this.textDetector = textDetector;
     }
 
     // ==================== 核心链路 ====================
@@ -64,6 +90,133 @@ public class AiRouterController {
             @RequestParam(value = "sessionId", required = false) String sessionId) {
         return Resp.ok(conversationService.ask(query, sessionId));
     }
+
+    @PostMapping("/ai/chat")
+    @Operation(summary = "智能对话（完整流程，支持文件上传）",
+               description = "用户提问（可附加文件） → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；"
+                             + "响应包含本轮实际命中的 model 与累计 token 用量（输入/输出/缓存）。"
+                             + "该接口与 GET /ai/chat 共用同一套 sessionId 上下文记忆：不传则使用默认会话，"
+                             + "传回上一轮响应的 memorySessionId 即可延续纯文本或文件上传对话的语义记忆。"
+                             + "文件会本地保存到 ai_chat_files，文本附件/图片附件会和本轮描述一起提交给模型。")
+    public Result<AiConversationService.ConversationAnswer> chat(
+            @Parameter(description = "用户描述或问题", required = true) @RequestParam("description") String description,
+            @Parameter(description = "上传的文件（可选）", required = false) @RequestPart(value = "file", required = false) MultipartFile file,
+            @Parameter(description = "会话 ID（可选）", required = false) @RequestParam(value = "sessionId", required = false) String sessionId) throws IOException {
+        ChatUploadResult chat = buildChatUploadResult(description, file);
+        return Resp.ok(conversationService.ask(chat.userQuery(), sessionId, chat.attachments()));
+    }
+
+    /**
+     * 将上传文件安全保存到 AI 聊天目录，并返回可被后续 Agent/工具读取的本地路径。
+     */
+    private Path storeFile(MultipartFile file) throws IOException {
+        Path targetDir = pathGuard.safeFilePath(AI_CHAT_FILES_DIR);
+        Files.createDirectories(targetDir);
+        String simpleName = safeFileName(file.getOriginalFilename());
+        Path targetPath = targetDir.resolve(UUID.randomUUID() + "_" + simpleName);
+        file.transferTo(targetPath.toAbsolutePath());
+        return targetPath;
+    }
+
+    /**
+     * 构造提交给会话服务的「文字查询 + 多模态附件」。
+     *
+     * <p>textQuery 会进入意图识别和语义记忆；图片 base64 等大体积内容只作为本轮附件提交给模型，
+     * 不会被长期写进历史，避免上下文记忆被二进制内容撑爆。</p>
+     */
+    private ChatUploadResult buildChatUploadResult(String description, MultipartFile file) throws IOException {
+        if (file == null || file.isEmpty()) {
+            return new ChatUploadResult(description == null ? "" : description, List.of());
+        }
+        Path stored = storeFile(file);
+        String originalName = safeFileName(file.getOriginalFilename());
+        long size = file.getSize();
+        List<ContentPart> attachments = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        if (description != null && !description.isBlank()) {
+            text.append(description).append("\n\n");
+        }
+        text.append("[文件上传]\n")
+                .append("文件名: ").append(originalName).append("\n")
+                .append("本地路径: ").append(stored.toAbsolutePath()).append("\n")
+                .append("大小: ").append(size).append(" bytes");
+
+        if (isImage(originalName)) {
+            if (size <= IMAGE_INLINE_LIMIT_BYTES) {
+                attachments.add(imageContentPart(stored, imageMime(originalName)));
+                text.append("\n类型: image\n处理结果: 图片已转成 image_url 多模态附件提交给模型");
+            } else {
+                text.append("\n类型: image\n处理结果: 图片过大，只保留文件路径（未提交二进制内容）")
+                        .append("\n大小限制: ").append(IMAGE_INLINE_LIMIT_BYTES).append(" bytes");
+            }
+        } else if (textDetector.isTextFile(stored)) {
+            String fullText = readTextLimited(stored, TEXT_ATTACHMENT_CHARS);
+            if (!fullText.isBlank()) {
+                attachments.add(new ContentPart("text", fullText, null, null));
+            }
+            text.append("\n类型: text\n处理结果: 文本已作为 text 附件提交给模型");
+        } else if (isPdf(originalName)) {
+            text.append("\n类型: pdf\n处理结果: 已保存本地路径；当前服务未内置 PDF 解析库，未提取正文");
+        } else if (isVideo(originalName)) {
+            text.append("\n类型: video\n处理结果: 已保存本地路径；当前服务未内置视频解析库，未提取内容");
+        } else {
+            text.append("\n类型: binary\n处理结果: 已保存本地路径；二进制文件未提交给模型");
+        }
+        text.append("\n[文件上传结束]");
+        return new ChatUploadResult(text.toString(), attachments);
+    }
+
+    private static String safeFileName(String originalFilename) {
+        String name = originalFilename == null || originalFilename.isBlank() ? "upload.bin" : originalFilename;
+        return Paths.get(name).getFileName().toString();
+    }
+
+    private static boolean isImage(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".gif") || lower.endsWith(".bmp") || lower.endsWith(".webp");
+    }
+
+    private static boolean isPdf(String filename) {
+        return filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
+    }
+
+    private static boolean isVideo(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".avi")
+                || lower.endsWith(".mkv") || lower.endsWith(".webm");
+    }
+
+    private static String imageMime(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".bmp")) return "image/bmp";
+        if (lower.endsWith(".webp")) return "image/webp";
+        return "image/png";
+    }
+
+    private static ContentPart imageContentPart(Path stored, String mime) throws IOException {
+        byte[] bytes = Files.readAllBytes(stored);
+        String dataUrl = "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
+        return new ContentPart("image_url", null, new ContentPart.ImageUrl(dataUrl, "auto"), null);
+    }
+
+    private static String readTextLimited(Path path, int maxChars) throws IOException {
+        int maxBytes = Math.max(maxChars * 4, 4096);
+        byte[] bytes;
+        try (var in = Files.newInputStream(path)) {
+            bytes = in.readNBytes(maxBytes);
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.contains("\uFFFD")) {
+            return "";
+        }
+        return text.length() <= maxChars ? text : text.substring(0, maxChars);
+    }
+
+    /** 文件上传后提交给会话服务的文本摘要和多模态附件。 */
+    private record ChatUploadResult(String userQuery, List<ContentPart> attachments) {}
 
     /**
      * 前端 FRONTEND 工具执行结果回喂：恢复 LLM 推理。

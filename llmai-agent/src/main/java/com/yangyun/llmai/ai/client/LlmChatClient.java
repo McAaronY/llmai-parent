@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ChatResponse;
+import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.client.router.ModelRouter;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
@@ -155,11 +156,21 @@ public class LlmChatClient {
      * @param sessionId 会话 ID；为空时落到 {@link AgentMemoryService#DEFAULT_SESSION_ID}
      */
     public LlmResult runWithToolsResult(Agent agent, String userPrompt, String sessionId) throws Exception {
+        return runWithToolsResult(agent, userPrompt, List.of(), sessionId);
+    }
+
+    /**
+     * 完整一轮对话（含工具循环和文件附件），记忆按 {@code sessionId} 归档。
+     *
+     * <p>附件会拼进本轮 user 多模态消息；语义记忆只记录文字摘要，避免图片 base64 等内容长期占用历史。</p>
+     */
+    public LlmResult runWithToolsResult(Agent agent, String userPrompt,
+                                       List<ContentPart> attachments, String sessionId) throws Exception {
         String agentKey = agent.getConfigKey();
         ResolvedConfig config = modelRouter.select(agentKey);
         boolean useMemory = agent.isMemoryEnabled() && config.memoryEnabled();
         Turn turn = new Turn(sessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId,
-                userPrompt, /*firstTurn*/ true);
+                userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
 
         List<ChatMessage> messages = buildMessageList(agent, turn, useMemory, config);
 
@@ -216,7 +227,7 @@ public class LlmChatClient {
         List<Map<String, Object>> resumeTools = new ArrayList<>(llmTools);
         skillService.enrichAgentTools(agent.getName(), resumeTools);
         Turn turn = new Turn(memorySessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : memorySessionId,
-                originalQuery, /*firstTurn*/ false);
+                originalQuery, List.of(), /*firstTurn*/ false);
         return runToolLoop(agent, turn, config, messages, resumeTools, usedTools,
                 carriedUsage, lastModel, startRound, useMemory);
     }
@@ -405,7 +416,9 @@ public class LlmChatClient {
             memoryService.getRecentHistory(turn.sessionId(), agent.getName(), props.getMemoryMaxRounds())
                     .forEach(entry -> messages.add(new ChatMessage(entry.role(), entry.content())));
         }
-        if (turn.userQuery() != null && !turn.userQuery().isBlank()) {
+        if (turn.hasAttachments()) {
+            messages.add(userMessage(turn));
+        } else if (turn.userQuery() != null && !turn.userQuery().isBlank()) {
             messages.add(new ChatMessage("user", turn.userQuery()));
         }
         log.info("🧠 提交大模型的消息结构: session={} 条数={} 角色=[{}] 历史语义={}字",
@@ -415,7 +428,19 @@ public class LlmChatClient {
     }
 
     /** 一次对话轮次的记忆上下文 */
-    private record Turn(String sessionId, String userQuery, boolean firstTurn) {
+    private record Turn(String sessionId, String userQuery, List<ContentPart> attachments, boolean firstTurn) {
+        boolean hasAttachments() {
+            return attachments != null && !attachments.isEmpty();
+        }
+    }
+
+    private static ChatMessage userMessage(Turn turn) {
+        List<ContentPart> parts = new ArrayList<>();
+        if (turn.userQuery() != null && !turn.userQuery().isBlank()) {
+            parts.add(new ContentPart("text", turn.userQuery(), null, null));
+        }
+        parts.addAll(turn.attachments());
+        return new ChatMessage("user", parts);
     }
 
     // ==================== 内部 ====================

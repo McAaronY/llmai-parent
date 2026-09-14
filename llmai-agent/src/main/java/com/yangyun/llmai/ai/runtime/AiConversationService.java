@@ -5,6 +5,7 @@ import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.agent.IntentRouter;
 import com.yangyun.llmai.ai.client.LlmChatClient;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
+import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
 import com.yangyun.llmai.ai.dto.RouteResult;
@@ -82,6 +83,13 @@ public class AiConversationService {
      * @return 意图识别结果 + 最终回答 + 累计 token 用量 + 实际命中的模型 + 语义记忆会话 ID
      */
     public ConversationAnswer ask(String userQuery, String sessionId) {
+        return ask(userQuery, sessionId, List.of());
+    }
+
+    /**
+     * 完整对话入口（支持附件）。文件附件只进入本轮模型消息，语义记忆使用文字摘要，避免把图片 base64 等大体积内容长期写进历史。
+     */
+    public ConversationAnswer ask(String userQuery, String sessionId, List<ContentPart> attachments) {
         String memorySessionId = normalizeSession(sessionId);
         log.info("========== 用户提问 (session={}): {} ==========", memorySessionId, userQuery);
 
@@ -108,7 +116,7 @@ public class AiConversationService {
 
         // 2~4. 按意图逐个调用 Agent（含工具调用循环）
         for (RouteResult route : routes) {
-            AgentDispatch dispatch = dispatch(userQuery, route, memorySessionId);
+            AgentDispatch dispatch = dispatch(userQuery, route, memorySessionId, attachments);
             if (!dispatch.text.isBlank()) {
                 if (!answer.isEmpty()) {
                     answer.append("\n");
@@ -254,7 +262,7 @@ public class AiConversationService {
 
     // ==================== 内部 ====================
 
-    private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId) {
+    private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId, List<ContentPart> attachments) {
         String target = route.targetAgent();
         Agent agent = agentRegistry.get(target).orElse(null);
 
@@ -269,7 +277,7 @@ public class AiConversationService {
         }
 
         try {
-            LlmResult result = chatClient.runWithToolsResult(agent, userQuery, memorySessionId);
+            LlmResult result = chatClient.runWithToolsResult(agent, userQuery, attachments == null ? List.of() : attachments, memorySessionId);
             return new AgentDispatch(result.text(), result);
         } catch (Exception e) {
             log.error("Agent[{}] 处理失败", target, e);
