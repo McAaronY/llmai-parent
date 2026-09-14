@@ -8,14 +8,20 @@ import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.file.PathGuard;
 import com.yangyun.llmai.file.TextDetector;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,5 +108,33 @@ class AiRouterControllerMemoryTest {
                     assertThat(part.type()).isEqualTo("text");
                     assertThat(part.text()).isEqualTo("文件正文");
                 });
+    }
+
+    @Test
+    @DisplayName("/ai/chat 只保留 POST multipart，并声明 binary file 参数")
+    void chatEndpointIsPostOnlyWithBinaryFile() throws Exception {
+        Method chatMethod = Arrays.stream(AiRouterController.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals("chat"))
+                .findFirst()
+                .orElseThrow();
+
+        PostMapping postMapping = chatMethod.getAnnotation(PostMapping.class);
+        assertThat(postMapping).isNotNull();
+        assertThat(postMapping.value()).containsExactly("/ai/chat");
+        assertThat(postMapping.consumes()).containsExactly(MediaType.MULTIPART_FORM_DATA_VALUE);
+
+        assertThat(Arrays.stream(AiRouterController.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals("chat"))
+                .anyMatch(method -> method.isAnnotationPresent(GetMapping.class))).isFalse();
+
+        Parameter fileParam = Arrays.stream(chatMethod.getParameters())
+                .filter(param -> param.getType() == org.springframework.web.multipart.MultipartFile.class)
+                .findFirst()
+                .orElseThrow()
+                .getAnnotation(Parameter.class);
+
+        assertThat(fileParam).isNotNull();
+        assertThat(fileParam.schema().type()).isEqualTo("string");
+        assertThat(fileParam.schema().format()).isEqualTo("binary");
     }
 }

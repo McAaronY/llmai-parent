@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -79,11 +80,11 @@ public class AiRouterController {
 
     // ==================== 核心链路 ====================
 
-    @RequestMapping(value = "/ai/chat", method = {RequestMethod.GET, RequestMethod.POST})
+    @PostMapping(value = "/ai/chat", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "智能对话（统一入口：文本 / 文件）",
                description = "用户提问 → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；"
-                             + "文本和文件上传共用同一个 /ai/chat 入口。GET 使用 query/description 参数；"
-                             + "POST 支持 form-data / multipart/form-data，可附带 file 文件。"
+                             + "文本和文件上传统一使用 POST /ai/chat，请求体为 multipart/form-data。"
+                             + "纯文本只传 description 或旧字段 query；文件上传再附带 file。"
                              + "响应包含本轮实际命中的 model 与累计 token 用量（输入/输出/缓存）。"
                              + "语义记忆按 sessionId 归档：不传则使用默认会话，传回上一轮响应的 memorySessionId "
                              + "即可延续纯文本或文件上传对话的语义记忆。"
@@ -91,9 +92,12 @@ public class AiRouterController {
     public Result<AiConversationService.ConversationAnswer> chat(
             @Parameter(description = "用户描述或问题（推荐字段）", required = false)
             @RequestParam(value = "description", required = false) String description,
-            @Parameter(description = "用户问题（兼容旧 GET 调用）", required = false)
+            @Parameter(description = "用户问题（兼容旧字段）", required = false)
             @RequestParam(value = "query", required = false) String query,
-            @Parameter(description = "上传的文件（可选）", required = false)
+            @Parameter(
+                    description = "上传的文件（可选；Swagger UI 中显示为二进制文件选择框）",
+                    required = false,
+                    schema = @Schema(type = "string", format = "binary"))
             @RequestPart(value = "file", required = false) MultipartFile file,
             @Parameter(description = "会话 ID（可选）", required = false)
             @RequestParam(value = "sessionId", required = false) String sessionId) throws IOException {

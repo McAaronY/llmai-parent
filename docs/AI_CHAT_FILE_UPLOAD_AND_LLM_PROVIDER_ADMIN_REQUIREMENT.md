@@ -18,7 +18,7 @@
 
 ### 2.1 AI 对话文件上传
 
-- 使用同一个 `/ai/chat` 入口支持纯文本和文件上传。文本可以传 `description`（推荐）或旧字段 `query`；文件通过 `multipart/form-data` 的 `file` 字段上传。
+- `/ai/chat` 统一保留 POST 请求。文本可以传 `description`（推荐）或旧字段 `query`；文件通过 `multipart/form-data` 的 `file` 字段上传。
 - 文件描述和文件内容会一起提交给当前会话的模型链路。
 - 上传文件需要落盘保存，并保留本地路径，后续 Agent / 工具可以读取该路径。
 - 支持文本、图片、PDF、视频、其他二进制文件：
@@ -226,11 +226,19 @@ llm:
 
 ### 5.1 接口
 
-`/ai/chat` 已合并为同一个入口，不再把文本和文件拆成两个接口实现。当前支持以下调用方式：
+`/ai/chat` 已合并为同一个 POST 入口，不再支持 GET，也不再拆成文本接口 / 文件接口两套实现。请求体统一为 `multipart/form-data`。
+
+纯文本：
 
 ```http
-GET /ai/chat?description=你好&sessionId=abc
+POST /ai/chat
+Content-Type: multipart/form-data
+
+description=你好
+sessionId=abc
 ```
+
+文件上传：
 
 ```http
 POST /ai/chat?sessionId=abc
@@ -247,7 +255,7 @@ file=@note.txt
 | `description` | 推荐字段。用户描述或问题 |
 | `query` | 兼容旧调用的字段。若传了非空 `description`，以 `description` 为准 |
 | `sessionId` | 可选。支持 query 参数，也支持 form-data 字段 |
-| `file` | 可选。仅 `multipart/form-data` 时有效 |
+| `file` | 可选。仅 `multipart/form-data` 时有效；Swagger UI 中应显示为二进制文件选择框 |
 
 前端上一轮拿到 `data.memorySessionId` 后，后续无论是纯文本还是文件上传，都传同一个 `sessionId`。
 
