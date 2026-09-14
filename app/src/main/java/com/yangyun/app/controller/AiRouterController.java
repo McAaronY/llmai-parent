@@ -7,6 +7,7 @@ import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolExecutor;
 import com.yangyun.llmai.ai.tool.ToolFactory;
+import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.file.PathGuard;
@@ -78,31 +79,31 @@ public class AiRouterController {
 
     // ==================== 核心链路 ====================
 
-    @GetMapping("/ai/chat")
-    @Operation(summary = "智能对话（完整流程）",
-               description = "用户提问 → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；" +
-                             "响应包含本轮实际命中的 model 与累计 token 用量（输入/输出/缓存）。" +
-                             "语义记忆按 sessionId 归档：不传则用默认会话，传回上一轮响应的 memorySessionId 可以延续同一会话的语义记忆。" +
-                             "如果遇到 executor=FRONTEND 的工具，响应里会多出 sessionId + pendingToolCalls，" +
-                             "前端需在浏览器侧执行后调用 /ai/chat/tools/callback 回喂结果。")
-    public Result<AiConversationService.ConversationAnswer> chat(
-            @RequestParam("query") String query,
-            @RequestParam(value = "sessionId", required = false) String sessionId) {
-        return Resp.ok(conversationService.ask(query, sessionId));
-    }
-
-    @PostMapping("/ai/chat")
-    @Operation(summary = "智能对话（完整流程，支持文件上传）",
-               description = "用户提问（可附加文件） → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；"
+    @RequestMapping(value = "/ai/chat", method = {RequestMethod.GET, RequestMethod.POST})
+    @Operation(summary = "智能对话（统一入口：文本 / 文件）",
+               description = "用户提问 → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；"
+                             + "文本和文件上传共用同一个 /ai/chat 入口。GET 使用 query/description 参数；"
+                             + "POST 支持 form-data / multipart/form-data，可附带 file 文件。"
                              + "响应包含本轮实际命中的 model 与累计 token 用量（输入/输出/缓存）。"
-                             + "该接口与 GET /ai/chat 共用同一套 sessionId 上下文记忆：不传则使用默认会话，"
-                             + "传回上一轮响应的 memorySessionId 即可延续纯文本或文件上传对话的语义记忆。"
+                             + "语义记忆按 sessionId 归档：不传则使用默认会话，传回上一轮响应的 memorySessionId "
+                             + "即可延续纯文本或文件上传对话的语义记忆。"
                              + "文件会本地保存到 ai_chat_files，文本附件/图片附件会和本轮描述一起提交给模型。")
     public Result<AiConversationService.ConversationAnswer> chat(
-            @Parameter(description = "用户描述或问题", required = true) @RequestParam("description") String description,
-            @Parameter(description = "上传的文件（可选）", required = false) @RequestPart(value = "file", required = false) MultipartFile file,
-            @Parameter(description = "会话 ID（可选）", required = false) @RequestParam(value = "sessionId", required = false) String sessionId) throws IOException {
-        ChatUploadResult chat = buildChatUploadResult(description, file);
+            @Parameter(description = "用户描述或问题（推荐字段）", required = false)
+            @RequestParam(value = "description", required = false) String description,
+            @Parameter(description = "用户问题（兼容旧 GET 调用）", required = false)
+            @RequestParam(value = "query", required = false) String query,
+            @Parameter(description = "上传的文件（可选）", required = false)
+            @RequestPart(value = "file", required = false) MultipartFile file,
+            @Parameter(description = "会话 ID（可选）", required = false)
+            @RequestParam(value = "sessionId", required = false) String sessionId) throws IOException {
+        String text = firstNonBlank(description, query);
+        boolean hasText = text != null && !text.isBlank();
+        boolean hasFile = file != null && !file.isEmpty();
+        if (!hasText && !hasFile) {
+            throw BusinessException.badRequest("description/query/file 不能同时为空");
+        }
+        ChatUploadResult chat = buildChatUploadResult(hasText ? text : "", file);
         return Resp.ok(conversationService.ask(chat.userQuery(), sessionId, chat.attachments()));
     }
 
@@ -217,6 +218,10 @@ public class AiRouterController {
 
     /** 文件上传后提交给会话服务的文本摘要和多模态附件。 */
     private record ChatUploadResult(String userQuery, List<ContentPart> attachments) {}
+
+    private static String firstNonBlank(String first, String second) {
+        return first != null && !first.isBlank() ? first : second;
+    }
 
     /**
      * 前端 FRONTEND 工具执行结果回喂：恢复 LLM 推理。

@@ -20,11 +20,12 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-@DisplayName("AI 对话入口：文件上传和纯文本共用 sessionId 记忆链路")
+@DisplayName("AI 对话入口：文本和文件共用同一个 /ai/chat 接口与 sessionId 记忆链路")
 class AiRouterControllerMemoryTest {
 
     @TempDir
@@ -49,25 +50,30 @@ class AiRouterControllerMemoryTest {
     }
 
     @Test
-    @DisplayName("GET /ai/chat 和 POST /ai/chat 使用同一个 sessionId")
-    void getAndPostUseSameSessionId() throws Exception {
-        controller.chat("纯文本：我叫什么？", "shared-session");
+    @DisplayName("纯文本入口和文件入口使用同一个 sessionId")
+    @SuppressWarnings("unchecked")
+    void textAndFileUseSameSessionId() throws Exception {
+        ArgumentCaptor<String> textQueryCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<List<ContentPart>> textPartsCaptor = ArgumentCaptor.forClass(List.class);
+        controller.chat(null, "纯文本：我叫什么？", null, "shared-session");
+        verify(conversationService).ask(textQueryCaptor.capture(), eq("shared-session"), textPartsCaptor.capture());
+        assertThat(textQueryCaptor.getValue()).isEqualTo("纯文本：我叫什么？");
+        assertThat(textPartsCaptor.getValue()).isEmpty();
+
+        clearInvocations(conversationService);
 
         MockMultipartFile file = new MockMultipartFile("file", "note.txt", "text/plain", "用户名字是张三".getBytes());
-        controller.chat("看这个文件", file, "shared-session");
+        ArgumentCaptor<String> fileQueryCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<List<ContentPart>> filePartsCaptor = ArgumentCaptor.forClass(List.class);
+        controller.chat("看这个文件", null, file, "shared-session");
+        verify(conversationService).ask(fileQueryCaptor.capture(), eq("shared-session"), filePartsCaptor.capture());
 
-        verify(conversationService).ask(eq("纯文本：我叫什么？"), eq("shared-session"));
-        ArgumentCaptor<String> queryCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<List<ContentPart>> partsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(conversationService).ask(queryCaptor.capture(), eq("shared-session"), partsCaptor.capture());
-
-        assertThat(queryCaptor.getValue())
+        assertThat(fileQueryCaptor.getValue())
                 .contains("看这个文件")
                 .contains("note.txt")
-                .contains("本地路径:");
-        assertThat(queryCaptor.getValue())
+                .contains("本地路径:")
                 .doesNotContain("用户名字是张三");
-        assertThat(partsCaptor.getValue())
+        assertThat(filePartsCaptor.getValue())
                 .anySatisfy(part -> {
                     assertThat(part.type()).isEqualTo("text");
                     assertThat(part.text()).contains("用户名字是张三");
@@ -79,7 +85,7 @@ class AiRouterControllerMemoryTest {
     @SuppressWarnings("unchecked")
     void uploadedFileTextIsSeparatedFromAttachments() throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "long.txt", "text/plain", "文件正文".getBytes());
-        controller.chat("请分析这个文件", file, "file-session");
+        controller.chat("请分析这个文件", null, file, "file-session");
 
         ArgumentCaptor<String> queryCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<List<ContentPart>> partsCaptor = ArgumentCaptor.forClass(List.class);

@@ -18,7 +18,7 @@
 
 ### 2.1 AI 对话文件上传
 
-- 支持 `POST /ai/chat` 以 `multipart/form-data` 上传文件。
+- 使用同一个 `/ai/chat` 入口支持纯文本和文件上传。文本可以传 `description`（推荐）或旧字段 `query`；文件通过 `multipart/form-data` 的 `file` 字段上传。
 - 文件描述和文件内容会一起提交给当前会话的模型链路。
 - 上传文件需要落盘保存，并保留本地路径，后续 Agent / 工具可以读取该路径。
 - 支持文本、图片、PDF、视频、其他二进制文件：
@@ -226,24 +226,37 @@ llm:
 
 ### 5.1 接口
 
+`/ai/chat` 已合并为同一个入口，不再把文本和文件拆成两个接口实现。当前支持以下调用方式：
+
 ```http
-GET  /ai/chat?query=你好&sessionId=abc
-POST /ai/chat
+GET /ai/chat?description=你好&sessionId=abc
+```
+
+```http
+POST /ai/chat?sessionId=abc
 Content-Type: multipart/form-data
 
 description=请看这个文件
 file=@note.txt
-sessionId=abc
 ```
 
-`sessionId` 支持 multipart 字段和 query 参数。前端上一轮拿到 `data.memorySessionId` 后，后续无论是 GET 纯文本还是 POST 文件上传，都传同一个 `sessionId`。
+字段规则：
+
+| 字段 | 说明 |
+|---|---|
+| `description` | 推荐字段。用户描述或问题 |
+| `query` | 兼容旧调用的字段。若传了非空 `description`，以 `description` 为准 |
+| `sessionId` | 可选。支持 query 参数，也支持 form-data 字段 |
+| `file` | 可选。仅 `multipart/form-data` 时有效 |
+
+前端上一轮拿到 `data.memorySessionId` 后，后续无论是纯文本还是文件上传，都传同一个 `sessionId`。
 
 ### 5.2 记忆规则
 
 | 场景 | 进入模型的内容 | 进入会话/语义记忆的内容 |
 |---|---|---|
 | 纯文本 | system + 历史语义 + user 文本 | user 文本与 assistant 答案摘要 |
-| 文件上传 | system + 历史语义 + user 多模态消息（摘要文本 + text/image 附件） | 文件摘要、文件名、本地路径、类型、大小；不把图片 base64 等大体积附件长期写入历史 |
+| 文件上传 | 同一个 `/ai/chat`：system + 历史语义 + user 多模态消息（摘要文本 + text/image 附件） | 文件摘要、文件名、本地路径、类型、大小；不把图片 base64 等大体积附件长期写入历史 |
 
 因此，文件上传轮次和纯文本轮次在同一个 `sessionId` 下共享上下文。
 
@@ -265,7 +278,7 @@ sessionId=abc
 
 | 测试 | 覆盖点 |
 |---|---|
-| `AiRouterControllerMemoryTest` | GET 纯文本和 POST 文件上传都传入同一 `sessionId`；文本附件进入 attachments，文字摘要进入会话文本 |
+| `AiRouterControllerMemoryTest` | `/ai/chat` 文本入口和文件入口共用同一 sessionId；文本附件进入 attachments，文字摘要进入会话文本 |
 | `LlmChatClientAttachmentMemoryTest` | 附件只影响本轮模型输入；会话历史保存文字摘要，不污染原始附件内容；下一轮仍能看到上一轮摘要 |
 | `LlmAdminControllerTest` | provider 列表不是 Agent 列表；新增 provider；当前 Agent 使用供应商；Agent 切换供应商；切换不存在 provider 返回 404 |
 | `SemanticMemoryConversationTest` | 原有语义记忆累计链路仍通过 |
