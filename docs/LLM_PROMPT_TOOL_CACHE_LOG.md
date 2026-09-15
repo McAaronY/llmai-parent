@@ -30,8 +30,9 @@ llm:
 
   tool:                         # 工具调用循环（functionCall loop）保护
     max-rounds: 8               # 一次提问里工具调用循环的最大轮次（原来写死在代码里）
-    block-duplicate-calls: true # 同工具 + 同参数的重复调用不再执行，只回喂提示（见
-                                #   docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）
+    block-duplicate-calls: true # 同工具 + 同参数的重复调用不再执行，只回喂提示
+    max-calls-per-tool: 3       # 一次提问里同一个工具最多调几次（含换参数的），0=不限制
+    max-result-chars: 6000      # 单条工具结果回喂大模型前的长度闸门，0=不限制
 
   skills:
     max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/llmai-skills.md）
@@ -198,7 +199,10 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | 日志太大 | prod `llm.log.max-payload-chars: 2000`，或临时把 MCP 工具很多的 Agent 降级日志级别 |
 | 技能没被用上 | 搜 `🧰 Agent[...] 注入技能工具`，再看是否被压缩掉了（`技能提示词...已压缩到`） |
 | 一个提问里同一个工具被调了好几次、还没结果 | 搜 `♻️ [缓存命中]` 与 `🚫 ... 重复调用工具`；说明工具返回了歧义但没给消歧参数，见 `docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md` |
-| 天气工具让用户选编号 | 搜 `🌏 天气查询[...]有 N 个同级同名候选`；用户回编号后模型应带 `seq` 再调一次，没带就看 `queryWeather` 的 description 是否被改坏 |
+| 天气工具让用户选编号 | 搜 `🌏 天气查询[拼音\|中文]有 N 个...`；清单每行都带 `（seq=N）`，模型应原样转述并带 `seq` 再调一次 |
+| 天气查出来是别的城市 | 搜 `🌏 天气查询[...]锁定地点`；多半是模型没把用户原文写进 `cityCn`，看 `📤 [LLM请求` 里的 `arguments` |
+| 工具结果被截断 | 搜 `✂️ 工具结果 N字 超过上限`；需要更多数据就调大 `llm.tool.max-result-chars`（或改工具只返回必要字段） |
+| 用户看到「这次没能查出确定结果」 | 搜 `🛑 ... 走统一降级出口` 与 `❌ 异常记录`；这是唯一的不可收敛出口，原因写在括号里 |
 
 ---
 

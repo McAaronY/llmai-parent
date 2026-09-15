@@ -3,6 +3,7 @@ package com.yangyun.llmai.ai.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,11 +14,57 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * {@link GeoCandidates} 单元测试：模糊地理编码结果 → 「能自动锁定」还是「该问用户」的判定。
+ * {@link GeoCandidates} 单元测试：模糊地理编码结果 → 「能不能自动锁定」与「编号稳不稳定」。
+ *
+ * <p>数据都取自线上日志：{@code zhuhai}（1 个地级市 + 一堆近名村子）、
+ * {@code xinyi}（中文接口把写法完全不同、人口更大的「新安」排在了第一位，
+ * 而 {@code language=en} 里它的英文名也写作 Xinyi，靠拉丁名根本分不出来）。</p>
  */
 class GeoCandidatesTest {
 
     private final ObjectMapper om = new ObjectMapper();
+
+    /** xinyi 的真实返回（截自 23:07 日志） */
+    private static final String XINYI_RESULTS = """
+            [
+              {"id":1789262,"name":"新安","latitude":34.38424,"longitude":118.34617,
+               "feature_code":"PPLA3","population":300511,"admin1":"江苏","admin2":"徐州市","admin3":"新沂市"},
+              {"id":1812057,"name":"信宜","latitude":22.37303,"longitude":110.94746,
+               "feature_code":"PPL","population":98259,"admin1":"广东","admin2":"茂名市"},
+              {"id":1788520,"name":"信义","latitude":34.56954,"longitude":109.59966,
+               "feature_code":"PPLA4","admin1":"陕西","admin2":"渭南市"},
+              {"id":1788519,"name":"Xinyi","latitude":37.55194,"longitude":111.2825,
+               "feature_code":"PPL","admin1":"山西","admin2":"吕梁市"},
+              {"id":1788794,"name":"Xinyi","latitude":35.6475,"longitude":116.67361,
+               "feature_code":"PPL","admin1":"山东","admin2":"济宁市"},
+              {"id":1914472,"name":"新义","latitude":23.86,"longitude":112.65,
+               "feature_code":"PPL","admin1":"广东","admin2":"清远市"},
+              {"id":2033801,"name":"Xinyi","latitude":44.04611,"longitude":123.85278,
+               "feature_code":"PPL","admin1":"吉林","admin2":"松原市"},
+              {"id":7053065,"name":"新义","latitude":31.20287,"longitude":118.34748,
+               "feature_code":"PPL","admin1":"安徽","admin2":"芜湖市"},
+              {"id":7348829,"name":"Xinyi","latitude":35.28211,"longitude":105.70305,
+               "feature_code":"PPL","admin1":"甘肃","admin2":"平凉市"},
+              {"id":7512551,"name":"Xinyi","latitude":39.5214,"longitude":112.98738,
+               "feature_code":"PPL","admin1":"山西","admin2":"朔州市"}
+            ]
+            """;
+
+    /** zhuhai 的真实返回（截自 21:58 日志） */
+    private static final String ZHUHAI_RESULTS = """
+            [
+              {"id":1790437,"name":"珠海市","latitude":22.27694,"longitude":113.56778,
+               "feature_code":"PPLA2","population":2207090,"admin1":"广东","admin2":"珠海市","admin3":"香洲区"},
+              {"id":12495684,"name":"茶山","latitude":29.36937,"longitude":105.88323,
+               "feature_code":"PPLA4","population":42383,"admin1":"重庆市","admin2":"重庆市"},
+              {"id":6912052,"name":"竹海","latitude":28.49505,"longitude":104.93215,
+               "feature_code":"PPL","admin1":"四川","admin2":"宜宾市"},
+              {"id":8708290,"name":"珠海","latitude":35.87124,"longitude":119.99638,
+               "feature_code":"PPL","admin1":"山东","admin2":"青岛市"},
+              {"id":10414693,"name":"朱海村","latitude":33.00962,"longitude":117.29687,
+               "feature_code":"PPL","admin1":"安徽","admin2":"蚌埠市"}
+            ]
+            """;
 
     private ObjectNode city(long id, String name, String admin1, String admin2,
                             String featureCode, long population) {
@@ -35,6 +82,14 @@ class GeoCandidatesTest {
         return node;
     }
 
+    private JsonNode results(String json) {
+        try {
+            return om.readTree(json);
+        } catch (Exception e) {
+            throw new IllegalStateException("测试数据不是合法 JSON", e);
+        }
+    }
+
     private JsonNode array(ObjectNode... nodes) {
         ArrayNode arr = om.createArrayNode();
         for (ObjectNode n : nodes) {
@@ -43,51 +98,47 @@ class GeoCandidatesTest {
         return arr;
     }
 
+    /** 两个写法一致、人口相当的地级市 → 真歧义，必须让用户选 */
+    private List<GeoCandidates.Candidate> twoCities() {
+        return GeoCandidates.ranked(array(
+                city(1, "吉林市", "吉林", "吉林市", "PPLA2", 3_950_000),
+                city(2, "吉林市", "广东", "汕尾市", "PPLA2", 3_600_000)), "吉林市");
+    }
+
+    // ==================== 同名度（靠用户原文的中文写法，不靠拉丁名） ====================
+
     @Test
-    @DisplayName("排序：地级市排在乡镇/村庄前面，同级看人口")
-    void ranksByAdminLevelThenPopulation() {
-        JsonNode results = array(
-                city(3, "珠海村", "广东", "珠海市", "PPL", 0),
-                city(1, "珠海市", "广东", "珠海市", "PPLA2", 2_200_000),
-                city(4, "南屏", "广东", "珠海市", "PPLA4", 50_000),
-                city(2, "珠海镇", "山东", "青岛市", "PPLA3", 300_000));
+    @DisplayName("cityCn=信宜：写法不同的新安/信义/新义全部剔除，只剩信宜")
+    void keepsOnlyCandidatesSpelledLikeUserInput() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), "信宜");
 
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results);
-
-        assertThat(ranked).extracting(GeoCandidates.Candidate::name)
-                .containsExactly("珠海市", "珠海镇", "南屏", "珠海村");
+        assertThat(ranked).hasSize(1);
+        assertThat(ranked.getFirst().name()).isEqualTo("信宜");
+        assertThat(ranked.getFirst().nameTier()).isEqualTo(GeoCandidates.TIER_EXACT);
     }
 
     @Test
-    @DisplayName("同名同省只留一条，避免清单里出现重复选项")
-    void dedupesSameNameSameRegion() {
-        JsonNode results = array(
-                city(1, "珠海市", "广东", "珠海市", "PPLA2", 2_200_000),
-                city(2, "珠海市", "广东", "珠海市", "PPLA2", 10));
-
-        assertThat(GeoCandidates.ranked(results)).hasSize(1);
+    @DisplayName("带不带「市」后缀都算同一个写法（珠海市=珠海、信宜市=信宜）")
+    void administrativeSuffixDoesNotBreakMatching() {
+        assertThat(GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海市").getFirst().name()).isEqualTo("珠海市");
+        assertThat(GeoCandidates.ranked(results(XINYI_RESULTS), "信宜市").getFirst().name()).isEqualTo("信宜");
     }
 
     @Test
-    @DisplayName("缺经纬度的脏数据直接丢掉，不会走到后面的天气查询")
-    void skipsRowsWithoutCoordinates() {
-        ObjectNode broken = om.createObjectNode();
-        broken.put("id", 9);
-        broken.put("name", "没有坐标的地方");
-        broken.put("feature_code", "PPLA2");
+    @DisplayName("拉丁名帮不上忙：新安的英文名也是 Xinyi，所以只能信中文写法")
+    void latinNamesAreIdenticalSoChineseNameIsTheOnlySignal() {
+        List<GeoCandidates.Candidate> noCn = GeoCandidates.ranked(results(XINYI_RESULTS), null);
 
-        assertThat(GeoCandidates.ranked(array(broken, city(1, "北京市", "北京", "北京市", "PPLA", 21_000_000))))
-                .extracting(c -> c.name())
-                .containsExactly("北京市");
+        assertThat(noCn).isNotEmpty();
+        assertThat(noCn).extracting(GeoCandidates.Candidate::name).contains("新安");
+        assertThat(noCn.getFirst().name()).isEqualTo("新安");   // 没 cityCn 时按人口排，会顶到第一
+        assertThat(noCn.getFirst().nameTier()).isEqualTo(GeoCandidates.TIER_NEUTRAL);
     }
 
     @Test
-    @DisplayName("只有 1 个显著候选 → 自动锁定，不追问用户")
-    void autoPicksSingleSignificantCandidate() {
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "珠海市", "广东", "珠海市", "PPLA2", 2_200_000),
-                city(2, "珠海", "山东", "青岛市", "PPL", 0),
-                city(3, "竹海村", "江苏", "无锡市", "PPL", 0)));
+    @DisplayName("珠海：剔除茶山/朱海村等写法不同的候选后，珠海市人口绝对优势 → 自动锁定")
+    void autoPicksDominantZhuhai() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海");
 
         GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
 
@@ -97,27 +148,152 @@ class GeoCandidatesTest {
     }
 
     @Test
-    @DisplayName("两个都是县级以上 → 需要用户选择，并给出可回传的编号")
-    void asksWhenTwoSignificantCandidates() {
+    @DisplayName("用户写的地名在候选里根本找不到 → 退回按人口排并列出让用户选")
+    void fallsBackWhenUserSpellingMatchesNothing() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), "汕头");
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
+
+        assertThat(ranked).extracting(GeoCandidates.Candidate::name).contains("新安");
+        assertThat(outcome.choices()).isNotEmpty();
+    }
+
+    // ==================== 自动锁定 vs 问用户 ====================
+
+    @Test
+    @DisplayName("两个写法一致、人口相当的地级市 → 需要用户选择，并打印可直接回传的 seq")
+    void asksWhenTwoComparableCities() {
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(twoCities(), null, null);
+
+        assertThat(outcome.needUserChoice()).isTrue();
+        assertThat(outcome.choices()).extracting(GeoCandidates.Numbered::seq).containsExactly(1, 2);
+
+        String text = GeoCandidates.askUserText("jilin", outcome.choices(), outcome.note());
+        assertThat(text)
+                .startsWith(GeoCandidates.NEED_CHOICE_FLAG)
+                .contains("1. 吉林市（吉林 吉林市｜地级市｜人口3950000）（seq=1）")
+                .contains("2. 吉林市（广东 汕尾市｜地级市｜人口3600000）（seq=2）")
+                .contains("seq=用户选的那一行括号里的 seq")
+                .doesNotContain("latitude")
+                .doesNotContain("feature_code");
+    }
+
+    @Test
+    @DisplayName("人口差 5 倍以上就不算歧义：直接锁定大城市，不烦用户")
+    void dominantPopulationSkipsTheQuestion() {
         List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "吉林市", "吉林", "吉林市", "PPLA2", 3_950_000),
-                city(2, "吉林市", "广东", "汕尾市", "PPLA3", 120_000)));
+                city(1, "长春市", "吉林", "长春市", "PPLA", 9_000_000),
+                city(2, "长春市", "吉林", "四平市", "PPL", 10_000)), "长春");
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
+
+        assertThat(outcome.needUserChoice()).isFalse();
+        assertThat(outcome.picked().id()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("没传 cityCn 时不会静默选错城（新安人口更大），而是列出让用户选")
+    void neverSilentlyPicksWhenWritingUnknown() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), null);
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
+
+        assertThat(outcome.needUserChoice()).isTrue();
+        assertThat(outcome.choices()).extracting(n -> n.candidate().name()).contains("信宜");
+    }
+
+    @Test
+    @DisplayName("零人口的小地名互相比级别：级别相近也要用户选")
+    void comparesLevelsWhenPopulationUnknown() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
+                city(1, "某家村", "江苏", "宿迁市", "PPL", 0),
+                city(2, "某家村", "安徽", "蚌埠市", "PPL", 0)), "某家村");
 
         GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
 
         assertThat(outcome.needUserChoice()).isTrue();
         assertThat(outcome.choices()).hasSize(2);
+    }
 
-        String text = GeoCandidates.askUserText("jilin", outcome.choices(), outcome.note());
-        assertThat(text)
-                .startsWith(GeoCandidates.NEED_CHOICE_FLAG)
-                .contains("1. 吉林市（吉林 吉林市｜地级市｜人口3950000）")
-                .contains("2. 吉林市（广东 汕尾市｜县城｜人口120000）")
-                .contains("seq=编号");
+    // ==================== 编号稳定性（上一版踩过：清单里的 1 和 seq=1 不是同一个地方） ====================
+
+    /** 三个写法一致的地级市：1=江苏 300 万、2=广东茂名 100 万、3=广东清远 90 万 */
+    private List<GeoCandidates.Candidate> threeCities() {
+        return GeoCandidates.ranked(array(
+                city(1, "信宜", "江苏", "南京市", "PPLA2", 3_000_000),
+                city(2, "信宜", "广东", "茂名市", "PPLA2", 1_000_000),
+                city(3, "信宜", "广东", "清远市", "PPLA2", 900_000)), "信宜");
     }
 
     @Test
-    @DisplayName("显著候选超过 5 条时只列前 5 条")
+    @DisplayName("admin1 收窄后打印的编号仍等于候选表下标，回传 seq 落回同一个地方")
+    void seqNumberingIsStableAcrossCalls() {
+        List<GeoCandidates.Candidate> ranked = threeCities();
+
+        // 第一轮：模型带 admin1=广东，列出来的是第 2、3 条（编号不连续，但那就是 seq 的值）
+        GeoCandidates.Outcome narrowed = GeoCandidates.decide(ranked, null, "广东");
+        assertThat(narrowed.needUserChoice()).isTrue();
+        assertThat(narrowed.choices()).extracting(GeoCandidates.Numbered::seq).containsExactly(2, 3);
+        assertThat(narrowed.choices().get(1).candidate().region()).isEqualTo("广东 清远市");
+
+        // 第二轮：用户选第 3 条，模型带 seq=3（不必再重复 admin1）—— 必须落回同一个清远
+        assertThat(GeoCandidates.decide(ranked, 3, null).picked().region()).isEqualTo("广东 清远市");
+        assertThat(GeoCandidates.decide(ranked, 2, null).picked().region()).isEqualTo("广东 茂名市");
+    }
+
+    @Test
+    @DisplayName("编号越界时把清单再列一遍并说明有效编号，不静默挑一个")
+    void seqOutOfRangeListsChoicesAgain() {
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(twoCities(), 9, null);
+
+        assertThat(outcome.needUserChoice()).isTrue();
+        assertThat(outcome.note()).contains("seq=9 超出范围（有效编号 1~2）");
+        assertThat(outcome.choices()).hasSize(2);
+    }
+
+    // ==================== admin1 与工具方法 ====================
+
+    @Test
+    @DisplayName("admin1 能按省/市收窄到唯一候选，带不带后缀、写法多全都能匹配")
+    void admin1NarrowsToSingleCandidate() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), null);
+
+        assertThat(GeoCandidates.decide(ranked, null, "广东省").picked().name()).isEqualTo("信宜");
+        assertThat(GeoCandidates.decide(ranked, null, "茂名").picked().name()).isEqualTo("信宜");
+        assertThat(GeoCandidates.decide(ranked, null, "广东 茂名市").picked().name()).isEqualTo("信宜");
+    }
+
+    @Test
+    @DisplayName("admin1 完全匹配不上时忽略它并说明原因")
+    void admin1MissIsExplained() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), "信宜");
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, "黑龙江");
+
+        assertThat(outcome.needUserChoice()).isFalse();
+        assertThat(outcome.picked().name()).isEqualTo("信宜");
+        assertThat(outcome.note()).contains("admin1=黑龙江 没有匹配到候选，已忽略它");
+    }
+
+    @Test
+    @DisplayName("同名同省只留一条；缺经纬度的脏数据直接丢")
+    void dedupesAndSkipsDirtyRows() {
+        ObjectNode broken = om.createObjectNode();
+        broken.put("id", 99);
+        broken.put("name", "珠海市");
+        broken.put("feature_code", "PPLA2");
+
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
+                broken,
+                city(1, "珠海市", "广东", "珠海市", "PPLA2", 2_200_000),
+                city(2, "珠海市", "广东", "珠海市", "PPLA2", 10)), "珠海");
+
+        assertThat(ranked).hasSize(1);
+        assertThat(ranked.getFirst().id()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("候选表最多列 5 条，提示文本控制在 800 字内")
     void capsChoiceList() {
         List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
                 city(1, "A市", "省一", "A市", "PPLA2", 1_000_000),
@@ -125,77 +301,38 @@ class GeoCandidatesTest {
                 city(3, "A市", "省三", "A市", "PPLA2", 800_000),
                 city(4, "A市", "省四", "A市", "PPLA2", 700_000),
                 city(5, "A市", "省五", "A市", "PPLA2", 600_000),
-                city(6, "A市", "省六", "A市", "PPLA2", 500_000)));
-
-        assertThat(GeoCandidates.significantOf(ranked)).hasSize(GeoCandidates.MAX_CHOICES);
-        assertThat(GeoCandidates.decide(ranked, null, null).choices()).hasSize(GeoCandidates.MAX_CHOICES);
-    }
-
-    @Test
-    @DisplayName("seq 按清单编号命中对应候选，越界时回清单+说明")
-    void seqSelectsFromChoiceList() {
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "吉林市", "吉林", "吉林市", "PPLA2", 3_950_000),
-                city(2, "吉林市", "广东", "汕尾市", "PPLA3", 120_000)));
-
-        assertThat(GeoCandidates.decide(ranked, 1, null).picked().region()).isEqualTo("吉林 吉林市");
-        assertThat(GeoCandidates.decide(ranked, 2, null).picked().region()).isEqualTo("广东 汕尾市");
-
-        GeoCandidates.Outcome outOfRange = GeoCandidates.decide(ranked, 3, null);
-        assertThat(outOfRange.needUserChoice()).isTrue();
-        assertThat(outOfRange.note()).contains("seq=3 超出范围（有效编号 1~2）");
-    }
-
-    @Test
-    @DisplayName("admin1 能按省份收窄；收窄后仍多个就继续问，匹配不上就说明原因")
-    void admin1NarrowsCandidates() {
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "吉林市", "吉林", "吉林市", "PPLA2", 3_950_000),
-                city(2, "吉林市", "广东", "汕尾市", "PPLA3", 120_000)));
-
-        assertThat(GeoCandidates.decide(ranked, null, "广东省").picked().id()).isEqualTo(2);
-        assertThat(GeoCandidates.decide(ranked, null, "汕尾").picked().id()).isEqualTo(2);
-        assertThat(GeoCandidates.decide(ranked, null, "广东汕尾市").picked().id()).isEqualTo(2);
-        assertThat(GeoCandidates.decide(ranked, null, "黑龙江").needUserChoice()).isTrue();
-        assertThat(GeoCandidates.decide(ranked, null, "黑龙江").note()).contains("没有匹配到任何候选");
-    }
-
-    @Test
-    @DisplayName("全是村级小地名时取最相关一条，至少不把用户卡在选择上")
-    void fallsBackToTopRankedListWhenNothingSignificant() {
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "朱海村", "江苏", "宿迁市", "PPL", 0),
-                city(2, "竹海", "四川", "宜宾市", "PPL", 0)));
+                city(6, "A市", "省六", "A市", "PPLA2", 500_000)), "A市");
 
         GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, null);
 
-        assertThat(outcome.needUserChoice()).isFalse();
-        assertThat(outcome.picked().id()).isEqualTo(1);
-        assertThat(outcome.note()).contains("已按最相关的一条查询");
+        assertThat(outcome.choices()).hasSize(GeoCandidates.MAX_CHOICES);
+        assertThat(GeoCandidates.askUserText("a", outcome.choices(), null)).hasSizeLessThan(800);
     }
 
     @Test
-    @DisplayName("省份名带不带「省/市/自治区」后缀都能匹配")
-    void normalizesAdministrativeSuffixes() {
+    @DisplayName("锁定文本带【查询地点】前缀和省市级别，方便模型告诉用户按哪儿查的")
+    void locatedTextIsHumanReadable() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海");
+        GeoCandidates.Candidate picked = GeoCandidates.decide(ranked, null, null).picked();
+
+        assertThat(GeoCandidates.locatedText(picked, "注：随便一句"))
+                .startsWith("【查询地点】珠海市（广东 珠海市｜地级市｜人口2207090）")
+                .contains("注：随便一句")
+                .endsWith("\n");
+    }
+
+    @Test
+    @DisplayName("归一化：大小写、标点、行政后缀都不影响比对")
+    void normalizesKeysAndSuffixes() {
+        assertThat(GeoCandidates.normalizeKey("Xin'an")).isEqualTo("xinan");
+        assertThat(GeoCandidates.normalizeKey("ZHUHAI")).isEqualTo("zhuhai");
         assertThat(GeoCandidates.normalizeRegion("广东省")).isEqualTo(GeoCandidates.normalizeRegion("广东"));
-        assertThat(GeoCandidates.normalizeRegion("吉林市")).isEqualTo(GeoCandidates.normalizeRegion("吉林"));
         assertThat(GeoCandidates.normalizeRegion("内蒙古自治区")).isEqualTo("内蒙古");
-        assertThat(GeoCandidates.normalizeRegion("")).isEmpty();
+        assertThat(GeoCandidates.compactRegion("广东 汕尾市")).isEqualTo("广东汕尾");
         assertThat(GeoCandidates.normalizeRegion(null)).isEmpty();
-    }
-
-    @Test
-    @DisplayName("结果文本里没有原始字段名，不会把 2000 多字 JSON 再塞回上下文")
-    void choiceTextIsCompact() {
-        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
-                city(1, "吉林市", "吉林", "吉林市", "PPLA2", 3_950_000),
-                city(2, "吉林市", "广东", "汕尾市", "PPLA3", 120_000)));
-
-        String text = GeoCandidates.askUserText("jilin", GeoCandidates.significantOf(ranked), null);
-
-        assertThat(text).hasSizeLessThan(600)
-                .doesNotContain("latitude")
-                .doesNotContain("feature_code")
-                .doesNotContain("\"name\"");
+        assertThat(GeoCandidates.nameTier("信宜", "信宜市")).isEqualTo(GeoCandidates.TIER_EXACT);
+        assertThat(GeoCandidates.nameTier("新安", "信宜")).isEqualTo(GeoCandidates.TIER_DIFFERENT);
+        assertThat(GeoCandidates.nameTier("信宜街道", "信宜")).isEqualTo(GeoCandidates.TIER_NEUTRAL);
+        assertThat(GeoCandidates.nameTier("信宜", null)).isEqualTo(GeoCandidates.TIER_NEUTRAL);
     }
 }

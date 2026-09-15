@@ -13,42 +13,55 @@ import com.fasterxml.jackson.databind.JsonNode;
  * 地理编码候选归一。
  *
  * <p>open-meteo 的 geocoding 接口是<b>模糊匹配</b>：输入拼音 {@code zhuhai} 会一次返回
- * 「珠海市(广东)」「珠海(山东青岛)」「茶山(重庆)」「竹海(四川)」「朱海村…」等 10 条结果。
- * 以前天气工具只看「返回条数是不是 1」，于是任何同名/近似名都会退回一句
- * 「以下多个城市 …… 哪一个是你需要的呢？」，而工具唯一的入参 {@code city} 又是拼音，
- * 大模型再怎么换说法都还原不出同一串拼音 —— 只能反复用同一参数重调，形成结构性死循环。</p>
+ * 「珠海市(广东)」「珠海(山东青岛)」「茶山(重庆)」「竹海(四川)」「朱海村…」等 10 条结果；
+ * 输入 {@code xinyi} 甚至会把「新安(江苏，拼音 xinan)」也带进来。以前天气工具只看
+ * 「返回条数是不是 1」，于是任何同名/近似名都只退回一句「以下多个城市 …… 哪一个是你需要的呢？」，
+ * 而工具唯一的入参 {@code city} 又是拼音 —— 大模型再怎么换说法都还原不出同一串拼音，
+ * 只能反复重发同一个调用，形成结构性死循环（见 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）。</p>
  *
- * <p>本类把候选整理成一个<b>有出口的</b>决策，配合 {@code seq}/{@code admin1} 两个新入参，
- * 让「多个候选」能真正落到唯一城市上：</p>
+ * <p>本类把候选整理成一个<b>有出口、且编号稳定</b>的决策：</p>
  * <ol>
- *   <li><b>排序</b>：行政级别高者优先，同级别看人口，都相同看地名 id（保证编号稳定，下一轮重算也一致）；</li>
- *   <li><b>显著性</b>：地级市及以上（或人口 ≥ 10 万）才算「真正的歧义候选」，
- *       同名/近名的村庄、模糊匹配出来的不相关地名直接丢弃，避免把噪声摆到用户面前；</li>
- *   <li><b>决策</b>：显著候选只有 1 个 → 自动采用（并在结果里说明按哪座城市查的）；
- *       ≥ 2 个 → 返回带编号的候选清单，让大模型本轮就把选项转述给用户，用户选定后用
- *       {@code seq}/{@code admin1} 再查一次。</li>
+ *   <li><b>同名度分层</b>：拿<b>用户原文里的中文地名</b>（新增的 {@code cityCn} 入参）与候选 {@code name} 比对，
+ *       写法一致（信宜）优先，写法不同（新安/信义/新义）直接剔除。
+ *       注意不能靠 {@code language=en} 的拉丁名校验：实测同一个 id 1789262 中文名「新安」、
+ *       英文名也返回 {@code Xinyi}，比对不出差异；只有中文写法能分出「信宜 ≠ 新安」。</li>
+ *   <li><b>排序</b>：同名度 → 人口 → 行政级别 → 地名 id，保证同一关键词每次解析出的顺序完全一致；</li>
+ *   <li><b>全局稳定编号</b>：清单里每条打印的编号就是它在排序后候选表里的下标，
+ *       所以 {@code seq} 不随「是否带过 admin1」「候选被收窄到几条」而变化
+ *       （第一版踩过这个坑：清单里的 1 是信宜、seq=1 却按另一套顺序解析成新安）；</li>
+ *   <li><b>是否该问用户</b>：只有和第一名<b>量级相当</b>（同级，或人口差不到 {@link #DOMINANCE_RATIO} 倍）
+ *       的候选才算竞争者；没有竞争者就自动锁定，并把「按哪座城查的」写进结果，用户一句话就能纠正。</li>
  * </ol>
  */
 public final class GeoCandidates {
 
-    /** 候选清单最多列几条，再多大模型也转述不完 */
+    /** 一次最多列几条候选给用户，再多也读不完 */
     public static final int MAX_CHOICES = 5;
 
-    /** 人口达到这个量级就认为是「值得让用户选」的地方 */
-    static final long SIGNIFICANT_POPULATION = 100_000L;
+    /** 第一名人口是竞争者的多少倍以上就不算歧义（直接锁定第一名） */
+    static final int DOMINANCE_RATIO = 5;
 
-    /** 行政级别达到这个档位（地级市及以上）就认为是「值得让用户选」的地方 */
     static final int SIGNIFICANT_LEVEL_RANK = 80;
+
+    /** 同名度：候选地名与用户原文写法完全一致（cityCn=信宜 → 信宜） */
+    public static final int TIER_EXACT = 0;
+    /** 同名度：一方包含另一方，或没传 cityCn（无从判断） */
+    public static final int TIER_NEUTRAL = 1;
+    /** 同名度：写法明显不同（cityCn=信宜 → 新安/信义/钟山），有更好的候选时剔除 */
+    public static final int TIER_DIFFERENT = 2;
 
     /** 歧义结果的统一开头标记，大模型和日志都靠它判断「这条需要用户选择」 */
     public static final String NEED_CHOICE_FLAG = "【需要用户选择】";
+
+    /** 已锁定结果的统一开头标记 */
+    public static final String LOCATED_FLAG = "【查询地点】";
 
     private GeoCandidates() {
     }
 
     /** 一条地理编码结果 */
     public record Candidate(String name, String admin1, String admin2, String featureCode,
-                            long population, String latitude, String longitude, long id) {
+                            long population, String latitude, String longitude, long id, int nameTier) {
 
         /** open-meteo feature_code → 档位分，越大越「像个城市」 */
         int levelRank() {
@@ -64,7 +77,7 @@ public final class GeoCandidates {
             };
         }
 
-        /** 级别中文说明，只用于给用户看 */
+        /** 级别中文说明，只用于展示 */
         String levelLabel() {
             return switch (featureCode == null ? "" : featureCode.toUpperCase(Locale.ROOT)) {
                 case "PPLC" -> "首都";
@@ -78,12 +91,23 @@ public final class GeoCandidates {
             };
         }
 
-        /** 是否算「真正的歧义候选」：县级以上或人口够多 */
-        boolean significant() {
-            return levelRank() >= SIGNIFICANT_LEVEL_RANK || population >= SIGNIFICANT_POPULATION;
+        /** 是否和第一名量级相当（值得让用户挑一次） */
+        boolean competesWith(Candidate top) {
+            long hi = Math.max(top.population(), 0);
+            long lo = Math.max(population(), 0);
+            if (hi > 0 && lo > 0) {
+                // 两个都有人口数据：只看量级，差 DOMINANCE_RATIO 倍以上就不算歧义
+                return lo * DOMINANCE_RATIO >= hi;
+            }
+            if (hi > 0) {
+                // 对手连人口数据都没有 → 强者通吃（查「珠海」不必问要不要山东那个村子）
+                return false;
+            }
+            // 都没人口数据：只能比行政级别
+            return levelRank() >= SIGNIFICANT_LEVEL_RANK || Math.abs(levelRank() - top.levelRank()) <= 10;
         }
 
-        /** 所属省市（少了就少展示一段），例如「广东 珠海市」 */
+        /** 所属省市（缺了就少展示一段），例如「广东 珠海市」 */
         String region() {
             List<String> parts = new ArrayList<>();
             if (admin1 != null && !admin1.isBlank()) {
@@ -107,14 +131,18 @@ public final class GeoCandidates {
         }
     }
 
+    /** 带全局稳定编号的候选 */
+    public record Numbered(int seq, Candidate candidate) {
+    }
+
     /**
      * 决策结果。
      *
-     * @param picked  已经确定的城市，非 null 时调用方直接去查天气
-     * @param choices 需要用户选择的候选清单（已带稳定编号，seq 就是它在清单里的序号）
-     * @param note    给用户/大模型的补充说明，例如「seq=7 超出范围」
+     * @param picked  已确定的城市，非 null 时调用方直接去查天气
+     * @param choices 需要用户选择的候选（编号即 {@code seq}，与候选表下标一致，不随参数变化）
+     * @param note    补充说明，例如「seq=7 超出范围」
      */
-    public record Outcome(Candidate picked, List<Candidate> choices, String note) {
+    public record Outcome(Candidate picked, List<Numbered> choices, String note) {
 
         boolean needUserChoice() {
             return picked == null && choices != null && !choices.isEmpty();
@@ -123,8 +151,8 @@ public final class GeoCandidates {
 
     // ==================== 解析与排序 ====================
 
-    /** 把 geocoding 的 results 数组解析成候选，跳过缺经纬度的脏数据 */
-    public static List<Candidate> parse(JsonNode results) {
+    /** 把 geocoding 的 results 数组解析成候选（按 cityCn 标注同名度） */
+    public static List<Candidate> parse(JsonNode results, String cityCn) {
         List<Candidate> list = new ArrayList<>();
         if (results == null || !results.isArray()) {
             return list;
@@ -134,24 +162,36 @@ public final class GeoCandidates {
             String latitude = text(node, "latitude");
             String longitude = text(node, "longitude");
             if (name == null || latitude == null || longitude == null) {
-                continue;
+                continue;   // 缺经纬度的脏数据没法查天气，直接丢
             }
+            long id = node.path("id").asLong(0L);
             list.add(new Candidate(name, text(node, "admin1"), text(node, "admin2"),
                     text(node, "feature_code"), node.path("population").asLong(0L),
-                    latitude, longitude, node.path("id").asLong(0L)));
+                    latitude, longitude, id, nameTier(name, cityCn)));
         }
         return list;
     }
 
-    /** 排序 + 去重（同名同省只留一条），保持确定性：级别 → 人口 → 地名 id */
-    public static List<Candidate> ranked(JsonNode results) {
+    /**
+     * 排序 + 去重（同名同省只留一条），顺序完全确定：同名度 → 人口 → 行政级别 → 地名 id。
+     * 只要存在写法一致（或无法判断）的候选，就把「写法明显不同」的那批剔掉。
+     *
+     * @param cityCn 用户原文里的中文地名（可空；空则不区分同名度）
+     */
+    public static List<Candidate> ranked(JsonNode results, String cityCn) {
+        List<Candidate> parsed = parse(results, cityCn);
+        int best = parsed.stream().mapToInt(Candidate::nameTier).min().orElse(TIER_NEUTRAL);
+        List<Candidate> kept = best <= TIER_NEUTRAL
+                ? parsed.stream().filter(c -> c.nameTier() <= TIER_NEUTRAL).toList()
+                : parsed;
         Comparator<Candidate> byScore = Comparator
-                .comparingInt((Candidate c) -> -c.levelRank())
+                .comparingInt(Candidate::nameTier)
                 .thenComparing(Comparator.comparingLong(Candidate::population).reversed())
+                .thenComparing(Comparator.comparingInt(Candidate::levelRank).reversed())
                 .thenComparingLong(Candidate::id);
         Set<String> seen = new LinkedHashSet<>();
         List<Candidate> out = new ArrayList<>();
-        for (Candidate c : parse(results).stream().sorted(byScore).toList()) {
+        for (Candidate c : kept.stream().sorted(byScore).toList()) {
             if (seen.add(c.name() + "#" + c.region())) {
                 out.add(c);
             }
@@ -159,10 +199,25 @@ public final class GeoCandidates {
         return out;
     }
 
-    /** 值得摆到用户面前的候选（最多 {@link #MAX_CHOICES} 条） */
-    public static List<Candidate> significantOf(List<Candidate> ranked) {
-        List<Candidate> out = ranked.stream().filter(Candidate::significant).limit(MAX_CHOICES).toList();
-        return new ArrayList<>(out);
+    /** 没有中文写法可比对时的重载（全部按中性处理） */
+    public static List<Candidate> ranked(JsonNode results) {
+        return ranked(results, null);
+    }
+
+    /** 用户原文地名 vs 候选地名：完全一致 / 相互包含 / 不同 */
+    static int nameTier(String candidateName, String cityCn) {
+        String a = compactRegion(candidateName);
+        String b = compactRegion(cityCn);
+        if (a.isEmpty() || b.isEmpty()) {
+            return TIER_NEUTRAL;
+        }
+        if (a.equals(b)) {
+            return TIER_EXACT;
+        }
+        if (a.contains(b) || b.contains(a)) {
+            return TIER_NEUTRAL;
+        }
+        return TIER_DIFFERENT;
     }
 
     // ==================== 决策 ====================
@@ -170,78 +225,92 @@ public final class GeoCandidates {
     /**
      * 决定本次到底查哪座城市。
      *
-     * @param ranked  {@link #ranked(JsonNode)} 的结果（非空）
-     * @param seq     大模型回传的候选编号（用户在候选清单里选的第几个，1 起）
+     * @param ranked  {@link #ranked(JsonNode, String)} 的结果（非空，顺序稳定）
+     * @param seq     大模型回传的候选编号（= 候选表下标，1 起）
      * @param admin1  大模型回传的省份/地市名（照抄候选清单里的原文），用于排除同名
      */
     public static Outcome decide(List<Candidate> ranked, Integer seq, String admin1) {
-        List<Candidate> choices = significantOf(ranked);
+        // 编号永远指全量候选表里的下标，先算出来，后面所有分支共用，保证跨调用一致
+        List<Numbered> numbered = number(ranked);
 
         if (seq != null) {
-            // 编号取自已排序的显著候选清单；清单为空时退回全量候选，保证用户看得见的那个序号能用
-            List<Candidate> pool = pickPool(choices, ranked);
-            if (seq < 1 || seq > pool.size()) {
-                if (pool.size() == 1) {
-                    // 用户选了个不存在的编号，但其实只剩一个候选：直接用掉，比再问一轮好
-                    return new Outcome(pool.getFirst(), null,
-                            "seq=" + seq + " 超出范围（只有 1 个候选），已按它查询");
-                }
-                return new Outcome(null, pool, "seq=" + seq + " 超出范围（有效编号 1~" + pool.size() + "）");
+            if (seq < 1 || seq > ranked.size()) {
+                return new Outcome(null, head(numbered),
+                        "seq=" + seq + " 超出范围（有效编号 1~" + ranked.size() + "）");
             }
-            return new Outcome(pool.get(seq - 1), null, null);
+            return new Outcome(ranked.get(seq - 1), null, null);
         }
 
+        List<Candidate> pool = ranked;
+        String poolNote = null;
         if (admin1 != null && !admin1.isBlank()) {
             String key = compactRegion(admin1);
             List<Candidate> hit = ranked.stream()
                     .filter(c -> regionHaystack(c).contains(key))
-                    .limit(MAX_CHOICES)
                     .toList();
-            if (hit.size() == 1) {
-                return new Outcome(hit.getFirst(), null, null);
-            }
             if (hit.isEmpty()) {
-                List<Candidate> pool = pickPool(choices, ranked);
-                if (pool.size() <= 1) {
-                    return new Outcome(pool.getFirst(), null,
-                            "admin1=" + admin1 + " 没匹配上，已按最相关的一个地点查询（可让用户换说法后用 seq 重查）");
-                }
-                return new Outcome(null, pool,
-                        "admin1=" + admin1 + " 没有匹配到任何候选，请照抄候选清单里的省份原文（如「广东」），或改用 seq 编号");
+                poolNote = "admin1=" + admin1 + " 没有匹配到候选，已忽略它；请照抄清单里的省份原文或改用 seq 编号";
+            } else {
+                pool = hit;
             }
-            return new Outcome(null, new ArrayList<>(hit),
-                    "admin1=" + admin1 + " 仍对应 " + hit.size() + " 个地方，请让用户进一步确认");
         }
 
-        // 没给消歧参数：按候选强弱自动判定
-        if (choices.size() == 1) {
-            return new Outcome(choices.getFirst(), null, null);
+        Candidate top = pool.get(0);
+        final List<Candidate> searchPool = pool;
+        List<Numbered> rivals = numbered.stream()
+                .filter(n -> !n.candidate().equals(top)
+                        && searchPool.contains(n.candidate())
+                        && n.candidate().competesWith(top))
+                .limit(MAX_CHOICES - 1L)
+                .toList();
+
+        if (pool.size() == 1) {
+            return new Outcome(top, null, poolNote);
         }
-        if (choices.size() >= 2) {
-            return new Outcome(null, choices, null);
+        // 没有竞争者时：第一名要么与用户写的地名一致，要么本身有人口数据
+        // （如「珠海」：珠海市 220 万 vs 其余全是零人口村子，不该再追问用户）
+        boolean confident = top.nameTier() == TIER_EXACT || top.population() > 0 || poolNote != null;
+        if (rivals.isEmpty() && confident) {
+            String note = poolNote != null ? poolNote
+                    : (ranked.size() > 1
+                    ? "已按最可能的地点查询，另有 " + (ranked.size() - 1) + " 个同名/近名地点未采用；"
+                    + "用户若要的是别处，用 city+seq 或 city+admin1 重查，不要重复调用相同参数" : null);
+            return new Outcome(top, null, note);
         }
-        // 全是乡镇/村庄级小地名：按地理编码相关度取第一条，至少比反复追问有用
-        return new Outcome(ranked.getFirst(), null, "同名候选都不超过县级，已按最相关的一条查询");
+        if (rivals.isEmpty()) {
+            // 既没做成拉丁名校验、第一名又没人口数据（一堆小村子）：列几条让用户选，不能静默挑一个
+            List<Numbered> fallbackChoices = numbered.stream()
+                    .filter(n -> searchPool.contains(n.candidate()))
+                    .limit(MAX_CHOICES)
+                    .toList();
+            return new Outcome(null, new ArrayList<>(fallbackChoices),
+                    poolNote != null ? poolNote
+                            : "无法确认这些地名与用户写的完全同名（且都是没人口数据的小地名），请让用户确认具体地点");
+        }
+        List<Numbered> choices = new ArrayList<>();
+        choices.add(numbered.get(ranked.indexOf(top)));
+        choices.addAll(rivals);
+        return new Outcome(null, choices, poolNote);
     }
 
     // ==================== 文案 ====================
 
-    /** 需要用户选择时的返回文本：编号清单 + 明确的「下一步只能怎么做」 */
-    public static String askUserText(String city, List<Candidate> choices, String note) {
+    /** 需要用户选择时的返回文本：稳定编号 + 明确的「下一步只能怎么做」 */
+    public static String askUserText(String city, List<Numbered> choices, String note) {
         StringBuilder sb = new StringBuilder();
         sb.append(NEED_CHOICE_FLAG).append(" city=").append(city).append(" 匹配到 ").append(choices.size())
-                .append(" 个地方，无法自行确定：\n");
-        for (int i = 0; i < choices.size(); i++) {
-            sb.append(i + 1).append(". ").append(choices.get(i).describe()).append('\n');
+                .append(" 个量级相当的地方，无法自行确定（行首数字就是 seq 的值，可能不连续，请原样使用）：\n");
+        for (Numbered n : choices) {
+            sb.append(n.seq()).append(". ").append(n.candidate().describe())
+                    .append("（seq=").append(n.seq()).append("）\n");
         }
         if (note != null && !note.isBlank()) {
             sb.append("提示：").append(note).append('\n');
         }
         sb.append("本轮请这样处理（禁止用完全相同的参数重复调用本工具）：\n")
-                .append("1) 把上面的候选用中文列给用户，请他回复编号；然后直接结束本轮回答。\n")
+                .append("1) 把上面的候选用中文列给用户（每个候选后面的 seq 值一并保留），请他回复编号；然后直接结束本轮回答。\n")
                 .append("2) 用户选定后，再调 queryWeather(city=\"").append(city)
-                .append("\", seq=编号) 或 queryWeather(city=\"").append(city)
-                .append("\", admin1=\"候选里的省份原文\") 就能拿到天气。\n")
+                .append("\", seq=用户选的那一行括号里的 seq)；seq 不会因为带了 admin1 或换个参数而改变。\n")
                 .append("用完全相同的参数重复调用只会得到同样的清单，属于无效操作。");
         return sb.toString();
     }
@@ -249,11 +318,11 @@ public final class GeoCandidates {
     /**
      * 确定城市后附加在天气结果前的一行，让大模型知道「按哪儿查的」，答用户可以顺带说明，说错了也能纠正。
      *
-     * @param note 补充说明（例如「另有 4 个近名地点未采用」），由调用方决定要不要给
+     * @param note 补充说明（例如「另有 9 个同名/近名地点未采用」），由调用方决定要不要给
      */
     public static String locatedText(Candidate c, String note) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【查询地点】").append(c.name());
+        sb.append(LOCATED_FLAG).append(c.name());
         if (!c.region().isEmpty()) {
             sb.append('（').append(c.region()).append('｜').append(c.levelLabel());
             if (c.population() > 0) {
@@ -267,16 +336,19 @@ public final class GeoCandidates {
         return sb.append('\n').toString();
     }
 
-    /** 唯一命中/自动选定时的补充说明：只在真的存在近名噪声时才需要 */
-    public static String autoPickNote(List<Candidate> ranked, Candidate picked) {
-        long others = ranked.stream()
-                .filter(c -> !c.equals(picked))
-                .count();
-        if (others <= 0) {
-            return null;
+    // ==================== 内部 ====================
+
+    /** 给候选表打上从 1 开始的稳定编号 */
+    private static List<Numbered> number(List<Candidate> ranked) {
+        List<Numbered> out = new ArrayList<>(ranked.size());
+        for (int i = 0; i < ranked.size(); i++) {
+            out.add(new Numbered(i + 1, ranked.get(i)));
         }
-        return "已按最可能的地点查询，另有 " + others + " 个同名/近名地点未采用；用户若要的是别处，"
-                + "用 city+seq 或 city+admin1 重查，不要重复调用相同参数";
+        return out;
+    }
+
+    private static List<Numbered> head(List<Numbered> numbered) {
+        return numbered.size() <= MAX_CHOICES ? numbered : numbered.subList(0, MAX_CHOICES);
     }
 
     /** 把候选的名称/省/市拼成一串去后缀的文本，方便「广东」/「广东 汕尾市」/「汕尾」都能匹配 */
@@ -290,17 +362,23 @@ public final class GeoCandidates {
         return compactRegion(sb.toString());
     }
 
-    /** 去后缀再去空格，方便比较「广东」/「广东省」/「广东 汕尾市」 */
-    static String compactRegion(String raw) {
-        return normalizeRegion(raw).replace(" ", "");
+    /** 拼音/地名比对用的归一化：只留字母数字，「Xin'an」→「xinan」，「广东 汕尾市」→「广东汕尾」 */
+    public static String normalizeKey(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (char ch : raw.toLowerCase(Locale.ROOT).toCharArray()) {
+            if (Character.isLetterOrDigit(ch)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
-    /** 取候选池：优先用显著候选清单，空了就退回全量候选（截断到 MAX_CHOICES） */
-    private static List<Candidate> pickPool(List<Candidate> choices, List<Candidate> ranked) {
-        if (!choices.isEmpty()) {
-            return choices;
-        }
-        return ranked.size() <= MAX_CHOICES ? ranked : ranked.subList(0, MAX_CHOICES);
+    /** 去掉「省/市/自治区/特别行政区」等后缀再比对，方便「广东」与「广东省」等价 */
+    static String compactRegion(String raw) {
+        return normalizeRegion(raw).replace(" ", "");
     }
 
     /** 去掉「省/市/自治区/特别行政区」等后缀并转小写，方便比较「广东」与「广东省」 */

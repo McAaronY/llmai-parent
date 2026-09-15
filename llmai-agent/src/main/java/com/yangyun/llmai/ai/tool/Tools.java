@@ -14,8 +14,10 @@ public class Tools {
 
     public static String getWeatherApi(HttpClient httpClient,String lt, String lg){
         log.info("通过经纬度获取天气 纬度 ={},经度= {}",lg,lt);
+        // 不取 hourly：7 天 × 24 小时的逐时数组约 1.2 万字，一次工具调用就把上下文撑到 2 万 token，
+        // 而「今天天气」只需要 current + 每日概要
         String  url = ("https://api.open-meteo.com/v1/forecast" +
-                "?latitude=%s&longitude=%s&timezone=auto&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,surface_pressure,precipitation,weather_code,cloud_cover,uv_index&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,precipitation,cloud_cover&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,uv_index_max").formatted(lt,lg);
+                "?latitude=%s&longitude=%s&timezone=auto&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,surface_pressure,precipitation,weather_code,cloud_cover,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,uv_index_max").formatted(lt,lg);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .GET()
@@ -38,15 +40,20 @@ public class Tools {
      * @return
      */
     public static JsonNode getLotAndAtr(HttpClient httpClient, ObjectMapper objectMapper, String name){
-        String url = "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=10&language=zh&countryCode=CN".
-                formatted(name);
+        return geocode(httpClient, objectMapper, name, "zh");
+    }
+
+    /** 请求 open-meteo geocoding，返回 results 数组（找不到/失败时 null） */
+    private static JsonNode geocode(HttpClient httpClient, ObjectMapper objectMapper, String name, String language) {
+        String url = "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=10&language=%s&countryCode=CN".
+                formatted(name, language);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .GET()
                 .build();
         try {
             HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            log.info("===getLotAndAtr {}",resp.body());
+            log.info("===getLotAndAtr language={} {}", language, resp.body());
             if(resp.statusCode()==200){
                 JsonNode root = objectMapper.readTree(resp.body());
                 JsonNode results = root.path("results");

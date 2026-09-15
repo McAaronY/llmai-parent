@@ -85,6 +85,17 @@ public class AgentConfigProperties {
          * （2026-09-15「查珠海天气空转 6 轮」的直接凶手）。关掉就退回「只靠 maxRounds 兑底」。</p>
          */
         private boolean blockDuplicateCalls = true;
+        /**
+         * 一次提问里同一个工具最多调几次（含换参数的调用），超出直接不执行。
+         * 0 或负数 = 不限制。专治「seq 不对就换 admin1，再不行两个都带」这类换个参数但本质同一次的循环。
+         */
+        private int maxCallsPerTool = 3;
+        /**
+         * 回喂给大模型的单条工具结果最多多少字符（超出截断）。
+         * 天气接口一次全量 hourly/daily 轻松上万字符，不限长度就会像事故现场那样把 prompt 顶到 2 万 token。
+         * 0 或负数 = 不限制。
+         */
+        private int maxResultChars = 6000;
     }
 
     @Setter

@@ -157,8 +157,8 @@ class ToolLoopGuardFlowTest {
     }
 
     @Test
-    @DisplayName("每轮参数都不同的死循环仍被 max-rounds 兜住")
-    void maxRoundsStillCapsTheLoop() {
+    @DisplayName("每轮参数都不同的死循环：超轮次后走统一降级出口，不再报「处理失败」")
+    void exhaustedRoundsDegradeToReadableAnswer() {
         graph.props.getTool().setMaxRounds(2);
         graph.http.script(INTENT,
                 intentCall("{\"city\":\"zhuhai\"}", "c1"),
@@ -167,8 +167,107 @@ class ToolLoopGuardFlowTest {
 
         var answer = graph.conversationService.ask("查一下珠海今天天气");
 
-        assertThat(answer.answer()).startsWith("处理失败");
+        // 唯一不可收敛出口：固定文案 + 已有工具结果，用户能看懂下一步该干什么
+        assertThat(answer.answer())
+                .startsWith("这次没能查出确定结果（工具调用达到最大轮次(2)仍未得到最终回答）")
+                .contains("最后一次工具查到的信息")
+                .contains("珠海市（广东）");
         assertThat(graph.http.capturedRequests).hasSize(3);   // 1 意图 + 2 轮工具
         assertThat(toolInvocations.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("换了参数也有限额：同一个工具一次提问内最多调 max-calls-per-tool 次")
+    void perToolBudgetStopsArgumentFiddling() {
+        graph.props.getTool().setMaxCallsPerTool(2);
+        graph.http.script(INTENT,
+                intentCall("{\"city\":\"zhuhai\"}", "c1"),
+                intentCall("{\"city\":\"zhuhai\",\"admin1\":\"广东\"}", "c2"),
+                intentCall("{\"city\":\"zhuhai\",\"admin1\":\"广东\",\"seq\":1}", "c3"),
+                FINAL_ANSWER);
+
+        graph.conversationService.ask("查一下珠海今天天气");
+
+        assertThat(toolInvocations.get()).isEqualTo(2);       // 第三次只换参数，不再执行
+        // 1 次意图 + 3 轮工具 + 1 轮终答；第 3 轮的调用被限额挡住，提示回喂进了终答请求
+        assertThat(graph.http.capturedRequests).hasSize(5);
+        String finalMessages = graph.http.capturedRequests.get(4).get("messages").toString();
+        assertThat(finalMessages).contains("本次不再执行");
+    }
+
+    @Test
+    @DisplayName("端到端歧义闭环：第 1 次提问列编号，用户回编号后一次拿到天气")
+    void ambiguityResolvesInOneExtraRound() {
+        // 用真实 GeoCandidates 规则替掉 setUp 里的固定桩：没带 seq 就列编号，带了就出天气
+        graph.toolFactory.remove("queryWeather");
+        graph.toolFactory.registerDynamic("queryWeather", "按城市查天气",
+                """
+                        {"type":"object","properties":{"city":{"type":"string"},"cityCn":{"type":"string"},
+                        "seq":{"type":"integer"}},"required":["city"]}
+                        """,
+                List.of("chatAgent"), false,
+                argsJson -> {
+                    toolInvocations.incrementAndGet();
+                    if (argsJson.contains("seq")) {
+                        return GeoCandidates.LOCATED_FLAG + "信宜（广东 茂名市｜居民点｜人口98259）\n"
+                                + "{\"current\":{\"temperature_2m\":29}}";
+                    }
+                    return GeoCandidates.askUserText("xinyi",
+                            List.of(new GeoCandidates.Numbered(1, candidate("信宜", "广东", "茂名市", 98259)),
+                                    new GeoCandidates.Numbered(2, candidate("信宜", "江苏", "南京市", 90000))),
+                            null);
+                });
+
+        // 第 1 次提问：工具列出编号，模型本轮就该把候选转述给用户
+        graph.http.script(
+                INTENT,
+                intentCall("{\"city\":\"xinyi\",\"cityCn\":\"信宜\"}", "c1"),
+                """
+                {"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
+                  "content":"找到两个信宜：1（广东茂名，seq=1）、2（江苏南京，seq=2），请回复编号。"}}],"usage":{}}
+                """);
+        var first = graph.conversationService.ask("信宜今天天气怎么样");
+
+        assertThat(first.answer()).contains("请回复编号");
+        assertThat(toolInvocations.get()).isEqualTo(1);
+        assertThat(graph.http.capturedRequests).hasSize(3);      // 意图 + 1 轮工具 + 1 轮终答
+
+        // 第 2 次提问：用户只回了一个编号，模型带 seq 再查，一次出天气
+        int requestsBefore = graph.http.capturedRequests.size();
+        graph.http.script(
+                "[{\"intent\":\"agent_route\",\"confidence\":0.9,\"targetAgent\":\"chatAgent\"}]",
+                intentCall("{\"city\":\"xinyi\",\"cityCn\":\"信宜\",\"seq\":1}", "c2"),
+                """
+                {"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
+                  "content":"广东茂名信宜今天 29℃。"}}],"usage":{}}
+                """);
+        var second = graph.conversationService.ask("1");
+
+        assertThat(second.answer()).isEqualTo("广东茂名信宜今天 29℃。");
+        assertThat(toolInvocations.get()).isEqualTo(2);
+        // 两次提问合计只有 2 次工具调用、6 次大模型请求（事故现场是 6 次工具 + 5 轮还没结果）
+        assertThat(graph.http.capturedRequests).hasSize(requestsBefore + 3);
+    }
+
+    private static GeoCandidates.Candidate candidate(String name, String admin1, String admin2, long population) {
+        return new GeoCandidates.Candidate(name, admin1, admin2, "PPL", population, "22.37", "110.94", 1L,
+                GeoCandidates.TIER_EXACT);
+    }
+
+    @Test
+    @DisplayName("模型把正文留在思考里（content 为空）时催一次，仍不回正文才降级")
+    void blankAnswerIsNudgedOnceThenDegraded() {
+        String blank = """
+                {"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":""}}],"usage":{}}
+                """;
+        graph.http.script(INTENT, blank, blank);
+
+        var answer = graph.conversationService.ask("查一下珠海今天天气");
+
+        assertThat(answer.answer()).startsWith("这次没能查出确定结果（模型连续 2 次没有返回正文）");
+        // 第 2 次请求里带上了「请把正文写出来」的催办
+        assertThat(graph.http.capturedRequests.get(2).get("messages").toString())
+                .contains("请直接把要给用户看的中文正文写出来");
+        assertThat(graph.http.capturedRequests).hasSize(3);
     }
 }

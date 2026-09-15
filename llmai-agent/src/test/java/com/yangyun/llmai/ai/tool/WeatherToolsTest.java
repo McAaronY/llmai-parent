@@ -3,7 +3,7 @@ package com.yangyun.llmai.ai.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,13 +12,20 @@ import org.mockito.Mockito;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.annotation.AgentTool;
 
 /**
- * WeatherTools 回归测试：
+ * WeatherTools 回归测试。
  *
- * <p>覆盖 2026-09-15「查珠海天气反复调用 6 次」事故的两类场景 ——
- * 唯一命中要直接出天气；同名歧义要给出「可选择的编号清单 + 用 seq/admin1 复诊」的出口，
- * 而不是把原始 JSON 丢回给大模型让它原地打转。</p>
+ * <p>覆盖三次线上事故（详见 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）：</p>
+ * <ul>
+ *   <li>21:58「珠海」：工具只回一句「以下多个城市…哪一个是你需要的呢？」，而唯一入参是拼音，
+ *       大模型没有任何能改变结果的参数，同参数重发 6 次；</li>
+ *   <li>23:06「信宜」：加了 seq 之后，清单里第 1 条是「信宜（广东）」，但 {@code seq=1} 按另一套
+ *       顺序解析成了「新安（江苏）」—— 编号语义不统一会静默查错城；</li>
+ *   <li>23:20「信宜」：中文接口把「中山/钟山」这类近名地方混进来，靠 {@code language=en} 的拉丁名
+ *       分不出来（新安的英文名也是 Xinyi），必须拿<b>用户原文的中文写法</b>比对才能一次锁定。</li>
+ * </ul>
  */
 class WeatherToolsTest {
 
@@ -28,7 +35,7 @@ class WeatherToolsTest {
     private static final String ZHUHAI_RESULTS = """
             [
               {"id":1790437,"name":"珠海市","latitude":22.27694,"longitude":113.56778,
-               "feature_code":"PPLA2","country_code":"CN","timezone":"Asia/Shanghai","population":2207090,
+               "feature_code":"PPLA2","country_code":"CN","population":2207090,
                "country":"中国","admin1":"广东","admin2":"珠海市","admin3":"香洲区"},
               {"id":12495684,"name":"茶山","latitude":29.36937,"longitude":105.88323,
                "feature_code":"PPLA4","country_code":"CN","population":42383,"admin1":"重庆市","admin2":"重庆市"},
@@ -51,48 +58,61 @@ class WeatherToolsTest {
             ]
             """;
 
-    /** 两个同级同名候选（模拟「市与县同名」这类真歧义） */
-    private static final String TWO_CITIES_RESULTS = """
+    /** xinyi 的真实返回（截自 23:07 日志）：写法不同、人口更大的「新安」排在第一位 */
+    private static final String XINYI_RESULTS = """
             [
-              {"id":100,"name":"吉林市","latitude":43.84,"longitude":126.55,
-               "feature_code":"PPLA2","country_code":"CN","population":3950000,"admin1":"吉林","admin2":"吉林市"},
-              {"id":200,"name":"吉林市","latitude":23.5,"longitude":116.6,
-               "feature_code":"PPLA2","country_code":"CN","population":120000,"admin1":"广东","admin2":"汕尾市"}
+              {"id":1789262,"name":"新安","latitude":34.38424,"longitude":118.34617,
+               "feature_code":"PPLA3","population":300511,"admin1":"江苏","admin2":"徐州市","admin3":"新沂市"},
+              {"id":1812057,"name":"信宜","latitude":22.37303,"longitude":110.94746,
+               "feature_code":"PPL","population":98259,"admin1":"广东","admin2":"茂名市"},
+              {"id":1914472,"name":"新义","latitude":23.86,"longitude":112.65,
+               "feature_code":"PPL","admin1":"广东","admin2":"清远市"}
             ]
             """;
 
-    private JsonNode results(String json) throws Exception {
-        return om.readTree(json);
+    /** 两个写法一致、人口相当的同名城市（真歧义，必须问用户） */
+    private static final String TWO_CITIES_RESULTS = """
+            [
+              {"id":100,"name":"吉林市","latitude":43.84,"longitude":126.55,
+               "feature_code":"PPLA2","population":3950000,"admin1":"吉林","admin2":"吉林市"},
+              {"id":200,"name":"吉林市","latitude":23.5,"longitude":116.6,
+               "feature_code":"PPLA2","population":3600000,"admin1":"广东","admin2":"汕尾市"}
+            ]
+            """;
+
+    private JsonNode results(String json) {
+        try {
+            return om.readTree(json);
+        } catch (Exception e) {
+            throw new IllegalStateException("测试数据不是合法 JSON", e);
+        }
     }
 
     @Test
     @DisplayName("地理编码返回 null 时返回友好提示而不是 NPE")
     void noNpeWhenGeocodingMisses() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("火星市")))
-                    .thenReturn(null);
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("火星市"))).thenReturn(null);
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("火星市");
+            String result = new WeatherTools(om).queryWeather("火星市", "火星市", null, null);
 
             assertThat(result).contains("没有找到城市").contains("火星市");
         }
     }
 
     @Test
-    @DisplayName("唯一命中时用经纬度直接查天气")
-    void queriesWeatherWhenGeocodingHits() throws Exception {
+    @DisplayName("唯一命中时直接用经纬度查天气，并回带【查询地点】说明")
+    void queriesWeatherWhenGeocodingHits() {
         JsonNode only = results("""
                 [{"id":1,"name":"北京市","latitude":39.9,"longitude":116.4,
-                  "feature_code":"PPLA","country_code":"CN","population":21000000,"admin1":"北京","admin2":"北京市"}]
+                  "feature_code":"PPLA","population":21000000,"admin1":"北京","admin2":"北京市"}]
                 """);
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
             tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("beijing"))).thenReturn(only);
             tools.when(() -> Tools.getWeatherApi(any(), eq("39.9"), eq("116.4")))
                     .thenReturn("{\"current\":{\"temperature_2m\":25}}");
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("beijing");
+            String result = new WeatherTools(om).queryWeather("beijing", "北京", null, null);
 
             assertThat(result)
                     .startsWith("【查询地点】北京市")
@@ -101,57 +121,67 @@ class WeatherToolsTest {
     }
 
     @Test
-    @DisplayName("珠海：10 条模糊候选里只有 1 个地级市 → 一次锁定广东珠海，不再反复调用")
-    void autoPicksTheOnlySignificantCity() throws Exception {
+    @DisplayName("珠海：10 条模糊候选里只有珠海市写法一致且是地级市 → 一次锁定，不追问")
+    void autoPicksDominantZhuhaiCity() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("zhuhai")))
-                    .thenReturn(results(ZHUHAI_RESULTS));
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("zhuhai"))).thenReturn(results(ZHUHAI_RESULTS));
             tools.when(() -> Tools.getWeatherApi(any(), eq("22.27694"), eq("113.56778")))
                     .thenReturn("{\"current\":{\"temperature_2m\":30}}");
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("zhuhai");
+            String result = new WeatherTools(om).queryWeather("zhuhai", "珠海", null, null);
 
             assertThat(result)
                     .startsWith("【查询地点】珠海市（广东 珠海市｜地级市｜人口2207090）")
-                    .contains("另有 9 个同名/近名地点未采用")
                     .contains("temperature_2m");
-            assertThat(result).doesNotContain("哪一个是你需要的呢");
+            assertThat(result).doesNotContain("哪一个是你需要的呢").doesNotContain(GeoCandidates.NEED_CHOICE_FLAG);
         }
     }
 
     @Test
-    @DisplayName("多个同级同名 → 返回编号清单并要求本轮转述给用户（不是把原始 JSON 丢回去）")
-    void asksUserWhenTwoSameLevelCitiesMatch() throws Exception {
+    @DisplayName("信宜回归：拿用户原文的中文写法比对，锁定广东信宜而不是人口更大的江苏新安")
+    void pinsXinyiByChineseSpellingInsteadOfWrongXinan() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin")))
-                    .thenReturn(results(TWO_CITIES_RESULTS));
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("xinyi"))).thenReturn(results(XINYI_RESULTS));
+            tools.when(() -> Tools.getWeatherApi(any(), eq("22.37303"), eq("110.94746")))
+                    .thenReturn("{\"current\":{\"temperature_2m\":29}}");
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("jilin");
+            String result = new WeatherTools(om).queryWeather("xinyi", "信宜", null, null);
+
+            assertThat(result).startsWith("【查询地点】信宜（广东 茂名市")
+                    .endsWith("{\"current\":{\"temperature_2m\":29}}");
+            // 绝对不能拿江苏新安的坐标去查
+            tools.verify(() -> Tools.getWeatherApi(any(), eq("34.38424"), eq("118.34617")), never());
+        }
+    }
+
+    @Test
+    @DisplayName("多个写法相同、量级相当的地点 → 返回带 seq 的编号清单（不再把原始 JSON 丢回上下文）")
+    void asksUserWhenTwoSameSpelledCitiesMatch() {
+        try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin"))).thenReturn(results(TWO_CITIES_RESULTS));
+
+            String result = new WeatherTools(om).queryWeather("jilin", "吉林市", null, null);
 
             assertThat(result)
                     .startsWith(GeoCandidates.NEED_CHOICE_FLAG)
-                    .contains("1. 吉林市（吉林 吉林市｜地级市｜人口3950000）")
-                    .contains("2. 吉林市（广东 汕尾市｜地级市｜人口120000）")
-                    .contains("queryWeather(city=\"jilin\", seq=编号)")
-                    .contains("禁止")
-                    .doesNotContain("feature_code")   // 不再吐原始 JSON 噪声
+                    .contains("1. 吉林市（吉林 吉林市｜地级市｜人口3950000）（seq=1）")
+                    .contains("2. 吉林市（广东 汕尾市｜地级市｜人口3600000）（seq=2）")
+                    .contains("seq=用户选的那一行括号里的 seq")
+                    .doesNotContain("feature_code")
                     .doesNotContain("longitude");
+            tools.verify(() -> Tools.getWeatherApi(any(), any(), any()), never());
         }
     }
 
     @Test
-    @DisplayName("用户回复编号后（seq）能直接拿到天气")
-    void resolvesBySeqAfterUserChooses() throws Exception {
+    @DisplayName("用户回复编号后（seq）一次拿到天气")
+    void resolvesBySeqAfterUserChooses() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin")))
-                    .thenReturn(results(TWO_CITIES_RESULTS));
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin"))).thenReturn(results(TWO_CITIES_RESULTS));
             tools.when(() -> Tools.getWeatherApi(any(), eq("43.84"), eq("126.55")))
                     .thenReturn("{\"current\":{\"temperature_2m\":28}}");
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("jilin", 1, null);
+            String result = new WeatherTools(om).queryWeather("jilin", "吉林市", 1, null);
 
             assertThat(result)
                     .startsWith("【查询地点】吉林市（吉林 吉林市")
@@ -161,29 +191,24 @@ class WeatherToolsTest {
 
     @Test
     @DisplayName("用候选里的省份原文（admin1）也能锁定，带「省」后缀一样生效")
-    void resolvesByAdmin1() throws Exception {
+    void resolvesByAdmin1() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin")))
-                    .thenReturn(results(TWO_CITIES_RESULTS));
-            tools.when(() -> Tools.getWeatherApi(any(), any(), any()))
-                    .thenReturn("{\"current\":{}}");
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin"))).thenReturn(results(TWO_CITIES_RESULTS));
+            tools.when(() -> Tools.getWeatherApi(any(), any(), any())).thenReturn("{\"current\":{}}");
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("jilin", null, "广东省");
+            String result = new WeatherTools(om).queryWeather("jilin", "吉林市", null, "广东省");
 
             assertThat(result).startsWith("【查询地点】吉林市（广东 汕尾市");
         }
     }
 
     @Test
-    @DisplayName("编号超出范围时重新给清单并说明有效编号")
-    void seqOutOfRangeReturnsListAgain() throws Exception {
+    @DisplayName("编号超出范围时重新列清单并说明有效编号")
+    void seqOutOfRangeReturnsListAgain() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin")))
-                    .thenReturn(results(TWO_CITIES_RESULTS));
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin"))).thenReturn(results(TWO_CITIES_RESULTS));
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("jilin", 9, null);
+            String result = new WeatherTools(om).queryWeather("jilin", "吉林市", 9, null);
 
             assertThat(result)
                     .startsWith(GeoCandidates.NEED_CHOICE_FLAG)
@@ -192,18 +217,16 @@ class WeatherToolsTest {
     }
 
     @Test
-    @DisplayName("admin1 写成拼音匹配不上时，提示照抄候选里的中文省份")
-    void admin1NotInChineseTellsModelHowToFix() throws Exception {
+    @DisplayName("admin1 写成拼音匹配不上时忽略它、继续让用户选，并说明原因")
+    void admin1NotInChineseIsIgnoredWithNote() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin")))
-                    .thenReturn(results(TWO_CITIES_RESULTS));
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("jilin"))).thenReturn(results(TWO_CITIES_RESULTS));
 
-            WeatherTools weatherTools = new WeatherTools(om);
-            String result = weatherTools.queryWeather("jilin", null, "jilin");
+            String result = new WeatherTools(om).queryWeather("jilin", "吉林市", null, "jilin");
 
             assertThat(result)
                     .startsWith(GeoCandidates.NEED_CHOICE_FLAG)
-                    .contains("没有匹配到任何候选");
+                    .contains("admin1=jilin 没有匹配到候选，已忽略它");
         }
     }
 
@@ -211,11 +234,37 @@ class WeatherToolsTest {
     @DisplayName("city 为空时不发起任何外部请求")
     void blankCityIsRejected() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
-            WeatherTools weatherTools = new WeatherTools(om);
+            String result = new WeatherTools(om).queryWeather("  ", "珠海", null, null);
 
-            assertThat(weatherTools.queryWeather("  ")).contains("city 不能为空");
-
+            assertThat(result).contains("city 不能为空");
             tools.verifyNoInteractions();
         }
+    }
+
+    @Test
+    @DisplayName("工具契约：cityCn/seq/admin1 都在 schema 里，歧义动作写给模型")
+    void toolContractIsConsistent() {
+        AgentTool annotation;
+        try {
+            annotation = WeatherTools.class
+                    .getMethod("queryWeather", String.class, String.class, Integer.class, String.class)
+                    .getAnnotation(AgentTool.class);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("queryWeather 四参重载必须存在（大模型 functionCall 入口）", e);
+        }
+
+        assertThat(annotation).isNotNull();
+        assertThat(annotation.description())
+                .contains("cityCn 必须照抄用户原文里的中文地名")
+                .contains("【需要用户选择】")
+                .contains("禁止用相同参数重复调用");
+        assertThat(annotation.schema())
+                .contains("\"cityCn\"")
+                .contains("\"seq\"")
+                .contains("\"admin1\"")
+                .contains("\"required\": [\"city\", \"cityCn\"]")
+                // 不能再同时出现「中文名」和「拼音」两套口径
+                .doesNotContain("城市中文名");
+        assertThat(annotation.agents()).contains("chatAgent");
     }
 }

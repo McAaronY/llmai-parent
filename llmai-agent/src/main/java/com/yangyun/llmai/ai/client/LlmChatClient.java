@@ -53,6 +53,9 @@ public class LlmChatClient {
     /** 工具调用循环最大轮次的内置默认值（{@code llm.tool.max-rounds} 可覆盖） */
     private static final int DEFAULT_MAX_TOOL_ROUNDS = 8;
 
+    /** 模型回了空正文时最多再催几次（催完还不行就走降级出口） */
+    private static final int BLANK_ANSWER_RETRIES = 1;
+
     private final LlmRequestExecutor requestExecutor;
     private final ModelRouter modelRouter;
     private final AgentMemoryService memoryService;
@@ -256,12 +259,16 @@ public class LlmChatClient {
         int maxRounds = maxToolRounds();
         // 本次提问内已经真正执行过的工具调用签名，用来拦住「同参数反复调同一个工具」的空转
         Set<String> executedCalls = executedSignaturesOf(messages);
+        // 每个工具本次提问内被调了几次（含换了参数的），挡住「换个参数但本质同一次查询」的循环
+        Map<String, Integer> callsPerTool = executedToolCountsOf(messages);
+        int blankRetries = 0;
 
         for (int round = startRound; round < maxRounds; round++) {
             ChatResponse resp = requestExecutor.chat(config, messages, llmTools);
             lastModel = config.model();
             totalUsage = totalUsage.add(LlmRequestExecutor.toUsage(resp.usage()));
             ChatMessage assistantMsg = resp.choices().getFirst().message();
+            String finishReason = resp.choices().getFirst().finishReason();
 
             // 情况1：最终文本回答 → 写记忆并返回
             if (assistantMsg.content() != null && !assistantMsg.content().toString().isBlank()
@@ -276,7 +283,7 @@ public class LlmChatClient {
             // 情况2：要求调用工具 → 执行后把结果回传继续下一轮
             if (assistantMsg.toolCalls() != null && !assistantMsg.toolCalls().isEmpty()) {
                 messages.add(assistantMsg);
-                List<String> results = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls, pending);
+                List<String> results = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls, callsPerTool, pending);
 
                 // 如果本轮有需前端执行的工具调用，调用循环必须在此刻停住：
                 //  前端还没回喂结果，不能再送下一轮 LLM。
@@ -312,13 +319,58 @@ public class LlmChatClient {
                 continue;
             }
 
-            break; // 既无 content 也无 tool_calls
+            // 情况3：既无正文也无工具调用。部分供应商会把内容全写进 reasoning_content、正文交空，
+            // 先催一次；还是不回正文就走统一降级出口（以前这里直接抛「达到最大轮次」，文案误导人）
+            if (blankRetries < BLANK_ANSWER_RETRIES) {
+                blankRetries++;
+                log.warn("⚠️ Agent[{}] 第 {} 轮既没返回正文也没发起工具调用（finish_reason={}），补提示重试一次",
+                        agent.getName(), round, finishReason);
+                messages.add(new ChatMessage("user",
+                        "（系统提示）上一条回答正文为空。请直接把要给用户看的中文正文写出来，不要写进思考里。"));
+                continue;
+            }
+            return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
+                    "模型连续 " + (BLANK_ANSWER_RETRIES + 1) + " 次没有返回正文");
         }
+        return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
+                "工具调用达到最大轮次(" + maxRounds + ")仍未得到最终回答");
+    }
+
+    /**
+     * 唯一的不可收敛出口：一律给用户一段可读的话 + 已有信息，而不是抛异常让上层报「处理失败」。
+     *
+     * <p>不管原因是超轮次、工具预算耗尽还是模型不回正文，行为完全一致：
+     * 记异常日志与异常记录 → 把这段回答写进记忆（下一轮模型能看到自己卡在哪）→ 返回。</p>
+     */
+    private LlmResult degradeToAnswer(Agent agent, Turn turn, ResolvedConfig config, boolean useMemory,
+                                      String lastModel, TokenUsage totalUsage, List<PendingToolCall> pending,
+                                      List<ChatMessage> messages, String reason) throws Exception {
+        log.warn("🛑 Agent[{}] 本次提问不可收敛，走统一降级出口: session={} 原因={}",
+                agent.getName(), turn.sessionId(), reason);
         if (useMemory) {
-            semanticMemoryService.markException(turn.sessionId(), agent.getName(), "工具调用循环",
-                    "达到最大轮次(" + maxRounds + ")仍未得到最终回答");
+            semanticMemoryService.markException(turn.sessionId(), agent.getName(), "工具调用循环", reason);
         }
-        throw new RuntimeException("工具调用达到最大轮次(" + maxRounds + ")仍未得到最终回答");
+        String answer = "这次没能查出确定结果（" + reason + "）。";
+        String lastToolResult = lastToolResultOf(messages);
+        if (lastToolResult != null) {
+            answer = answer + "\n最后一次工具查到的信息：\n" + preview(lastToolResult, 300);
+        }
+        answer = answer + "\n请补充一下具体信息（比如城市全名），或换个说法再问一次。";
+        if (useMemory) {
+            saveMemory(agent, turn, config, answer);
+        }
+        return LlmResult.of(answer, lastModel, totalUsage, pending);
+    }
+
+    /** 取最后一条 tool 消息的内容（降级时把已有信息回给用户的价值最大的那一段） */
+    private static String lastToolResultOf(List<ChatMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatMessage msg = messages.get(i);
+            if ("tool".equals(msg.role()) && msg.content() != null) {
+                return String.valueOf(msg.content());
+            }
+        }
+        return null;
     }
 
     /** 工具调用循环上限（配了正数就用配置值，否则用内置默认） */
@@ -344,31 +396,44 @@ public class LlmChatClient {
      * @return 与 toolCalls 一一对应的结果文本（重复项为拦截提示）
      */
     private List<String> invokeToolRound(Agent agent, List<ToolCall> toolCalls,
-                                         Set<String> executedCalls, List<PendingToolCall> pending) {
+                                         Set<String> executedCalls, Map<String, Integer> callsPerTool,
+                                         List<PendingToolCall> pending) {
         List<String> results = new ArrayList<>(toolCalls.size());
         List<ToolCall> fresh = new ArrayList<>();
         List<Integer> freshAt = new ArrayList<>();
+        int budget = maxCallsPerTool();
 
         for (int i = 0; i < toolCalls.size(); i++) {
             ToolCall call = toolCalls.get(i);
             String signature = signatureOf(call);
+            String toolName = call.function().name();
             // 前端执行的工具不参与去重：它的结果靠前端回喂，同参数再发一次可能是前端的驱动方式
-            boolean frontend = call.function().name() != null && isFrontendTool(call.function().name());
+            boolean frontend = toolName != null && isFrontendTool(toolName);
+            int used = callsPerTool.getOrDefault(toolName, 0);
+            if (!frontend && budget > 0 && used >= budget) {
+                results.add("⚠️ 一次提问里 " + toolName + " 已经调了 " + used + " 次，本次不再执行。"
+                        + "请直接用已有结果回答用户；信息不够就把已查到的内容和需要用户补充的问题一起说出来，"
+                        + "不要继续试新参数。");
+                log.warn("🚫 Agent[{}] 工具 {} 调用次数达上限({})，本次不再执行 (args={})",
+                        agent.getName(), toolName, budget, call.function().arguments());
+                continue;
+            }
             if (!duplicateCallBlocked() || frontend || executedCalls.add(signature)) {
                 results.add(null);
                 fresh.add(call);
                 freshAt.add(i);
+                callsPerTool.merge(toolName, 1, Integer::sum);
                 continue;
             }
             results.add(duplicateHint(call));
             log.warn("🚫 Agent[{}] 重复调用工具 {}({})：与之前的调用参数完全一致，已拦截，不再执行工具",
-                    agent.getName(), call.function().name(), call.function().arguments());
+                    agent.getName(), toolName, call.function().arguments());
         }
 
         if (!fresh.isEmpty()) {
             List<String> invoked = toolFactory.invokeAll(fresh, pending);
             for (int i = 0; i < freshAt.size(); i++) {
-                results.set(freshAt.get(i), invoked.get(i));
+                results.set(freshAt.get(i), capResult(invoked.get(i)));
             }
         }
         for (int i = 0; i < results.size(); i++) {
@@ -391,6 +456,49 @@ public class LlmChatClient {
             }
         }
         return signatures;
+    }
+
+    /** 从已有消息里重建「每个工具被调了几次」（前端回喂恢复重入时也能延续限制） */
+    private Map<String, Integer> executedToolCountsOf(List<ChatMessage> messages) {
+        Map<String, Integer> counts = new java.util.HashMap<>();
+        for (ChatMessage msg : messages) {
+            if (msg.toolCalls() == null) {
+                continue;
+            }
+            for (ToolCall call : msg.toolCalls()) {
+                counts.merge(call.function().name(), 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    /** 一次提问内同一个工具最多调几次（0 或负数 = 不限制） */
+    private int maxCallsPerTool() {
+        return props.getTool() == null ? 3 : props.getTool().getMaxCallsPerTool();
+    }
+
+    /**
+     * 单条工具结果回喂给大模型前的长度闸门。
+     *
+     * <p>dev 的日志配置是「不截断」，所以这里不能复用 {@code LogText.cut}（它会把 1 万多字的
+     * 天气 JSON 原样放行）；超过上限就截断并告诉模型「后面没了」。</p>
+     */
+    private String capResult(String text) {
+        int max = props.getTool() == null ? 0 : props.getTool().getMaxResultChars();
+        if (max <= 0 || text == null || text.length() <= max) {
+            return text;
+        }
+        log.warn("✂️ 工具结果 {}字 超过上限 {}，已截断后回喂大模型（避免上下文被单个工具撑爆）",
+                text.length(), max);
+        return preview(text, max) + "\n…（结果过长已截断，请只按上面的内容回答，不要再调工具要更多）";
+    }
+
+    /** 与日志配置无关的硬截断，给用户看的降级文案也用它 */
+    private static String preview(String text, int maxChars) {
+        if (text == null || text.length() <= maxChars) {
+            return text;
+        }
+        return text.substring(0, maxChars) + "…";
     }
 
     /** 该工具是否由前端执行（拿不到定义时按后端处理，不拦截） */
