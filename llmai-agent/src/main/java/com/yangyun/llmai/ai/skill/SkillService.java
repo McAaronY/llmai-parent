@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,8 +119,25 @@ public class SkillService {
 
     // ==================== 第 1 层：目录提示词 ====================
 
+    /** 目录提示词固定开头：一句话说清“怎么用技能”，不再拆成 1/2/3/4 条规则（更短也更好读） */
+    private static final String CATALOG_PREAMBLE =
+            "可使用团队沉淀的“技能（Skills）”，每个技能是一份操作手册。"
+                    + "命中某个技能时，先调 load_skill(name) 取回手册再按手册步骤做；"
+                    + "手册引用的附属文件用 read_skill_file(name, path) 按需读。"
+                    + "同一技能一次对话只加载一次；没有匹配的技能就正常回答，不要为了用技能而用技能。\n\n";
+
+    /** tool-per-skill 模式开头：技能已注册成同名 function */
+    private static final String FUNCTION_PREAMBLE =
+            "可用技能（每个技能是一个同名 function，前缀 " + SkillTools.SKILL_FUNCTION_PREFIX + "）："
+                    + "命中时先调对应 function 取回操作手册，再按手册步骤做；"
+                    + "手册引用的文件用 read_skill_file(name, path) 读。\n";
+
     /**
      * 生成注入 system 消息的技能块；无技能可用时返回 null。
+     *
+     * <p>第 1 层（使用规则 + 技能目录）受 {@code llm.skills.max-prompt-chars}（默认 1000 字）限制，
+     * 超出时按「去掉 {@code <location>} → 压缩描述 → 少列技能」逐级压缩并记日志；
+     * {@code auto-load} 的技能正文属于第 2 层，另由 {@code max-body-chars} 控制，不计入该预算。</p>
      *
      * @param agentKey Agent 名
      */
@@ -129,44 +147,126 @@ public class SkillService {
             return null;
         }
         SkillExposeMode mode = props.getExposeMode();
-        StringBuilder sb = new StringBuilder();
+        // 按技能名排序：注册表是 HashMap，不排序会让同一份配置每次生成的 prompt 字序都不同
+        List<Skill> sorted = visible.stream()
+                .sorted(Comparator.comparing(Skill::name))
+                .toList();
 
-        sb.append("你可以使用团队沉淀的“技能（Skills）”。技能是遵循官方 Agent Skills 协议的操作手册，"
-                + "使用前必须先读取手册正文，再按正文步骤执行。\n\n");
-
-        if (mode != SkillExposeMode.TOOL_PER_SKILL) {
-            sb.append("<available_skills>\n");
-            visible.forEach(skill -> sb.append(skill.toCatalogXml(props.isIncludeLocation())).append('\n'));
-            sb.append("</available_skills>\n\n");
-            sb.append("使用规则：\n");
-            sb.append("1. 用户请求与某个技能的 description 匹配时，先调用 ").append(SkillTools.LOAD_SKILL)
-                    .append("(name) 取回该技能的完整说明，再执行其中的步骤；\n");
-            sb.append("2. 正文里引用的文件（references/、scripts/、assets/）用 ")
-                    .append(SkillTools.READ_SKILL_FILE).append("(name, path) 按需读取；\n");
-            sb.append("3. 一次对话里同一技能只需加载一次，不要重复加载；\n");
-            sb.append("4. 没有任何技能匹配时，正常回答即可，不要为了用技能而用技能。\n");
-        } else {
-            sb.append("可用技能（每个技能已注册成一个同名 function，前缀 ")
-                    .append(SkillTools.SKILL_FUNCTION_PREFIX).append("）：\n");
-            visible.forEach(skill -> sb.append("- ").append(SkillTools.functionNameOf(skill))
-                    .append(": ").append(skill.description()).append('\n'));
-            sb.append("\n使用规则：命中某个技能时先调用对应 function 取回操作说明，再按正文步骤执行；"
-                    + "正文引用的文件用 ").append(SkillTools.READ_SKILL_FILE).append("(name, path) 读取。\n");
-        }
+        String block = buildWithinBudget(sorted, mode);
 
         // auto-load 的技能直接给正文（第 2 层前置），省掉一次工具往返
-        List<Skill> autoLoaded = visible.stream().filter(this::isAutoLoad).toList();
+        List<Skill> autoLoaded = sorted.stream().filter(this::isAutoLoad).toList();
         if (!autoLoaded.isEmpty()) {
-            sb.append("\n以下技能的操作说明已随本消息一并给出，无需再调用 ").append(SkillTools.LOAD_SKILL).append("：\n");
+            StringBuilder sb = new StringBuilder(block);
+            sb.append("\n\n以下技能的操作说明已随本消息一并给出，无需再调 ")
+              .append(SkillTools.LOAD_SKILL).append("：");
             for (Skill skill : autoLoaded) {
                 sb.append('\n').append(renderSkillBody(skill));
             }
+            block = sb.toString();
+            int budget = props.getMaxPromptChars();
+            if (budget > 0 && block.length() > budget) {
+                log.warn("🧰 Agent[{}] 技能提示词 {}字 > max-prompt-chars={}（auto-load 正文不计入第 1 层预算，"
+                                + "受 max-body-chars={} 控制）: autoLoad={}",
+                        agentKey, block.length(), budget, props.getMaxBodyChars(),
+                        autoLoaded.stream().map(Skill::name).toList());
+            }
         }
 
-        String block = sb.toString().strip();
-        log.debug("🧰 Agent[{}] 技能提示词: skills={} autoLoad={} 长度={}",
-                agentKey, visible.size(), autoLoaded.size(), block.length());
-        return block;
+        String result = block.strip();
+        log.debug("🧰 Agent[{}] 技能提示词: skills={} autoLoad={} 长度={}字 (第1层预算={}字)",
+                agentKey, sorted.size(), autoLoaded.size(), result.length(), props.getMaxPromptChars());
+        return result;
+    }
+
+    /**
+     * 在 {@code max-prompt-chars} 预算内尽量多地保留技能目录。
+     *
+     * <p>压缩顺序刻意「先丢对路由没用的信息」：</p>
+     * <ol>
+     *   <li>去掉 {@code <location>}（{@code load_skill} 只需要 name）；</li>
+     *   <li>逐档压缩每条描述；</li>
+     *   <li>从尾部少列技能，并明确告诉模型还有未列出的可以直接 load_skill。</li>
+     * </ol>
+     */
+    private String buildWithinBudget(List<Skill> skills, SkillExposeMode mode) {
+        int budget = props.getMaxPromptChars();
+        String full = renderCatalog(skills, mode, props.isIncludeLocation(), 0);
+        if (budget <= 0) {
+            return full;
+        }
+        if (full.length() <= budget) {
+            return full;
+        }
+        int firstDescMax = Math.max(10, props.getCatalogDescMaxChars());
+        List<Variant> ladder = List.of(
+                new Variant(false, 0),                              // 1 去 location
+                new Variant(false, firstDescMax),                   // 2 压描述
+                new Variant(false, Math.max(10, firstDescMax / 2)), // 3 描述再压一半
+                new Variant(false, 10));                            // 4 基本只留技能名
+        for (Variant variant : ladder) {
+            String block = renderCatalog(skills, mode, variant.includeLocation(), variant.descMax());
+            if (block.length() <= budget) {
+                log.info("🧰 技能提示词 {}字 超出预算 {}字，已压缩到 {}字（includeLocation={} 描述上限={}）",
+                        full.length(), budget, block.length(), variant.includeLocation(), variant.descMax());
+                return block;
+            }
+        }
+        for (int keep = skills.size() - 1; keep >= 1; keep--) {
+            List<Skill> kept = skills.subList(0, keep);
+            int omitted = skills.size() - kept.size();
+            String block = renderCatalog(kept, mode, false, 10)
+                    + "\n（另有 " + omitted + " 个技能未列出，需要时直接 load_skill(name)）";
+            if (block.length() <= budget) {
+                log.warn("🧰 技能提示词超预算 {}字：只列出 {} 个技能，隐去 {} 个",
+                        budget, kept.size(), omitted);
+                return block;
+            }
+        }
+        // 连「固定文案 + 一个技能」都装不下：只能按预算硬截，同时提示调大配置
+        log.warn("🧰 技能提示词固定文案已超预算（{}字 > {}字），按预算硬截，请调大 llm.skills.max-prompt-chars",
+                full.length(), budget);
+        return SkillFiles.truncate(full, budget);
+    }
+
+    /** 一种压缩档位：是否带 {@code <location>} + 每条描述长度上限（0=完整） */
+    private record Variant(boolean includeLocation, int descMax) {
+    }
+
+    private String renderCatalog(List<Skill> skills, SkillExposeMode mode, boolean includeLocation, int descMax) {
+        StringBuilder sb = new StringBuilder();
+        if (mode == SkillExposeMode.TOOL_PER_SKILL) {
+            sb.append(FUNCTION_PREAMBLE);
+            skills.forEach(skill -> sb.append("- ").append(SkillTools.functionNameOf(skill))
+                    .append(": ").append(cutOneLine(skill.description(), descMax)).append('\n'));
+            return sb.toString().strip();
+        }
+        sb.append(CATALOG_PREAMBLE);
+        sb.append("<available_skills>\n");
+        skills.forEach(skill -> sb.append(catalogEntry(skill, includeLocation, descMax)).append('\n'));
+        sb.append("</available_skills>");
+        return sb.toString().strip();
+    }
+
+    /** 单条技能的目录 XML（不再输出 {@code <version>}：路由用不到） */
+    private static String catalogEntry(Skill skill, boolean includeLocation, int descMax) {
+        StringBuilder sb = new StringBuilder("<skill>\n");
+        sb.append("  <name>").append(skill.name()).append("</name>\n");
+        sb.append("  <description>").append(cutOneLine(skill.description(), descMax))
+          .append("</description>\n");
+        if (includeLocation && skill.sourcePath() != null && !skill.sourcePath().isBlank()) {
+            sb.append("  <location>").append(skill.sourcePath()).append("</location>\n");
+        }
+        return sb.append("</skill>").toString();
+    }
+
+    /** 压成一行并按需截断（descMax<=0 表示不截断） */
+    private static String cutOneLine(String text, int descMax) {
+        String one = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        if (descMax > 0 && one.length() > descMax) {
+            return one.substring(0, descMax) + "…";
+        }
+        return one;
     }
 
     /** auto-load 生效来源：llm.skills.auto-load 配置 或 frontmatter metadata.auto-load */

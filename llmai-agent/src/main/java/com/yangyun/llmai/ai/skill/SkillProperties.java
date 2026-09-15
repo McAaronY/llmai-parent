@@ -25,6 +25,8 @@ import java.util.List;
  *     max-scan-depth: 3
  *     max-skills: 200
  *     max-body-chars: 20000          # SKILL.md 正文注入上限，防提示词被撑爆
+ *     max-prompt-chars: 1000         # 第 1 层技能目录提示词上限（超出自动压缩）
+ *     catalog-desc-max-chars: 120    # 目录里每条描述最多多少字
  *     max-resource-chars: 10000      # read_skill_file 单次返回上限
  *     enforce-allowed-tools: false   # true = 按 auto-load 技能的 allowed-tools 收敛工具集
  * </pre>
@@ -69,6 +71,19 @@ public class SkillProperties {
 
     /** SKILL.md 正文注入上限（字符） */
     private int maxBodyChars = 20000;
+
+    /**
+     * 技能目录提示词（注入 system 的第 1 层：说明 + 技能清单/使用规则）最大字符数。
+     *
+     * <p>默认 1000：目录层只负责“告诉模型有哪些技能、什么时候用”，写长了会挤占
+     * Agent 自身提示词。超出上限时按「去 location → 压描述 → 少列技能」逐级压缩。</p>
+     *
+     * <p>不包含 {@code auto-load} 技能的正文：那是第 2 层内容，由 {@code max-body-chars} 管。</p>
+     */
+    private int maxPromptChars = 1000;
+
+    /** 目录里每条技能描述最多保留多少字符（压缩时的第一档，&lt;=0 表示不截断） */
+    private int catalogDescMaxChars = 120;
 
     /** read_skill_file 单次返回上限（字符） */
     private int maxResourceChars = 10000;

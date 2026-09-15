@@ -36,6 +36,9 @@ llmai-parent/
 | [AGENTS.md](./AGENTS.md) | **项目开发规范**（强制阅读）：响应规范、安全配置、Swagger 分组等 |
 | [docs/devolper.md](./docs/devolper.md) | 技术架构与依赖选型 |
 | [docs/llmai-agent.md](./docs/llmai-agent.md) | llmai-agent 模块设计 |
+| [docs/llmai-skills.md](./docs/llmai-skills.md) | Skills（技能）模块：三层渐进式披露与配置 |
+| [docs/LLM_Memory.md](./docs/LLM_Memory.md) | 记忆系统（滑动窗口历史 + 语义记忆）设计 |
+| [docs/LLM_PROMPT_TOOL_CACHE_LOG.md](./docs/LLM_PROMPT_TOOL_CACHE_LOG.md) | **🆕 提示词瘦身 / functionCall 缓存 / 日志全量**（含配置与排障速查） |
 | [docs/llmai-bot.md](./docs/llmai-bot.md) | llmai-bot 模块设计 |
 | [docs/DEPLOY.md](./docs/DEPLOY.md) | 部署指南 |
 | [docs/TROUBLESHOOTING_BUILD_ERRORS.md](./docs/TROUBLESHOOTING_BUILD_ERRORS.md) | 编译错误排查 |

@@ -43,30 +43,39 @@ skills/
 
 | 层级 | 内容 | 什么时候进上下文 | 本项目的实现 |
 |---|---|---|---|
-| 1 目录 | `name` + `description`（+version/location） | 每次对话都在 | `Skill#toCatalogXml` → `SkillService#systemPromptBlock` → `LlmChatClient.buildMessageList` 追加一条 system 消息 |
+| 1 目录 | `name` + `description`（+可选 location） | 每次对话都在 | `SkillService#systemPromptBlock` → `LlmChatClient.buildMessageList` 追加到 system 消息 |
 | 2 正文 | SKILL.md 全文 | 模型判定命中该技能时 | 模型调用工具 `load_skill(name)`；或在 frontmatter 写 `metadata.auto-load: true`（配 `llm.skills.auto-load`）让正文直接进提示词 |
 | 3 附件 | scripts / references / assets | 正文里引用到具体文件时 | 模型调用工具 `read_skill_file(name, path)` |
 
-注入给模型的目录长这样（与 Claude 官方 `<available_skills>` 同构）：
+注入给模型的目录长这样（仍是 `<available_skills>` 同构，但**不再输出 `<version>`**，
+固定文案也压成了一段；整个第 1 层受 `max-prompt-chars` 硬上限约束，默认 1000 字）：
 
 ```xml
-你可以使用团队沉淀的“技能（Skills）”。技能是遵循官方 Agent Skills 协议的操作手册，使用前必须先读取手册正文，再按正文步骤执行。
+可使用团队沉淀的“技能（Skills）”，每个技能是一份操作手册。命中某个技能时，先调 load_skill(name) 取回手册再按手册步骤做；手册引用的附属文件用 read_skill_file(name, path) 按需读。同一技能一次对话只加载一次；没有匹配的技能就正常回答，不要为了用技能而用技能。
 
 <available_skills>
 <skill>
   <name>pdf-processing</name>
   <description>合并、拆分、填写 PDF 文件。当用户提到 PDF 时使用。</description>
-  <version>1.2.0</version>
   <location>classpath:skills/pdf-processing/SKILL.md</location>
 </skill>
 </available_skills>
-
-使用规则：
-1. 用户请求与某个技能的 description 匹配时，先调用 load_skill(name) 取回该技能的完整说明，再执行其中的步骤；
-2. 正文里引用的文件（references/、scripts/、assets/）用 read_skill_file(name, path) 按需读取；
-3. 一次对话里同一技能只需加载一次，不要重复加载；
-4. 没有任何技能匹配时，正常回答即可，不要为了用技能而用技能。
 ```
+
+#### 第 1 层提示词预算（`llm.skills.max-prompt-chars`，默认 1000 字）
+
+一个技能都不能漏掉、但提示词不能被技能表撑爆，所以超出预算时按下面顺序自动压缩，
+并在日志里打出压缩结果（`INFO`）与最终兜底（`WARN`）：
+
+| 顺序 | 压缩动作 | 为什么先丢它 |
+|---|---|---|
+| 1 | 去掉 `<location>` | `load_skill` 只需要 `name`，路径对路由没用 |
+| 2 | 每条描述压到 `catalog-desc-max-chars`（120），再压到一半，再压到 10 | 描述是“够用即可”的线索 |
+| 3 | 从尾部少列技能，并追加“另有 N 个技能未列出，需要时直接 load_skill(name)” | 模型仍然知道可以按名字加载 |
+
+> `auto-load` 技能正文属于第 2 层，不计入该预算（由 `max-body-chars` 管）；
+> 若整块仍超预算，会打 WARN 提醒把该技能改回按需加载。
+> 预算设成 `0` 表示不限制。
 
 ### 两种暴露模式（`llm.skills.expose-mode`）
 
@@ -85,7 +94,7 @@ skills/
 | `name` | ✅（缺省取目录名） | ≤64 字符；小写字母/数字/单连字符；不以 `-` 开头结尾；与目录名一致（不一致只告警） | `Skill#name` |
 | `description` | ✅ | 非空、≤1024 字符，写清"做什么 + 何时用" | 目录第 1 层 |
 | `license` | — | 许可证名或 LICENSE 文件引用 | `load_skill` 返回头 |
-| `version` | — | 版本号；也可写在 `metadata.version` | 目录 + 返回头 |
+| `version` | — | 版本号；也可写在 `metadata.version` | `load_skill` 返回头（第 1 层目录不再输出，省 token） |
 | `compatibility` | — | 运行环境要求，如 `python>=3.11` | 返回头 |
 | `allowed-tools` | — | 空格或逗号分隔字符串、YAML 列表都支持 | 返回头提示；`enforce-allowed-tools: true` 时用于收敛工具集 |
 | `metadata` | — | 自由键值表（值统一压成一行字符串） | `Skill#metadata` |
@@ -118,6 +127,8 @@ llm:
     max-scan-depth: 3                # SKILL.md 相对根目录的最大路径深度
     max-skills: 200
     max-body-chars: 20000            # 正文注入上限
+    max-prompt-chars: 1000           # 第 1 层目录提示词上限（0=不限制），见上表
+    catalog-desc-max-chars: 120      # 压缩第一档：每条描述最多多少字
     max-resource-chars: 10000        # 附件单次返回上限
     resource-extensions: [".md", ".txt", ...]   # 可读后缀白名单（只放开文本）
     enforce-allowed-tools: false     # 见下文「权限边界」
@@ -222,7 +233,7 @@ allowed-tools: read_skill_file
 | `SkillRegistry` | 技能名 → 技能的进程内仓库 + 最近加载概况 |
 | `SkillFileReader` | 三层里第 3 层的文件读取（路径越界/后缀/大小三重限制） |
 | `SkillTools` | 工具名常量 + OpenAI function 入参 Schema |
-| `SkillService` | 运行时门面：目录提示词、工具装配、工具执行、reload |
+| `SkillService` | 运行时门面：目录提示词（含 1000 字预算与逐级压缩）、工具装配、工具执行、reload |
 | `SkillBootstrap` | `@PostConstruct` 加载 + 把技能工具注册进 `ToolFactory` |
 | `SkillConfig` | `@EnableConfigurationProperties(SkillProperties)` |
 
@@ -235,7 +246,7 @@ allowed-tools: read_skill_file
 - `SkillMarkdownParserTest` —— 字段解析、官方校验规则、结构错误、CRLF/BOM、未知字段
 - `DirectorySkillSourceTest` —— 目录布局（同级/嵌套/根即技能）、附属文件清单、脏目录过滤、脏数据隔离、扫描深度、空文件
 - `ClasspathSkillSourceTest` —— jar/classpath 扫描、附件读取、越权路径、空文件
-- `SkillServiceTest` —— Agent 可见性、目录提示词、auto-load、三种 expose-mode、
+- `SkillServiceTest` —— Agent 可见性、目录提示词（含 1000 字预算与逐级压缩）、auto-load、三种 expose-mode、
   `enrichAgentTools` 幂等与关闭态不误删、`allowed-tools` 收敛、`load_skill`/`read_skill_file` 返回内容
 - `SkillBootstrapTest` —— 工具进 `ToolFactory`、走统一执行链路、reload 时工具注册同步收敛
 

@@ -29,6 +29,15 @@
      实现 SkillSource 即可接数据库、Git、HTTP 仓库
   5. 技能工具走 ToolFactory 统一执行链路（sync=true），与 @AgentTool / MCP 工具同一条路
   6. 配置 llm.skills.*，管理接口 SkillAdminController（/api/admin/skills/**，Swagger 分组「AI 技能管理」）
-  7. 详见 docs/llmai-skills.md
+  7. 详见 docs/llmai-skills.md；第 1 层目录提示词有 1000 字硬上限（llm.skills.max-prompt-chars）
+8. 提示词与运行期开销控制（详见 docs/LLM_PROMPT_TOOL_CACHE_LOG.md）
+  1. 意图识别只送「Agent 名 + 一句话能力」：描述截断到 llm.router.agent-desc-max-chars，
+     人设规则/RAG 说明/系统提示词/模型配置/模板里写死的示例一概不进 prompt；
+     示例与清单都按名字排序，保证同一配置每次 prompt 完全一致
+  2. functionCall 结果缓存（llm.tool-cache.*）：同 (工具名 + 归一化参数) 在 TTL 内复用上次的结果，
+     挂在 ToolFactory.invoke 唯一出口上，注解工具/动态工具/MCP 工具/技能工具都自动受益；
+     失败结果、FRONTEND 工具、超长结果不缓存，工具重注册即失效
+  3. 日志长度统一由 llm.log.max-payload-chars 控制（dev=0 全量，prod=2000），
+     不再在代码里写死截断（实现见 ai/log/LogText）
 
  

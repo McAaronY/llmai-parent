@@ -98,6 +98,56 @@ class SkillServiceTest {
         assertThat(service.systemPromptBlock("chatAgent")).doesNotContain("<location>");
     }
 
+    // ==================== 第 1 层预算（需求：技能提示词不超过 1000 字）====================
+
+    @Test
+    @DisplayName("默认预算 1000 字：几十个长描述技能也不会撑爆提示词")
+    void catalogBlockStaysWithin1000Chars() {
+        for (int i = 0; i < 30; i++) {
+            registry.register(SkillFixtures.of("bulk-skill-" + i,
+                    "这个技能用来处理批量任务编号" + i + "，" + "详细使用说明".repeat(20), "正文"));
+        }
+
+        String block = service.systemPromptBlock("chatAgent");
+
+        assertThat(block).isNotNull();
+        assertThat(block.length()).isLessThanOrEqualTo(props.getMaxPromptChars());
+        assertThat(block).contains("<available_skills>").contains("load_skill");
+    }
+
+    @Test
+    @DisplayName("超预算时先丢 location（load_skill 只需要 name），描述仍然保留完整")
+    void dropsLocationBeforeDescriptions() {
+        for (int i = 0; i < 6; i++) {
+            registry.register(SkillFixtures.of("mid-skill-" + i,
+                    "中等长度描述，用来触发第一级压缩刚好够用的场景。" + "补充".repeat(20), "正文"));
+        }
+
+        String block = service.systemPromptBlock("chatAgent");
+
+        assertThat(block.length()).isLessThanOrEqualTo(props.getMaxPromptChars());
+        assertThat(block).doesNotContain("<location>");
+    }
+
+    @Test
+    @DisplayName("技能少时不压缩：保留 location 与完整描述")
+    void noCompressionWhenWithinBudget() {
+        String block = service.systemPromptBlock("chatAgent");
+
+        assertThat(block).contains("<location>").doesNotContain("…");
+    }
+
+    @Test
+    @DisplayName("max-prompt-chars<=0 时不限制（完全交给使用者）")
+    void budgetCanBeDisabled() {
+        props.setMaxPromptChars(0);
+        for (int i = 0; i < 10; i++) {
+            registry.register(SkillFixtures.of("huge-skill-" + i, "描述".repeat(200), "正文"));
+        }
+
+        assertThat(service.systemPromptBlock("chatAgent").length()).isGreaterThan(1000);
+    }
+
     @Test
     @DisplayName("auto-load 技能正文直接进提示词（第 2 层前置）")
     void autoLoadsSkillBody() {
