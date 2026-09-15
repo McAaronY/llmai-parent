@@ -93,6 +93,11 @@ public record Skill(
      * 生成渐进式披露第 1 层（metadata 目录）的 XML 片段，风格与 Claude 官方的
      * {@code <available_skills>} 一致。
      *
+     * <p>注意：实际注入给大模型的目录由
+     * {@link SkillService#systemPromptBlock(String)} 按 {@code max-prompt-chars} 预算渲染
+     * （不输出 {@code <version>}，超预算时会去 location / 压描述）；本方法保留“全量字段”版本，
+     * 供管理接口展示与自定义拼装使用。</p>
+     *
      * @param includeLocation 是否带上技能目录位置（关掉可省 token）
      */
     public String toCatalogXml(boolean includeLocation) {
