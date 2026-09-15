@@ -1,8 +1,7 @@
-package com.yangyun.llmai.common.thirdPart;
+package com.yangyun.llmai.ai.tool;
 
 import java.nio.charset.StandardCharsets;
 import java.security.*;
-import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -19,11 +18,13 @@ public class WeatherHeFeng {
     /**
      * 获取和风token
      */
-    public static String getHeFengToken() throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidKeyException, SignatureException {
+    public static String getHeFengToken()  {
         byte[] privateKeyBytes = Base64.getDecoder().decode(PRIVATE_KEY);
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(privateKeyBytes);
-        KeyFactory keyFactory = KeyFactory.getInstance("EdDSA");
-        PrivateKey privateKey = keyFactory.generatePrivate(keySpec);
+        KeyFactory keyFactory;
+        try {
+            keyFactory = KeyFactory.getInstance("EdDSA");
+             PrivateKey privateKey = keyFactory.generatePrivate(keySpec);
         String headerJson = "{\"alg\": \"EdDSA\", \"kid\": \"" + KID+ "\"}";
         System.out.println(headerJson);
         long iat = ZonedDateTime.now(ZoneOffset.UTC).toEpochSecond() - 30;
@@ -42,11 +43,15 @@ public class WeatherHeFeng {
         System.out.println("Signature:\n" + signatureEncoded);
         System.out.println("JWT:\n" + jwt);
         return jwt;
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+       return null;
     }
 
-    public static void main(String[] args) throws NoSuchAlgorithmException, InvalidKeySpecException, SignatureException, InvalidKeyException {
-        getHeFengToken();
-    }
+    // public static void main(String[] args) throws NoSuchAlgorithmException, InvalidKeySpecException, SignatureException, InvalidKeyException {
+    //     getHeFengToken();
+    // }
 
 
 }
