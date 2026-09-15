@@ -59,6 +59,29 @@ llm:
     max-history-chars: 4000    # 提交给大模型的历史语义消息最多多少字
     async-config-key: ${LLM_SEMANTIC_MEMORY_KEY:}
 
+  # ===== 大模型 functionCall（工具调用）结果缓存 =====
+  tool-cache:
+    enabled: ${LLM_TOOL_CACHE_ENABLED:true}
+    ttl-seconds: ${LLM_TOOL_CACHE_TTL:300}
+    max-entries: 500
+    max-value-chars: 100000
+    exclude-tools:
+      - ProcessSystem
+      - skill__*
+
+  # ===== 日志：生产按字符数截断，避免大模型响应刷磁盘（排障时调到 0 重启即全量）=====
+  log:
+    max-payload-chars: ${LLM_LOG_MAX_PAYLOAD_CHARS:2000}
+
+  # ===== 意图识别提示词：只送 Agent 清单 =====
+  router:
+    agent-desc-max-chars: 60
+    include-knowledge-bases: false
+    max-examples: 2
+    example-query-max-chars: 30
+    history-rounds: 3
+    history-query-max-chars: 40
+
   # ===== Skills（技能，详见 docs/llmai-skills.md）=====
   skills:
     enabled: ${LLM_SKILLS_ENABLED:true}
@@ -75,6 +98,8 @@ llm:
     max-skills: 100
     max-body-chars: 12000
     max-resource-chars: 8000
+    max-prompt-chars: 1000         # 第 1 层技能目录提示词上限（超出自动压缩）
+    catalog-desc-max-chars: 120    # 目录里每条技能描述最多多少字
     enforce-allowed-tools: false
 
   # ===== Agent 列表 =====

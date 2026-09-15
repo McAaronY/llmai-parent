@@ -2,6 +2,8 @@ package com.yangyun.llmai.ai.tool;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.ai.client.LlmHttpClient;
+import com.yangyun.llmai.ai.config.ToolCacheProperties;
 import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Method;
@@ -20,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>按 Agent 过滤可用工具，转换为 OpenAI tools 结构发给大模型</li>
  *   <li>核心执行：大模型返回的参数 JSON 字符串 → 反射映射方法入参 → 调用，
  *       返回值支持 String 与 POJO（POJO 自动序列化为 JSON）</li>
+ *   <li>functionCall 结果缓存：同 (工具名 + 参数) 在 TTL 内直接复用上次结果，见 {@link ToolCallCache}</li>
  *   <li>默认异步执行（线程池），标记 sync 的任务同步执行</li>
  * </ul>
  */
@@ -35,8 +38,18 @@ public class ToolFactory {
     /** name -> 定义 */
     private final Map<String, ToolDefinition> toolPool = new ConcurrentHashMap<>();
 
+    /** functionCall 结果缓存（由 llm.tool-cache.* 控制） */
+    private final ToolCallCache toolCache;
+
     public ToolFactory(ObjectMapper objectMapper) {
+        // 手工装配（测试、非 Spring 场景）默认不启用缓存，保持与引入缓存前一致的行为；
+        // Spring 容器里走下面的带配置构造，缓存默认开启。
+        this(objectMapper, ToolCacheProperties.disabled());
+    }
+
+    public ToolFactory(ObjectMapper objectMapper, ToolCacheProperties cacheProps) {
         this.objectMapper = objectMapper;
+        this.toolCache = new ToolCallCache(cacheProps, objectMapper);
         this.executor = Executors.newFixedThreadPool(
                 Math.max(4, Runtime.getRuntime().availableProcessors()),
                 r -> {
@@ -44,6 +57,15 @@ public class ToolFactory {
                     t.setDaemon(true);
                     return t;
                 });
+        log.info("🧰 函数工厂就绪: 工具线程池={} functionCall缓存={} 存活={}s 容量={}",
+                Math.max(4, Runtime.getRuntime().availableProcessors()),
+                toolCache.isEnabled() ? "开启" : "关闭",
+                toolCache.stats().ttlSeconds(), toolCache.stats().maxEntries());
+    }
+
+    /** functionCall 缓存（统计/清理用） */
+    public ToolCallCache toolCache() {
+        return toolCache;
     }
 
     // ==================== 注册 ====================
@@ -51,11 +73,13 @@ public class ToolFactory {
     /** 注册工具定义（注解扫描 / 动态新建统一入口），同名覆盖并告警 */
     public void register(ToolDefinition definition) {
         ToolDefinition old = toolPool.put(definition.name(), definition);
+        // 实现变了就把旧结果丢掉，否则 TTL 内会继续拿上一次实现返回的内容
+        toolCache.clearTool(definition.name());
         if (old != null) {
             log.warn("⚠️ 工具 {} 已存在，执行覆盖注册", definition.name());
         } else {
-            log.info("✅ 注册工具: {} (sync={}, executor={})", definition.name(),
-                    definition.isSync(), definition.executor());
+            log.info("✅ 注册工具: {} (sync={}, executor={}, cache={})", definition.name(),
+                    definition.isSync(), definition.executor(), toolCache.cacheable(definition));
         }
     }
 
@@ -80,6 +104,7 @@ public class ToolFactory {
     }
 
     public boolean remove(String name) {
+        toolCache.clearTool(name);
         return toolPool.remove(name) != null;
     }
 
@@ -128,12 +153,32 @@ public class ToolFactory {
     /**
      * 同步调用单个工具：argsJson 为大模型返回的参数 JSON 字符串。
      *
+     * <p>命中 {@link ToolCallCache} 时直接返回上一次的结果，不再执行 handler。</p>
+     *
      * @return 供大模型继续推理的结果文本（String 原样；POJO 序列化为 JSON）
      */
     public String invoke(String toolName, String argsJson) {
+        ToolDefinition def = toolPool.get(toolName);
+        boolean useCache = toolCache.cacheable(def);
+        String cacheKey = useCache ? toolCache.keyOf(toolName, argsJson) : null;
+        if (useCache) {
+            String cached = toolCache.get(cacheKey);
+            if (cached != null) {
+                log.info("♻️ [缓存命中] 工具 {}({}) 复用 {}s 前的结果（{}字，剩余有效期 {}s）",
+                        toolName, LlmHttpClient.abbreviate(argsJson, 200),
+                        toolCache.stats().ttlSeconds(), cached.length(),
+                        toolCache.remainingMillis(cacheKey) / 1000);
+                return cached;
+            }
+        }
         try {
             Object result = invokeRaw(toolName, argsJson);
-            return serializeResult(result);
+            String text = serializeResult(result);
+            if (useCache && toolCache.put(cacheKey, text)) {
+                log.info("🧰 [缓存写入] 工具 {}({}) 结果 {}字 已缓存",
+                        toolName, LlmHttpClient.abbreviate(argsJson, 200), text.length());
+            }
+            return text;
         } catch (Exception e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             log.error("❌ 工具执行异常: {}", toolName, cause);

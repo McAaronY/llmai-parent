@@ -208,7 +208,7 @@ class RedisAdminServiceTest {
         when(cursor.getId()).thenReturn(zero);
         when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
 
-        when(keyCommands.type(any(byte[].class))).thenReturn(DataType.STRING);
+        // TYPE 已由 conn.execute("TYPE", key) 读取，这里不再打 type() 的桩（strict stubbing 会报多余打桩）
         when(keyCommands.ttl(any(byte[].class))).thenReturn(-1L);
 
         Result<Map<String, Object>> resp = service.scanKeys("a:*", "0", 200L, 2);
@@ -233,7 +233,7 @@ class RedisAdminServiceTest {
         Cursor.CursorId nonZero = Cursor.CursorId.of("17");
         when(cursor.getId()).thenReturn(nonZero);
         when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
-        when(keyCommands.type(any(byte[].class))).thenReturn(DataType.STRING);
+        // TYPE 已由 conn.execute("TYPE", key) 读取，这里不再打 type() 的桩（strict stubbing 会报多余打桩）
         when(keyCommands.ttl(any(byte[].class))).thenReturn(-1L);
 
         Result<Map<String, Object>> resp = service.scanKeys(null, "0", 100L, 50);

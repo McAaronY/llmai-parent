@@ -11,6 +11,7 @@ import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
 import com.yangyun.llmai.ai.dto.TokenUsage;
+import com.yangyun.llmai.ai.log.LogText;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.SemanticMemory;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
@@ -450,11 +451,9 @@ public class LlmChatClient {
         return LlmRequestExecutor.extractJson(content);
     }
 
+    /** 日志用：工具返回结果（默认全量，受 llm.log.max-payload-chars 控制） */
     private static String abbreviate(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.length() <= 200 ? s : s.substring(0, 200) + "...";
+        return LogText.cut(s, 200);
     }
 
     private static String textOrEmpty(String text) {

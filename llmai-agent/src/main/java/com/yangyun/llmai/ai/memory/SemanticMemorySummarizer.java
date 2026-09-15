@@ -6,6 +6,7 @@ import com.yangyun.llmai.ai.client.model.ChatResponse;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.client.router.ModelRouter;
 import com.yangyun.llmai.ai.dto.TokenUsage;
+import com.yangyun.llmai.ai.log.LogText;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -175,10 +176,7 @@ public class SemanticMemorySummarizer {
     }
 
     private static String abbreviate(String text) {
-        if (text == null) {
-            return "";
-        }
-        String one = text.replace('\n', ' ');
-        return one.length() <= 200 ? one : one.substring(0, 200) + "...";
+        // 日志专用：只把换行压成空格保证单行，长度不再任意截断（统一由 llm.log.max-payload-chars 控制）
+        return LogText.cut(text == null ? "" : text.replace('\n', ' '), 200);
     }
 }

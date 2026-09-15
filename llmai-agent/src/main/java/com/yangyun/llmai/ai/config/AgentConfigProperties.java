@@ -29,10 +29,46 @@ public class AgentConfigProperties {
     private String httpClientType = "jdk";
 
 
+    /** 意图识别（路由）提示词配置：{@code llm.router.*} */
+    private Router router = new Router();
+    /** 日志输出配置：{@code llm.log.*} */
+    private Log log = new Log();
+
     private Map<String, AgentInstance> agents = new HashMap<>();
 
     public AgentInstance resolveAgentConfig(String beanName) {
         return agents.get(beanName);
+    }
+
+    @Setter
+    @Getter
+    public static class Log {
+        /**
+         * 单条日志里大模型请求体/响应体、工具结果、记忆内容的最大字符数（见 {@code LogText}）。
+         * <ul>
+         *   <li>{@code 0}（默认）—— 不截断，dev 环境必须保留完整 prompt 才能排障</li>
+         *   <li>{@code >0} —— 所有调用点统一按该上限截断（prod 建议 2000）</li>
+         *   <li>{@code -1} —— 退回各调用点自己的默认上限</li>
+         * </ul>
+         */
+        private int maxPayloadChars = 0;
+    }
+
+    @Setter
+    @Getter
+    public static class Router {
+        /** Agent 描述在路由提示词里最多保留多少字符（超出截断，只留“能做什么”那一句） */
+        private int agentDescMaxChars = 60;
+        /** 是否把 Agent 关联的知识库名字带给意图识别模型（只带名字，不带说明文本） */
+        private boolean includeKnowledgeBases = false;
+        /** few-shot 路由示例最多几条（每个 Agent 一条，按注册顺序） */
+        private int maxExamples = 2;
+        /** 示例里用户问题最多多少字符 */
+        private int exampleQueryMaxChars = 30;
+        /** 路由历史最多回带几轮 */
+        private int historyRounds = 3;
+        /** 路由历史里用户问题最多多少字符 */
+        private int historyQueryMaxChars = 40;
     }
 
     @Setter

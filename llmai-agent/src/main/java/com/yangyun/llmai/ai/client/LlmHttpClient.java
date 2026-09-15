@@ -1,13 +1,19 @@
 package com.yangyun.llmai.ai.client;
 
+import com.yangyun.llmai.ai.log.LogText;
+
 import java.util.function.Consumer;
 
 public interface LlmHttpClient {
 
-    /** 日志用：超长文本截断，避免刷屏 */
+    /**
+     * 日志用：默认不截断（dev 必须看到完整的 prompt 与模型响应）。
+     *
+     * <p>实际上限由 {@code llm.log.max-payload-chars} 决定：0=全量，&gt;0=统一上限，
+     * -1=用这里的 {@code max}（仅作为该调用点的历史默认值）。详见 {@link LogText}。</p>
+     */
     static String abbreviate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max) + "...(截断,总长度=" + s.length() + ")";
+        return LogText.cut(s, max);
     }
 
     /**

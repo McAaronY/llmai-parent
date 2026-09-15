@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   日志配置（对应 Go logrus + file-rotatelogs）：
-  双写控制台与 ./logs/app.log，按天切割，保留 7 天，时间格式 yyyy-MM-dd HH:mm:ss。
+  双写控制台与 ./logs/app.log，按天切割，保留 7 天，时间格式 yyyy-MM-dd HH:mm:ss.SSS。
+
+  注意：这里不做任何内容截断 —— 日志内容长度由 llm.log.max-payload-chars 控制
+  （dev = 0 全量，含完整 prompt 与模型响应；prod = 2000），见 com.yangyun.llmai.ai.log.LogText。
+  级别也在 yml 里配（app/src/main/resources/application-{dev,prod}.yml 的 logging.level），
+  本文件只负责输出到哪里、什么格式。
 -->
 <configuration scan="true">
 
     <property name="LOG_DIR" value="./logs"/>
     <property name="PATTERN"
-              value="%d{yyyy-MM-dd HH:mm:ss} %-5level %logger{36} - %msg%n"/>
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
 
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>

@@ -1,6 +1,7 @@
 package com.yangyun.llmai.ai.memory;
 
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
+import com.yangyun.llmai.ai.log.LogText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -242,11 +243,13 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         return List.copyOf(all.subList(all.size() - maxEntries, all.size()));
     }
 
+    /**
+     * 日志用：只把换行压成空格（方便 grep），默认不截断（截断由 llm.log.max-payload-chars 管）。
+     */
     private static String abbreviate(String text) {
         if (text == null) {
             return "";
         }
-        String one = text.replace('\n', ' ');
-        return one.length() <= 80 ? one : one.substring(0, 80) + "...";
+        return LogText.cut(text.replace('\n', ' '), 80);
     }
 }

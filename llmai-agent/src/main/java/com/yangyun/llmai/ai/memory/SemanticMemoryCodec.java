@@ -2,6 +2,7 @@ package com.yangyun.llmai.ai.memory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.ai.log.LogText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -463,10 +464,7 @@ public class SemanticMemoryCodec {
     }
 
     private static String abbreviate(String text) {
-        if (text == null) {
-            return "";
-        }
-        String one = text.replace('\n', ' ');
-        return one.length() <= 200 ? one : one.substring(0, 200) + "...";
+        // 日志专用：不再任意截断（长度上限统一由 llm.log.max-payload-chars 控制，dev=0 即全量）
+        return LogText.cut(text == null ? "" : text.replace('\n', ' '), 200);
     }
 }

@@ -1,6 +1,7 @@
 package com.yangyun.llmai.ai.memory;
 
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
+import com.yangyun.llmai.ai.log.LogText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -151,7 +152,7 @@ public class SemanticMemoryService {
         String fallback = codec.renderAnswerFallback(semantic);
         if (fallback.isBlank()) {
             log.warn("⚠️ 会话[{}] Agent[{}] 本轮模型回复剥完语义记忆标签后正文为空，且本轮没有可用语义记忆"
-                    + "（提问={} 原文={}）", sessionId, agentName, brief(userQuery), abbreviate(rawAnswer));
+                    + "（提问={} 原文={}）", sessionId, agentName, userQuery, abbreviate(rawAnswer));
             return "";
         }
         log.warn("⚠️ 会话[{}] Agent[{}] 本轮模型只回带了语义记忆、没写正文，"
@@ -203,10 +204,8 @@ public class SemanticMemoryService {
     }
 
     private static String abbreviate(String text) {
-        if (text == null) {
-            return "";
-        }
-        String one = text.replace('\n', ' ');
-        return one.length() <= 200 ? one : one.substring(0, 200) + "...";
+        // 只把换行压成空格保证日志单行可读；长度不再任意截断
+        //（统一由 llm.log.max-payload-chars 控制，dev=0 即全量）
+        return LogText.cut(text == null ? "" : text.replace('\n', ' '), 200);
     }
 }
