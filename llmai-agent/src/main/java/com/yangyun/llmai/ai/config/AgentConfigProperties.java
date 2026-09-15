@@ -33,6 +33,8 @@ public class AgentConfigProperties {
     private Router router = new Router();
     /** 日志输出配置：{@code llm.log.*} */
     private Log log = new Log();
+    /** 工具（functionCall）调用循环配置：{@code llm.tool.*} */
+    private Tool tool = new Tool();
 
     private Map<String, AgentInstance> agents = new HashMap<>();
 
@@ -69,6 +71,20 @@ public class AgentConfigProperties {
         private int historyRounds = 3;
         /** 路由历史里用户问题最多多少字符 */
         private int historyQueryMaxChars = 40;
+    }
+
+    @Setter
+    @Getter
+    public static class Tool {
+        /** 一次提问里工具调用循环的最大轮次（防止大模型无限要求调用工具） */
+        private int maxRounds = 8;
+        /**
+         * 是否拦截「同一个工具 + 完全相同的参数」的重复调用。
+         *
+         * <p>第 2 次起不再真正执行工具，而是回喂一句提示，让大模型去问用户或改参数
+         * （2026-09-15「查珠海天气空转 6 轮」的直接凶手）。关掉就退回「只靠 maxRounds 兑底」。</p>
+         */
+        private boolean blockDuplicateCalls = true;
     }
 
     @Setter

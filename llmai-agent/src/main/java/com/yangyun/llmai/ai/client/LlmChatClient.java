@@ -50,8 +50,8 @@ import java.util.Set;
 @Component
 public class LlmChatClient {
 
-    /** 工具调用循环最大轮次，防止死循环 */
-    private static final int MAX_TOOL_ROUNDS = 8;
+    /** 工具调用循环最大轮次的内置默认值（{@code llm.tool.max-rounds} 可覆盖） */
+    private static final int DEFAULT_MAX_TOOL_ROUNDS = 8;
 
     private final LlmRequestExecutor requestExecutor;
     private final ModelRouter modelRouter;
@@ -253,8 +253,11 @@ public class LlmChatClient {
         TokenUsage totalUsage = carriedUsage;
         String lastModel = startModel;
         List<PendingToolCall> pending = new ArrayList<>();
+        int maxRounds = maxToolRounds();
+        // 本次提问内已经真正执行过的工具调用签名，用来拦住「同参数反复调同一个工具」的空转
+        Set<String> executedCalls = executedSignaturesOf(messages);
 
-        for (int round = startRound; round < MAX_TOOL_ROUNDS; round++) {
+        for (int round = startRound; round < maxRounds; round++) {
             ChatResponse resp = requestExecutor.chat(config, messages, llmTools);
             lastModel = config.model();
             totalUsage = totalUsage.add(LlmRequestExecutor.toUsage(resp.usage()));
@@ -273,7 +276,7 @@ public class LlmChatClient {
             // 情况2：要求调用工具 → 执行后把结果回传继续下一轮
             if (assistantMsg.toolCalls() != null && !assistantMsg.toolCalls().isEmpty()) {
                 messages.add(assistantMsg);
-                List<String> results = toolFactory.invokeAll(assistantMsg.toolCalls(), pending);
+                List<String> results = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls, pending);
 
                 // 如果本轮有需前端执行的工具调用，调用循环必须在此刻停住：
                 //  前端还没回喂结果，不能再送下一轮 LLM。
@@ -313,9 +316,115 @@ public class LlmChatClient {
         }
         if (useMemory) {
             semanticMemoryService.markException(turn.sessionId(), agent.getName(), "工具调用循环",
-                    "达到最大轮次(" + MAX_TOOL_ROUNDS + ")仍未得到最终回答");
+                    "达到最大轮次(" + maxRounds + ")仍未得到最终回答");
         }
-        throw new RuntimeException("工具调用达到最大轮次(" + MAX_TOOL_ROUNDS + ")仍未得到最终回答");
+        throw new RuntimeException("工具调用达到最大轮次(" + maxRounds + ")仍未得到最终回答");
+    }
+
+    /** 工具调用循环上限（配了正数就用配置值，否则用内置默认） */
+    private int maxToolRounds() {
+        int configured = props.getTool() == null ? 0 : props.getTool().getMaxRounds();
+        return configured > 0 ? configured : DEFAULT_MAX_TOOL_ROUNDS;
+    }
+
+    /** 是否拦截重复工具调用（默认开启） */
+    private boolean duplicateCallBlocked() {
+        return props.getTool() == null || props.getTool().isBlockDuplicateCalls();
+    }
+
+    /**
+     * 执行一轮里的工具调用，并挡住重复调用。
+     *
+     * <p>大模型遇到「工具让它选一个」这类结果时，常见反应是拿完全相同的参数再调一次
+     * （如 {@code queryWeather(city=zhuhai)} 连发 6 次），参数没变、结果也不可能变，
+     * 纯粹浪费轮次和 token。这里对同一提问内的 {@code (工具名 + 参数)} 签名去重：
+     * 第二次起不再执行工具，直接把拦截提示回喂给大模型，让它要么结束本轮去问用户，
+     * 要么换参数。</p>
+     *
+     * @return 与 toolCalls 一一对应的结果文本（重复项为拦截提示）
+     */
+    private List<String> invokeToolRound(Agent agent, List<ToolCall> toolCalls,
+                                         Set<String> executedCalls, List<PendingToolCall> pending) {
+        List<String> results = new ArrayList<>(toolCalls.size());
+        List<ToolCall> fresh = new ArrayList<>();
+        List<Integer> freshAt = new ArrayList<>();
+
+        for (int i = 0; i < toolCalls.size(); i++) {
+            ToolCall call = toolCalls.get(i);
+            String signature = signatureOf(call);
+            // 前端执行的工具不参与去重：它的结果靠前端回喂，同参数再发一次可能是前端的驱动方式
+            boolean frontend = call.function().name() != null && isFrontendTool(call.function().name());
+            if (!duplicateCallBlocked() || frontend || executedCalls.add(signature)) {
+                results.add(null);
+                fresh.add(call);
+                freshAt.add(i);
+                continue;
+            }
+            results.add(duplicateHint(call));
+            log.warn("🚫 Agent[{}] 重复调用工具 {}({})：与之前的调用参数完全一致，已拦截，不再执行工具",
+                    agent.getName(), call.function().name(), call.function().arguments());
+        }
+
+        if (!fresh.isEmpty()) {
+            List<String> invoked = toolFactory.invokeAll(fresh, pending);
+            for (int i = 0; i < freshAt.size(); i++) {
+                results.set(freshAt.get(i), invoked.get(i));
+            }
+        }
+        for (int i = 0; i < results.size(); i++) {
+            if (results.get(i) == null) {
+                results.set(i, "工具无返回");
+            }
+        }
+        return results;
+    }
+
+    /** 从已有消息里重建「执行过的工具调用签名」（前端回喂恢复重入时也能延续拦截） */
+    private Set<String> executedSignaturesOf(List<ChatMessage> messages) {
+        Set<String> signatures = new HashSet<>();
+        for (ChatMessage msg : messages) {
+            if (msg.toolCalls() == null) {
+                continue;
+            }
+            for (ToolCall call : msg.toolCalls()) {
+                signatures.add(signatureOf(call));
+            }
+        }
+        return signatures;
+    }
+
+    /** 该工具是否由前端执行（拿不到定义时按后端处理，不拦截） */
+    private boolean isFrontendTool(String toolName) {
+        var def = toolFactory.get(toolName);
+        return def != null && def.executor() == com.yangyun.llmai.ai.tool.ToolExecutor.FRONTEND;
+    }
+
+    /** 调用签名 = 工具名 + 参数规范化后的 JSON（键序无关） */
+    private String signatureOf(ToolCall call) {
+        return call.function().name() + "|" + canonicalArgs(call.function().arguments());
+    }
+
+    /** 参数 JSON 规范化：解析失败时退回去空白的原文，保证不抛异常 */
+    private String canonicalArgs(String argsJson) {
+        if (argsJson == null || argsJson.isBlank()) {
+            return "{}";
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(argsJson,
+                    new com.fasterxml.jackson.core.type.TypeReference<java.util.TreeMap<String, Object>>() {});
+            return objectMapper.writeValueAsString(parsed);
+        } catch (Exception e) {
+            return argsJson.trim();
+        }
+    }
+
+    /** 拦截提示：告诉大模型「再调一次也不会有新结果」，并给出正确的下一步 */
+    private static String duplicateHint(ToolCall call) {
+        return "⚠️ 你已经用完全相同的参数调用过 " + call.function().name()
+                + "，重复调用不会得到新结果。请二选一："
+                + "①如果上次结果以【需要用户选择】开头，请把那些候选用中文列给用户、请他回复编号，然后直接结束本轮回答；"
+                + "②如果上次结果已经够用（如以【查询地点】开头），请据此回答用户；"
+                + "③确实要换地点，请改参数（如换 city 拼写、带上 seq 或 admin1）后再调用。";
     }
 
     /**

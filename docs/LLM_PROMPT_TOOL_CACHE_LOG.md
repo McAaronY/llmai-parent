@@ -28,12 +28,17 @@ llm:
   log:
     max-payload-chars: 0        # 0 = 不截断（dev 必须全量）；prod 建议 2000
 
+  tool:                         # 工具调用循环（functionCall loop）保护
+    max-rounds: 8               # 一次提问里工具调用循环的最大轮次（原来写死在代码里）
+    block-duplicate-calls: true # 同工具 + 同参数的重复调用不再执行，只回喂提示（见
+                                #   docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）
+
   skills:
     max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/llmai-skills.md）
     catalog-desc-max-chars: 120
 ```
 
-三处默认值都写在代码里（`AgentConfigProperties.Router/Log`、`ToolCacheProperties`、
+三处默认值都写在代码里（`AgentConfigProperties.Router/Log/Tool`、`ToolCacheProperties`、
 `SkillProperties`），yml 不配也能跑；dev/prod 已各自显式写入便于运维调整。
 
 ---
@@ -192,6 +197,8 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | 说"结果是旧的" | 搜 `♻️ [缓存命中]`；把 `llm.tool-cache.ttl-seconds` 调小或把工具加进 `exclude-tools` |
 | 日志太大 | prod `llm.log.max-payload-chars: 2000`，或临时把 MCP 工具很多的 Agent 降级日志级别 |
 | 技能没被用上 | 搜 `🧰 Agent[...] 注入技能工具`，再看是否被压缩掉了（`技能提示词...已压缩到`） |
+| 一个提问里同一个工具被调了好几次、还没结果 | 搜 `♻️ [缓存命中]` 与 `🚫 ... 重复调用工具`；说明工具返回了歧义但没给消歧参数，见 `docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md` |
+| 天气工具让用户选编号 | 搜 `🌏 天气查询[...]有 N 个同级同名候选`；用户回编号后模型应带 `seq` 再调一次，没带就看 `queryWeather` 的 description 是否被改坏 |
 
 ---
 

@@ -7,6 +7,7 @@
 | 2026-09-14 15:45:00 | 返工 LLM 模型供应商管理、验证文件上传上下文记忆、补写需求文档 | 待测试 | 1. provider 与 Agent 分离；2. providers 返回模型供应商列表；3. switch 支持 Agent 切换 provider；4. current 返回所有 Agent 当前使用的 provider；5. GET/POST /ai/chat 共用 sessionId 记忆链路；6. 新增 docs/AI_CHAT_FILE_UPLOAD_AND_LLM_PROVIDER_ADMIN_REQUIREMENT.md |
 | 2026-09-14 16:25:00 | 只保留 POST /ai/chat、修复 Swagger 文件选择框、生成前端开发文档 | 待测试 | 1. /ai/chat 不再支持 GET；2. POST multipart file 使用 binary schema；3. 新增接口注解测试；4. docs/FRONTEND_AI_CHAT_FILE_AND_LLM_ADMIN_GUIDE.md |
 | 2026-09-15 20:40:00 | Agent 提示词与日志/缓存四项优化 | 待测试 | 1. 意图识别提示词只保留 Agent 清单（不再塞 RAG/长描述/硬编码示例）；2. 大模型 functionCall 结果缓存（llm.tool-cache.*）；3. 日志不再截断，dev 必须全量（llm.log.max-payload-chars=0）；4. 技能（Skill）第 1 层提示词压到 1000 字符内（llm.skills.max-prompt-chars）；附：修复 WeatherToolsTest 因 getLotAndAtr 返回类型改 JsonNode 导致的既有失败 |
+| 2026-09-15 22:20:00 | 修复「查珠海天气被同一个工具调用空转 6 轮」 | 待测试 | 1. 新增 GeoCandidates：模糊地理编码候选排序/去重/显著件过滤，1 个显著候选直接锁定（珠海→广东珠海一次出天气）；2. queryWeather 增加 seq / admin1 消歧入参，多个同级同名时返回带编号清单并明确要求本轮问用户；3. LlmChatClient 增加「同工具+同参数」重复调用熔断，循环上限改可配（llm.tool.max-rounds / block-duplicate-calls）；4. 新增 GeoCandidatesTest(11) / WeatherToolsTest(9) / ToolLoopGuardFlowTest(6)，全量 mvn -o test BUILD SUCCESS；5. 新增 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md（现象/原因/方案/预防）并更新 docs/LLM_PROMPT_TOOL_CACHE_LOG.md |
 
 ## 2026-09-15 四项优化：交付说明
 
@@ -43,3 +44,37 @@
   `System.out.println(签名 JWT)`（敏感内容且不落日志），因属于未提交 WIP 本次未改动，已口头告知。
 - 工作区另有 40+ 个文件处于 IDE 自动整理 import 的修改状态，未纳入本次提交。
 - 仓库未配置 git 远程（`origin` 无 URL），无法推送备份。
+## 2026-09-15 22:20 天气工具地名歧义修复：交付说明
+
+**背景**：21:58 用户问「查一下珠海今天天气」，`chatAgent` 用完全相同的
+`queryWeather({"city":"zhuhai"})` 连发 6 次（5 次还是缓存命中），烧掉 5 轮 LLM、46 秒、
+prompt token 从 1793 涨到 10363，最后才回头问用户「要哪个珠海」。
+根因：地理编码是模糊匹配（10 条同名/近名结果），而工具只有 `city`（拼音）一个入参，
+模型没有任何能改变结果的参数可换 —— 结构性死循环，不是模型能力问题。
+
+**改动**
+
+| 点 | 实现 | 配置 | 测试 |
+|---|---|---|---|
+| 候选归一与自动锁定 | 新增 `ai/tool/GeoCandidates`：按 行政级别→人口→id 排序、同名同省去重、缺经纬度丢弃；「地级市及以上 或 人口≥10万」才算显著候选；显著=1 自动锁定，≥2 才问用户，全是小地名取最相关一条 | 阈值常量 | `GeoCandidatesTest` 11 例 |
+| 歧义有出口 | `queryWeather` 增加 `seq`（用户选的编号）/ `admin1`（照抄候选里的省份原文）两个可选入参；歧义返回 `【需要用户选择】+ 编号清单 + 下一步指令`（≤600 字，不再吐 2696 字原始 JSON）；自动锁定返回 `【查询地点】…` 前缀 | 工具 description/schema 统一为「只填拼音」单一口径 | `WeatherToolsTest` 9 例（含线上抓的 zhuhai 10 条真实数据） |
+| 重复调用熔断 | `LlmChatClient.invokeToolRound`：本次提问内 `(工具名+参数归一化JSON)` 签名去重，第 2 次起不执行工具、回喂提示；从 messages 重建签名，前端回喂恢复后仍生效；FRONTEND 工具豁免 | `llm.tool.block-duplicate-calls`（默认 true）、`llm.tool.max-rounds`（默认 8，原写死） | `ToolLoopGuardFlowTest` 6 例 |
+
+文档：`docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md`（现象/原因分析/解决方案/预防措施/顺带发现）、
+`docs/LLM_PROMPT_TOOL_CACHE_LOG.md`（配置汇总加 `llm.tool.*`，排障速查加 2 行）。
+
+**验证**：`mvn -o test` 全模块 BUILD SUCCESS —— llmai-agent 201 例（原 177，新增 24）、
+llmai-bot 55、llmai-file 19、llmai-app 63。修复后：珠海 1 轮出天气；真歧义场景 1 轮问用户、
+用户回编号后 1 轮出天气；同参数重复调用第 2 次即被拦。
+
+**异常记录**：无（首轮编译报 `无法从静态上下文中引用非静态方法 signatureOf`，已把
+`executedSignaturesOf` 改为实例方法；`GeoCandidatesTest.choiceTextIsCompact` 误把文案里的
+`admin1` 参数名当成 JSON 噪声断言，已改为断言不含 `"name"/latitude/feature_code` 字段）。
+
+**遗留（需用户确认）**
+
+1. 8081 上正在跑的实例（PID 89326）仍是修复前的代码，需要重启才生效；未经确认没有擅自重启。
+2. `llm.tool.*` 只写了代码默认值，未往 `application-dev.yml` 加配置（该文件含真实密钥、按约定不入库）。
+3. 和风天气密钥硬编码 + `System.out.println` 打印签名 JWT、`getWeatherApi` 一次回数十 KB 全量
+   hourly/daily 数据、模型同时返回 content+tool_calls 时工具调用被静默丢弃 —— 三处已写进复盘文档第 5 节，待确认是否开工。
+4. `WeatherTools.java` 里带有 IDE 自动整理 import 的既有 WIP，本次一并入库（该文件不整份提交无法编译）。

@@ -1,16 +1,18 @@
 package com.yangyun.llmai.ai.tool;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yangyun.llmai.annotation.AgentTool;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import java.net.http.HttpClient;
 
-import java.time.Duration;
-import java.util.Map;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.annotation.AgentTool;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Component("weatherTools")
 public class WeatherTools {
     private final ObjectMapper objectMapper;
@@ -26,17 +28,42 @@ public class WeatherTools {
     }
 
 
+    /** 【已废弃对外签名】保留单入参重载，便于旧代码/测试直接调用；对外工具方法见下面的三参重载 */
+    public String queryWeather(String city) {
+        return queryWeather(city, null, null);
+    }
+
+    /**
+     * 天气查询主流程（大模型 functionCall 入口）：拼音 → 地理编码候选 → 消歧 → 经纬度查天气。
+     *
+     * @param city   城市名拼音
+     * @param seq    用户从候选清单里选的编号（1 起），未选时传 null
+     * @param admin1 省份/地市中文名（候选清单里的原文），未指定时传 null
+     */
     @AgentTool(
         name = "queryWeather",
-        description = "根据城市名称查询当日天气，如果出现地名重复需要询问用户是哪一个, 注意需要把中文转换成拼音，"+
-        "例子：北京：beijing; 广州：guangzhou",
+        description = "按城市名查询当日与未来一周天气。city 只填城市名的拼音（不带「市/县」后缀、不带空格），"
+                + "例：北京→beijing、广州→guangzhou、珠海→zhuhai。"
+                + "若返回值以「【需要用户选择】」开头，说明存在多个同量级的同名地点："
+                + "本轮必须直接把候选清单用中文列给用户、请他回复编号，然后结束回答，"
+                + "禁止用相同参数重复调用本工具（只会拿回同一份清单）；"
+                + "用户选定后再用 city+seq（编号）或 city+admin1（照抄候选里的省份原文）调一次即可得到天气。"
+                + "返回值以「【查询地点】」开头时表示已自动锁定城市，回答时顺便说清是哪座城市。",
         schema = """
             {
               "type": "object",
               "properties": {
                 "city": {
                   "type": "string",
-                  "description": "城市中文名(包含城市的全名,例如北京市),函数可以获取城市一周以内的天气情况,这是拼音字段，不是中文，不能出现非法字符，例如空格"
+                  "description": "城市名拼音，不带市/县等行政后缀、不带空格。例：北京市→beijing，广州市→guangzhou"
+                },
+                "seq": {
+                  "type": "integer",
+                  "description": "上一步【需要用户选择】清单里用户挑的编号（从 1 开始）。只在用户已做过选择时传，没选则不传"
+                },
+                "admin1": {
+                  "type": "string",
+                  "description": "省份或地市名，用于排除同名地点（可选）。必须照抄候选清单里的中文原文，如「广东」，不要写拼音"
                 }
               },
               "required": ["city"]
@@ -44,25 +71,32 @@ public class WeatherTools {
             """,
         agents = {"chatAgent"} // 直接声明绑定给哪些 Agent
     )
-    public String queryWeather(String city) {
-        JsonNode map = Tools.getLotAndAtr(httpClient,objectMapper,city);
-
-        if (map == null || map.isEmpty()) {
+    public String queryWeather(String city, Integer seq, String admin1) {
+        if (city == null || city.isBlank()) {
+            return "参数 city 不能为空，请填城市名的拼音（例如北京=beijing）";
+        }
+        String keyword = city.trim();
+        JsonNode results = Tools.getLotAndAtr(httpClient, objectMapper, keyword);
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results);
+        if (ranked.isEmpty()) {
             // 城市未匹配到地理信息，直接返回友好提示，避免 NPE
-            return "没有找到城市[" + city + "]的地理信息，无法查询天气";
+            return "没有找到城市[" + keyword + "]的地理信息，请确认拼音拼写或换一个城市名";
         }
-        if(map.size()!=1){
-          // JsonNode 的 asText() 对数组返回空串，必须用 toString() 才能把候选城市带给大模型
-          return  "以下多个城市:" +map+"哪一个是你需要的呢？";
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, seq, admin1);
+        if (outcome.needUserChoice()) {
+            log.info("🌏 天气查询[{}]有 {} 个同级同名候选，返回编号清单让用户选择（参数 seq={}, admin1={}）",
+                    keyword, outcome.choices().size(), seq, admin1);
+            return GeoCandidates.askUserText(keyword, outcome.choices(), outcome.note());
         }
-        JsonNode first = map.path(0);
-        // path() 取不到的字段返回 null，用 asText(null) 兜底，避免大模型参数异常时后端 NPE
-        String latitude = first.path("latitude").asText(null);
-        String longitude = first.path("longitude").asText(null);
-        if (latitude == null || latitude.isBlank() || longitude == null || longitude.isBlank()) {
-            return "城市[" + city + "]的地理信息缺少经纬度，无法查询天气";
-        }
-        return Tools.getWeatherApi(httpClient, latitude, longitude);
+
+        GeoCandidates.Candidate picked = outcome.picked();
+        String note = outcome.note() != null ? outcome.note() : GeoCandidates.autoPickNote(ranked, picked);
+        log.info("🌏 天气查询[{}]锁定地点: {}（{}）候选 {} 条，seq={}, admin1={}",
+                keyword, picked.describe(), picked.latitude() + "," + picked.longitude(),
+                ranked.size(), seq, admin1);
+        return GeoCandidates.locatedText(picked, note)
+                + Tools.getWeatherApi(httpClient, picked.latitude(), picked.longitude());
     }
 
     @AgentTool(
