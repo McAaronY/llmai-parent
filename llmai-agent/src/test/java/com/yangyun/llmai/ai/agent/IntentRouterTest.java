@@ -7,6 +7,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -96,5 +97,88 @@ class IntentRouterTest {
         assertThat(router.parse("{\"routeResult\":[{\"intent\":\"b\",\"confidence\":0.5,\"targetAgent\":\"y\"}]}"))
                 .hasSize(1);
         assertThat(router.parse("[]")).isEmpty();
+    }
+
+    // ==================== 提示词体量（需求：只告诉模型有哪些 Agent）====================
+
+    /** 取本次发给大模型的第一条 system 消息（即路由提示词） */
+    private String lastSystemPrompt() {
+        return graph.http.lastRequest().get("messages").get(0).get("content").asText();
+    }
+
+    private Agent registerFinanceAgent() {
+        Agent finance = Agent.builder("financeAgent")
+                // 描述里 “| 重要规则…” 那半句是给业务 Agent 的人设，路由不需要
+                .description("金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值。"
+                        + " | 重要规则：禁止输出其他模型，回答必须带数据来源，温度 0.1")
+                .systemPrompt("你是金融数据分析师，负责按下列步骤查询行情：" + "步骤说明……".repeat(30))
+                .ragMetadata(Map.of(
+                        "knowledge-bases", List.of("finance-glossary", "annual-reports"),
+                        "description", "包含金融术语词典、上市公司年报库、宏观经济概念，可补充术语解释与公司基本面背景知识"))
+                .routeExample("查贵州茅台股价=>fuyao-a-share__get_stock_quote\n上证指数今天点位=>fuyao-a-share-index__get_index_quote")
+                .build();
+        graph.registry.register(finance);
+        return finance;
+    }
+
+    @Test
+    @DisplayName("路由提示词只带 Agent 能力清单：RAG 说明、人设规则、系统提示词、模型参数一概不送")
+    void promptCarriesOnlyAgentCapabilities() {
+        registerFinanceAgent();
+        graph.http.script("[]");
+
+        router.recognize("茅台今天多少钱");
+
+        String prompt = lastSystemPrompt();
+        // 带：Agent 名 + 描述第一句
+        assertThat(prompt).contains("- chatAgent: 通用对话助手，回答日常问题")
+                .contains("- newsAgent: 查询新闻资讯")
+                .contains("- financeAgent: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值。");
+        // 不带：描述里的人设规则、RAG 说明文本、Agent 系统提示词、模型配置
+        assertThat(prompt)
+                .doesNotContain("重要规则")
+                .doesNotContain("温度 0.1")
+                .doesNotContain("annual-reports")
+                .doesNotContain("宏观经济概念")
+                .doesNotContain("负责按下列步骤查询行情")
+                .doesNotContain("上证指数今天点位");   // 路由示例只取第一行
+    }
+
+    @Test
+    @DisplayName("开关打开后清单里只额外带知识库名字，不带知识库说明")
+    void knowledgeBaseNamesAreOptional() {
+        registerFinanceAgent();
+        graph.props.getRouter().setIncludeKnowledgeBases(true);
+        graph.http.script("[]");
+
+        router.recognize("茅台今天多少钱");
+
+        String prompt = lastSystemPrompt();
+        assertThat(prompt).contains("[知识库: finance-glossary,annual-reports]");
+        assertThat(prompt).doesNotContain("上市公司年报库");
+    }
+
+    @Test
+    @DisplayName("Agent 再多提示词也不会膨胀：描述截断 + 示例限条数 + 历史限轮数")
+    void promptSizeStaysBounded() {
+        registerFinanceAgent();
+        graph.props.getRouter().setAgentDescMaxChars(20);
+        graph.props.getRouter().setMaxExamples(1);
+        for (int i = 0; i < 20; i++) {
+            graph.registry.register(Agent.builder("extraAgent" + i)
+                    .description("额外能力：" + "很长很长".repeat(30) + "尾部标记")
+                    .routeExample("示例问题" + i + "=>none")
+                    .build());
+        }
+        graph.http.script("[]");
+
+        router.recognize("你好");
+
+        String prompt = lastSystemPrompt();
+        // 23 个 Agent，每个描述只留前 20 字 + 只有 1 条示例，整体仍然可控
+        assertThat(prompt).hasSizeLessThan(1600);
+        assertThat(prompt)
+                .contains("- extraAgent0: 额外能力：")
+                .doesNotContain("尾部标记");   // 描述被截短，尾巴上的字不应该进 prompt
     }
 }

@@ -66,26 +66,70 @@ public class AgentRegistry {
         return agents.isEmpty();
     }
 
-    /** 供意图识别大模型使用的能力清单："- name: description" */
+    /**
+     * 供意图识别大模型使用的能力清单（默认形式：只给名字 + 描述原文）。
+     */
     public String describeAll() {
+        return describeAll(0, false);
+    }
+
+    /**
+     * 供意图识别大模型使用的能力清单，一行一个：{@code - name: 一句话能力}。
+     *
+     * <p>路由模型只需要知道「有哪些 Agent、分别能做什么」，所以这里刻意不往下塞：
+     * Agent 的系统提示词、模型/温度配置、RAG 说明文本、路由示例等一概不带——
+     * 那些信息对选 Agent 没用，只会让 prompt 变长、模型被无关文本带偏。</p>
+     *
+     * @param descMaxChars            描述最多保留多少字符（&lt;=0 不截断）；
+     *                                描述里 {@code |}、换行之后的内容属于人设规则，不参与路由
+     * @param includeKnowledgeBases   是否额外列出关联知识库的名字（只列名字，不带说明文字）
+     */
+    public String describeAll(int descMaxChars, boolean includeKnowledgeBases) {
         StringBuilder sb = new StringBuilder();
-        agents.values().forEach(a -> {
+        list().forEach(a -> {
             sb.append("- ").append(a.getName())
-              .append(": ").append(a.getDescription().isBlank() ? "(未提供描述)" : a.getDescription());
-            // ===== 拼接 RAG 元数据：告诉意图识别 LLM 该 Agent 关联了哪些知识库 =====
-            Map<String, Object> rag = a.getRagMetadata();
-            if (rag != null && !rag.isEmpty()) {
-                Object kbs = rag.get("knowledge-bases");
-                Object desc = rag.get("description");
-                if (kbs != null || desc != null) {
-                    sb.append(" [RAG:");
-                    if (kbs != null) sb.append("知识库=").append(kbs);
-                    if (desc != null) sb.append("说明=").append(desc);
-                    sb.append(']');
-                }
+              .append(": ").append(briefDescription(a.getDescription(), descMaxChars));
+            String kbs = includeKnowledgeBases ? knowledgeBases(a) : "";
+            if (!kbs.isEmpty()) {
+                sb.append(" [知识库: ").append(kbs).append(']');
             }
             sb.append('\n');
         });
-        return sb.toString();
+        return sb.toString().stripTrailing();
+    }
+
+    /**
+     * 只取描述里「能做什么」那一句：{@code |}、{@code ｜}、换行之后的文字是人设约束
+     * （例如「禁止输出其他模型」），对路由没有帮助，直接丢掉。
+     */
+    static String briefDescription(String description, int maxChars) {
+        if (description == null || description.isBlank()) {
+            return "(未提供描述)";
+        }
+        String first = description.split("[|｜\\n]")[0].trim();
+        if (first.isEmpty()) {
+            first = description.trim();
+        }
+        if (maxChars > 0 && first.length() > maxChars) {
+            return first.substring(0, maxChars) + "…";
+        }
+        return first;
+    }
+
+    /** RAG 元数据里的知识库名列表（压成一行，没有则空串） */
+    private static String knowledgeBases(Agent agent) {
+        Map<String, Object> rag = agent.getRagMetadata();
+        if (rag == null || rag.isEmpty()) {
+            return "";
+        }
+        Object kbs = rag.get("knowledge-bases");
+        if (kbs == null) {
+            return "";
+        }
+        if (kbs instanceof Collection<?> collection) {
+            return collection.stream().map(String::valueOf)
+                    .filter(s -> !s.isBlank()).reduce((x, y) -> x + "," + y).orElse("");
+        }
+        return String.valueOf(kbs).trim();
     }
 }

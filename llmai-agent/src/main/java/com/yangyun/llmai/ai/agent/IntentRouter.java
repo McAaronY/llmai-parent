@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.LlmChatClient;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.dto.LlmResult;
-import com.yangyun.llmai.ai.dto.RouteList;
 import com.yangyun.llmai.ai.dto.RouteResult;
 import com.yangyun.llmai.ai.dto.TokenUsage;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
@@ -22,7 +21,8 @@ import java.util.Map;
  * 意图识别 Agent：
  * <ul>
  *   <li>收集系统里已注册的全部 Agent（建造者/配置/HTTP 新建的都在内）</li>
- *   <li>组装能力清单 + 动态路由示例 + 近 N 轮的路由上下文，发给大模型进行决策</li>
+ *   <li>提示词只发「Agent 名 + 一句话能力」清单（外加少量示例与最近几轮路由），
+ *       不把人设规则、RAG 说明、系统提示词、模型配置发给路由模型，详见 docs/LLM_PROMPT_TOOL_CACHE_LOG.md</li>
  *   <li>返回目标 Agent 与工具提示，并附带本次消耗的 model / token 用量</li>
  * </ul>
  *
@@ -30,7 +30,7 @@ import java.util.Map;
  * {@code (用户原始问题 → 命中 targetAgent)} 写入内部记忆（key = {@link #ROUTER_MEMORY_KEY}），
  * 下一次识别时拼到 system prompt 末尾。
  * 这样大模型可以"看到前几轮用户的提问被分到哪个 Agent"，显著减少误判/幻觉。
- * 上下文容量由 {@link AgentConfigProperties#getMemoryMaxRounds()} 控制。
+ * 上下文容量由 {@code llm.router.history-rounds} 控制（与业务对话的 memory-max-rounds 无关）。
  * </p>
  *
  * <p>大模型不可用或返回异常时，降级路由到默认对话 Agent，保证链路不中断。</p>
@@ -46,16 +46,19 @@ public class IntentRouter {
     public static final String ROUTER_MEMORY_KEY = "__intent_router__";
 
     private static final String SYSTEM_PROMPT_TEMPLATE = """
-            你是一个意图识别专家。你的任务是分析用户查询，识别用户意图。如果没有匹配到合适的条件,需要继续提问用户并且返回自身agent
+            你是意图识别器。从下面的 Agent 清单里选出能处理用户查询的那个。
 
-            用户可用的能力：
+            Agent 清单（格式：名称: 能做什么）：
             {{AGENT_LIST}}
 
-            请严格按照以下JSON格式返回，不要包含任何其他文字：
-            [{"intent":"意图类别","confidence":"0.0到1.0的置信度","targetAgent":"目标Agent名称","toolHint":"需要调用的工具名或none","message":"询问用户的真实意图"}]
+            只输出 JSON 数组，不要任何解释文字，格式：
+            [{"intent":"简短意图","confidence":0.95,"targetAgent":"清单里的名称","toolHint":"none 或工具名","message":"需要追问用户时才写"}]
 
-            targetAgent 必须从上面可用能力列表里面选取
-
+            规则：
+            1. targetAgent 逐字取自上面的清单，一个都不能编；
+            2. 清单里没有一个能处理时，targetAgent 用 {{DEFAULT_AGENT}}，并在 message 里问用户真正想要什么；
+            3. toolHint 只填清单里那个 Agent 标注过的工具，否则填 none；
+            4. 只输出 JSON。
             {{EXAMPLES}}
             {{ROUTE_HISTORY}}
             """;
@@ -87,10 +90,18 @@ public class IntentRouter {
             return List.of(fallback());
         }
         try {
+            AgentConfigProperties.Router router = props.getRouter();
+            // 只给「有哪些 Agent」：名字 + 一句话能力，不塞 RAG 说明/人设规则/模型配置
+            String agentList =
+                    registry.describeAll(router.getAgentDescMaxChars(), router.isIncludeKnowledgeBases());
             String systemPrompt = SYSTEM_PROMPT_TEMPLATE
-                    .replace("{{AGENT_LIST}}", registry.describeAll())
-                    .replace("{{EXAMPLES}}", buildExamples())
-                    .replace("{{ROUTE_HISTORY}}", buildRouteHistory());
+                    .replace("{{AGENT_LIST}}", agentList)
+                    .replace("{{DEFAULT_AGENT}}", DEFAULT_AGENT)
+                    .replace("{{EXAMPLES}}", buildExamples(router))
+                    .replace("{{ROUTE_HISTORY}}", buildRouteHistory(router));
+            log.debug("🧭 路由提示词: {}字（Agent 清单 {}字，Agent {} 个，示例上限={} 历史上限={} 轮）",
+                    systemPrompt.length(), agentList.length(), registry.list().size(),
+                    router.getMaxExamples(), router.getHistoryRounds());
             LlmResult llmResult = chatClient.simpleChatResult(ROUTER_CONFIG_KEY, systemPrompt, userQuery);
             String raw = llmResult.text();
             String json = chatClient.extractJson(raw);
@@ -134,38 +145,58 @@ public class IntentRouter {
     }
 
     /**
-     * 动态拼装 few-shot 示例：遍历注册表中声明了 routeExample 的 Agent。
-     * 格式：用户问题=>工具名或none（无 => 后缀时 toolHint 取 none）。
-     * 若无任何 Agent 声明示例，则退化为一条默认闲聊示例，避免提示词缺少 few-shot。
+     * 动态拼装 few-shot 示例：只从声明了 {@code routeExample} 的 Agent 里取，
+     * 每个 Agent 最多一行，总数受 {@code llm.router.max-examples} 限制。
+     *
+     * <p>示例按 Agent 名排序后取，保证同一套 Agent 每次生成一模一样的 prompt
+     * （注册表是 ConcurrentHashMap，不排序会导致 prompt 随机排序，模型效果与缓存都不稳定）。</p>
+     *
+     * <p>格式：用户问题=>工具名或none（无 {@code =>} 后缀时 toolHint 取 none）。</p>
      */
-    private String buildExamples() {
-        StringBuilder sb = new StringBuilder("示例：\n");
-        boolean any = false;
-        for (Agent agent : registry.list()) {
-            String raw = agent.getRouteExample();
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            String query = raw.trim();
-            String toolHint = "none";
-            int sep = raw.indexOf("=>");
-            if (sep > 0) {
-                query = raw.substring(0, sep).trim();
-                String hint = raw.substring(sep + 2).trim();
-                if (!hint.isEmpty()) {
-                    toolHint = hint;
-                }
-            }
-            any = true;
-            sb.append("用户：").append(query).append('\n')
-              .append("返回：[{\"intent\":\"agent_route\",\"confidence\":0.95,\"targetAgent\":\"")
-              .append(agent.getName()).append("\",\"toolHint\":\"").append(toolHint)
-              .append("\",\"message\":\"\"}]\n\n");
+    private String buildExamples(AgentConfigProperties.Router router) {
+        int max = router.getMaxExamples();
+        if (max <= 0) {
+            return "";
         }
-        if (!any) {
+        StringBuilder sb = new StringBuilder("\n示例：\n");
+        int count = 0;
+        List<Agent> sorted = registry.list().stream()
+                .filter(a -> !a.getRouteExample().isBlank())
+                .sorted(Comparator.comparing(Agent::getName))
+                .toList();
+        for (Agent agent : sorted) {
+            if (count >= max) {
+                break;
+            }
+            // route-example 可以写多行（同一 Agent 多个问法），路由只取第一行就够了
+            for (String rawLine : agent.getRouteExample().split("\\r?\\n")) {
+                if (rawLine.isBlank()) {
+                    continue;
+                }
+                String line = rawLine.trim();
+                String query = line;
+                String toolHint = "none";
+                int sep = line.indexOf("=>");
+                if (sep > 0) {
+                    query = line.substring(0, sep).trim();
+                    String hint = line.substring(sep + 2).trim();
+                    if (!hint.isEmpty()) {
+                        toolHint = hint;
+                    }
+                }
+                count++;
+                sb.append("用户：").append(cut(query, router.getExampleQueryMaxChars())).append('\n')
+                  .append("返回：[{\"intent\":\"agent_route\",\"confidence\":0.95,\"targetAgent\":\"")
+                  .append(agent.getName()).append("\",\"toolHint\":\"").append(toolHint)
+                  .append("\",\"message\":\"\"}]\n");
+                break;
+            }
+        }
+        if (count == 0) {
+            // 一个示例都没声明时，给一条默认闲聊示例，保证 few-shot 不缺
             sb.append("用户：你好\n")
               .append("返回：[{\"intent\":\"chat\",\"confidence\":0.9,\"targetAgent\":\"")
-              .append(DEFAULT_AGENT).append("\",\"toolHint\":\"none\",\"message\":\"\"}]");
+              .append(DEFAULT_AGENT).append("\",\"toolHint\":\"none\",\"message\":\"\"}]\n");
         }
         return sb.toString().trim();
     }
@@ -173,15 +204,21 @@ public class IntentRouter {
     /**
      * 拼装近 N 轮的路由上下文（仅展示"用户问题 + 命中的 targetAgent"，不暴露中间对话），
      * 帮助大模型在多轮中保持路由一致性，减少把同主题问题分到不同 Agent 的幻觉。
+     *
+     * <p>轮数与问题长度由 {@code llm.router.history-*} 控制：历史只用来判「话题是否延续」，
+     * 回带太多轮只会白烧 token。</p>
      */
-    private String buildRouteHistory() {
+    private String buildRouteHistory(AgentConfigProperties.Router router) {
+        int rounds = router.getHistoryRounds();
+        if (rounds <= 0) {
+            return "";
+        }
         try {
-            List<MemoryEntry> history =
-                    memoryService.getRecentHistory(ROUTER_MEMORY_KEY, props.getMemoryMaxRounds());
+            List<MemoryEntry> history = memoryService.getRecentHistory(ROUTER_MEMORY_KEY, rounds);
             if (history == null || history.isEmpty()) {
                 return "";
             }
-            StringBuilder sb = new StringBuilder("\n\n近几轮路由参考（同一用户的连续问题倾向于保持路由一致，除非用户明显换话题）：\n");
+            StringBuilder sb = new StringBuilder("\n\n近几轮路由参考（同一用户的连续问题默认保持路由一致，除非明显换话题）：\n");
             // 历史按"一上一下"组织（user=原始问题, assistant=命中的 targetAgent）
             // assistant.content 为 "FALLBACK:<agent>:<异常类名>" 表示上一轮路由失败、降级处理
             for (int i = 0; i < history.size(); i += 2) {
@@ -190,7 +227,7 @@ public class IntentRouter {
                 if (user == null || !"user".equals(user.role())) {
                     continue;
                 }
-                sb.append("- 之前用户问：\"").append(user.content()).append('"');
+                sb.append("- 之前用户问：\"").append(cut(user.content(), router.getHistoryQueryMaxChars())).append('"');
                 if (assistant != null && "assistant".equals(assistant.role())) {
                     String target = assistant.content();
                     if (target.startsWith("FALLBACK:")) {
@@ -222,6 +259,14 @@ public class IntentRouter {
         } catch (Exception e) {
             log.warn("写入路由历史失败: {}", e.getMessage());
         }
+    }
+
+    /** 超长按字符数裁短（<=0 不裁），用于控制路由 prompt 体量 */
+    private static String cut(String text, int maxChars) {
+        if (text == null || maxChars <= 0 || text.length() <= maxChars) {
+            return text == null ? "" : text;
+        }
+        return text.substring(0, maxChars) + "…";
     }
 
     /** 宽容解析：同时兼容纯数组 [...] 与 {"routeResult":[...]} 两种返回形态 */
