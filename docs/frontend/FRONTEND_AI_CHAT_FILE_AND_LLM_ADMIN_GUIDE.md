@@ -646,9 +646,9 @@ Agent 不存在: chatAgent
 
 | 文件 | 作用 |
 |---|---|
-| `app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | `/ai/chat` 统一 POST 入口 |
-| `app/src/main/java/com/yangyun/app/controller/LlmAdminController.java` | LLM provider 管理接口 |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/runtime/AiConversationService.java` | 对话编排和 sessionId 记忆 |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` | 将附件拼入本轮模型消息 |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderRegistry.java` | 模型供应商注册中心 |
-| `docs/AI_CHAT_FILE_UPLOAD_AND_LLM_PROVIDER_ADMIN_REQUIREMENT.md` | 后端需求文档 |
+| `../../app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | `/ai/chat` 统一 POST 入口 |
+| `../../app/src/main/java/com/yangyun/app/controller/LlmAdminController.java` | LLM provider 管理接口 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/runtime/AiConversationService.java` | 对话编排和 sessionId 记忆 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` | 将附件拼入本轮模型消息 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderRegistry.java` | 模型供应商注册中心 |
+| `AI_CHAT_FILE_UPLOAD_AND_LLM_PROVIDER_ADMIN_REQUIREMENT.md` | 后端需求文档 |

@@ -272,15 +272,15 @@ file=@note.txt
 
 | 文件 | 作用 |
 |---|---|
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/config/AgentConfigProperties.java` | 增加全局 `memory-store`、`memory-ttl-seconds` 绑定字段 |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProvider.java` | 模型供应商字段定义 |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderProperties.java` | 绑定 `llm.model-providers` |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderRegistry.java` | provider 初始化、查询、新增 / 覆盖、解析 ResolvedConfig |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/router/DefaultModelRouter.java` | 优先按 provider 路由，兼容旧 `llm.agents` |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/runtime/AiConversationService.java` | 支持附件的 `ask(userQuery, sessionId, attachments)` |
-| `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` | 将 text/image 附件拼入本轮 user 多模态消息，但历史语义仍使用文字摘要 |
-| `app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | POST multipart 文件上传、文件落盘、文本摘要和模型附件拆分 |
-| `app/src/main/java/com/yangyun/app/controller/LlmAdminController.java` | 模型供应商后台接口 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/config/AgentConfigProperties.java` | 增加全局 `memory-store`、`memory-ttl-seconds` 绑定字段 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProvider.java` | 模型供应商字段定义 |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderProperties.java` | 绑定 `llm.model-providers` |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/config/ModelProviderRegistry.java` | provider 初始化、查询、新增 / 覆盖、解析 ResolvedConfig |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/client/router/DefaultModelRouter.java` | 优先按 provider 路由，兼容旧 `llm.agents` |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/runtime/AiConversationService.java` | 支持附件的 `ask(userQuery, sessionId, attachments)` |
+| `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` | 将 text/image 附件拼入本轮 user 多模态消息，但历史语义仍使用文字摘要 |
+| `../../app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | POST multipart 文件上传、文件落盘、文本摘要和模型附件拆分 |
+| `../../app/src/main/java/com/yangyun/app/controller/LlmAdminController.java` | 模型供应商后台接口 |
 
 ## 7. 验证测试
 
