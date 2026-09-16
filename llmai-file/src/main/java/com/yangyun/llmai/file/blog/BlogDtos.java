@@ -60,6 +60,7 @@ public final class BlogDtos {
             String summary,
             String status,
             Integer viewCount,
+            Integer commentCount,
             String tags,
             Date createdAt,
             Date updatedAt,

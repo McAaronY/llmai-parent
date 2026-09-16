@@ -1,11 +1,10 @@
 package com.yangyun.llmai.common.db.entity;
 
+import java.util.Date;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
-
-import java.util.Date;
 
 /** Telegram 消息流水表 user_message。token 为 AES 密文 hex。 */
 @Data

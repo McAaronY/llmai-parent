@@ -1,7 +1,5 @@
 package com.yangyun.llmai.common.web;
 
-import jakarta.validation.ConstraintViolationException;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
@@ -10,13 +8,16 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import jakarta.validation.ConstraintViolationException;
+import lombok.extern.slf4j.Slf4j;
 
 /**
- * 全局异常兜底（对应 Go 版 PanicRecovery 中间件）：
- * 捕获一切未处理异常，记录堆栈日志，返回统一 {@link Result} 结构。
+ * 全局异常兜底（对应 Go 版 PanicRecovery 中间件）： 捕获一切未处理异常，记录堆栈日志，返回统一 {@link Result} 结构。
  *
- * <p>所有返回 body 形如 {@code {"code":N, "message":"...", "data":null}}，
- * 与正常成功响应字段顺序一致，前端可统一从 {@code code} 判业务结果。</p>
+ * <p>
+ * 所有返回 body 形如 {@code {"code":N, "message":"...", "data":null}}， 与正常成功响应字段顺序一致，前端可统一从 {@code code}
+ * 判业务结果。
+ * </p>
  */
 @Slf4j
 @RestControllerAdvice
@@ -34,19 +35,20 @@ public class GlobalExceptionHandler {
         String msg = "参数校验失败";
         FieldError fe = e.getBindingResult().getFieldError();
         if (fe != null) {
-            msg = fe.getDefaultMessage() == null ? fe.getField() + " 参数不合法" : fe.getDefaultMessage();
+            msg = fe.getDefaultMessage() == null ? fe.getField() + " 参数不合法"
+                    : fe.getDefaultMessage();
         }
         return Result.err(400, msg);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public Result<Void> handleConstraint(ConstraintViolationException e) {
-        return Result.err(400, e.getConstraintViolations().isEmpty()
-                ? "参数校验失败"
+        return Result.err(400, e.getConstraintViolations().isEmpty() ? "参数校验失败"
                 : e.getConstraintViolations().iterator().next().getMessage());
     }
 
-    @ExceptionHandler({MissingServletRequestParameterException.class, HttpMessageNotReadableException.class})
+    @ExceptionHandler({MissingServletRequestParameterException.class,
+            HttpMessageNotReadableException.class})
     public Result<Void> handleBadRequest(Exception e) {
         return Result.err(400, "请求参数不合法");
     }

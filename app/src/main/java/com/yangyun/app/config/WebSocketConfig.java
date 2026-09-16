@@ -1,8 +1,6 @@
 package com.yangyun.app.config;
 
-import com.yangyun.app.module.ws.RoomHandler;
-import com.yangyun.llmai.common.config.AppProperties;
-import lombok.RequiredArgsConstructor;
+import java.util.Map;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -13,15 +11,18 @@ import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
-import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 import org.springframework.web.socket.server.HandshakeInterceptor;
-
-import java.util.Map;
+import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
+import com.yangyun.app.module.ws.RoomHandler;
+import com.yangyun.llmai.common.config.AppProperties;
+import lombok.RequiredArgsConstructor;
 
 /**
  * WebSocket 配置（对应 gorilla/websocket 原生 WS 端点，非 STOMP）。
  *
- * <p>Origin 白名单 + clientId 必填校验；单条消息上限 512KB。</p>
+ * <p>
+ * Origin 白名单 + clientId 必填校验；单条消息上限 512KB。
+ * </p>
  */
 @Configuration
 @EnableWebSocket
@@ -33,8 +34,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(roomHandler, "/public/ws")
-                .addInterceptors(originInterceptor())
+        registry.addHandler(roomHandler, "/public/ws").addInterceptors(originInterceptor())
                 .setAllowedOrigins("*"); // Origin 校验由拦截器完成
     }
 
@@ -51,7 +51,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
         return new HandshakeInterceptor() {
             @Override
             public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
-                                           WebSocketHandler wsHandler, Map<String, Object> attributes) {
+                    WebSocketHandler wsHandler, Map<String, Object> attributes) {
                 String origin = request.getHeaders().getOrigin();
                 // 无 Origin 头（非浏览器）直接放行
                 if (origin == null || origin.isBlank()) {
@@ -61,7 +61,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
                     return true;
                 }
                 // 缺 clientId 也拒绝
-                String query = ((ServletServerHttpRequest) request).getServletRequest().getQueryString();
+                String query =
+                        ((ServletServerHttpRequest) request).getServletRequest().getQueryString();
                 if (query != null && !query.contains("clientId=")) {
                     response.setStatusCode(HttpStatus.UNAUTHORIZED);
                     return false;
@@ -72,8 +73,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
             @Override
             public void afterHandshake(ServerHttpRequest request, ServerHttpResponse response,
-                                       WebSocketHandler wsHandler, Exception exception) {
-            }
+                    WebSocketHandler wsHandler, Exception exception) {}
         };
     }
 

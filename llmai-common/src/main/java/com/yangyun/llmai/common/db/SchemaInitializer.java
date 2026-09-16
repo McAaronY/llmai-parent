@@ -1,16 +1,17 @@
 package com.yangyun.llmai.common.db;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * 数据库 Schema 初始化（对应 Go internal/database/database.go）。
  *
- * <p>启动时同步执行：幂等建表 → 兼容旧库补 role 列 → bots.token 唯一索引 →
- * 种子数据（默认管理员 xiaoyang/admin）。在 Web 容器接受请求前完成，消除竞态。</p>
+ * <p>
+ * 启动时同步执行：幂等建表 → 兼容旧库补 role 列 → bots.token 唯一索引 → 种子数据（默认管理员 xiaoyang/admin）。在 Web 容器接受请求前完成，消除竞态。
+ * </p>
  */
 @Slf4j
 @Component
@@ -124,14 +125,14 @@ public class SchemaInitializer {
                   AND COLUMN_NAME = 'role'
                 """, Integer.class);
         if (count == null || count == 0) {
-            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'");
+            jdbcTemplate.execute(
+                    "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'");
             log.info("已为 users 表补充 role 列");
         }
     }
 
     /**
-     * 兼容旧库：users 表无 password_version 列则补列（默认 0）。
-     * 用于让"修改密码后旧 JWT 失效"功能平滑上线。
+     * 兼容旧库：users 表无 password_version 列则补列（默认 0）。 用于让"修改密码后旧 JWT 失效"功能平滑上线。
      */
     private void ensurePasswordVersionColumn() {
         Integer count = jdbcTemplate.queryForObject("""
@@ -144,7 +145,8 @@ public class SchemaInitializer {
             jdbcTemplate.execute(
                     "ALTER TABLE users ADD COLUMN password_version INT NOT NULL DEFAULT 0");
             // 老用户历史密码都没"变更过"，显式置 0 以匹配未来新签发的 token claim
-            jdbcTemplate.execute("UPDATE users SET password_version = 0 WHERE password_version IS NULL");
+            jdbcTemplate.execute(
+                    "UPDATE users SET password_version = 0 WHERE password_version IS NULL");
             log.info("已为 users 表补充 password_version 列");
         }
     }

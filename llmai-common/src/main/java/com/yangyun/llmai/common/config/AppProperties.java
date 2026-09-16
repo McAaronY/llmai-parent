@@ -1,14 +1,14 @@
 package com.yangyun.llmai.common.config;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
 import jakarta.annotation.PostConstruct;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 /**
- * 应用配置（对应 Go 版 godotenv 加载的 .env 环境变量，见迁移规格第 3 节）。
- * application.properties 中通过 ${ENV_NAME:default} 占位符绑定。
+ * 应用配置（对应 Go 版 godotenv 加载的 .env 环境变量，见迁移规格第 3 节）。 application.properties 中通过 ${ENV_NAME:default}
+ * 占位符绑定。
  */
 @Slf4j
 @Data
@@ -44,26 +44,23 @@ public class AppProperties {
     private String allowedWsOrigin;
 
     /**
-     * 启动校验（迁移规格 5.7 第 1 步）：JWT_SECRET 长度 ≥ 32 否则启动失败。
-     * GitHub 三项（REPO_NAME/GITHUB_OWNER/GITHUB_TOKEN）按规格 §15.5 采用延迟校验：
-     * 缺失时仅告警，首次使用仓库功能时报错，避免影响其他功能启动。
+     * 启动校验（迁移规格 5.7 第 1 步）：JWT_SECRET 长度 ≥ 32 否则启动失败。 GitHub
+     * 三项（REPO_NAME/GITHUB_OWNER/GITHUB_TOKEN）按规格 §15.5 采用延迟校验： 缺失时仅告警，首次使用仓库功能时报错，避免影响其他功能启动。
      */
     @PostConstruct
     public void validate() {
         if (jwtSecret == null || jwtSecret.getBytes().length < 32) {
             throw new IllegalStateException("JWT_SECRET 未配置或长度不足 32 位，拒绝启动");
         }
-        if (repoName == null || repoName.isBlank()
-                || githubOwner == null || githubOwner.isBlank()
+        if (repoName == null || repoName.isBlank() || githubOwner == null || githubOwner.isBlank()
                 || githubToken == null || githubToken.isBlank()) {
             log.warn("GitHub 配置不完整（REPO_NAME/GITHUB_OWNER/GITHUB_TOKEN），仓库功能不可用");
         }
     }
 
     public boolean gitReady() {
-        return repoName != null && !repoName.isBlank()
-                && githubOwner != null && !githubOwner.isBlank()
-                && githubToken != null && !githubToken.isBlank();
+        return repoName != null && !repoName.isBlank() && githubOwner != null
+                && !githubOwner.isBlank() && githubToken != null && !githubToken.isBlank();
     }
 
     public boolean botEnvReady() {

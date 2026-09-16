@@ -180,11 +180,11 @@ public class RedisAdminService {
             while (cur.hasNext() && keys.size() < limit) {
                 byte[] keyBytes = cur.next();
                 String key = new String(keyBytes, StandardCharsets.UTF_8);
-                DataType type = conn.keyCommands().type(keyBytes);
+                Object typeResult = conn.execute("TYPE", keyBytes);
                 Long ttl = conn.keyCommands().ttl(keyBytes); // 秒，-1=无 TTL，-2=键不存在
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("key", key);
-                row.put("type", type == null ? "none" : type.code());
+                row.put("type", typeResult == null ? "none" : typeResult.toString());
                 row.put("ttl", ttl == null ? -2L : ttl);
                 keys.add(row);
                 scanned++;
@@ -192,7 +192,8 @@ public class RedisAdminService {
             // 游标 ID 是 String 类型（"0" 表示完成）
             nextCursor = cur.getId() == null ? "0" : cur.getId().getCursorId();
         } catch (Exception e) {
-            log.warn("[RedisAdmin] SCAN 失败 (pattern={}): {}", pattern, e.getMessage());
+            // 异常连同堆栈一起交给 logger（堆栈才会落到 logs/app.log），不要用 printStackTrace（只进 stdout）
+            log.warn("[RedisAdmin] SCAN 失败 (pattern={}): {}", pattern, e.getMessage(), e);
             throw BusinessException.serverError("扫描键失败: " + e.getMessage());
         }
 

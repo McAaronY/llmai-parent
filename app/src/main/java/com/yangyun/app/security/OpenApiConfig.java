@@ -70,6 +70,7 @@ public class OpenApiConfig {
                 .group("public")
                 .displayName("公开接口")
                 .pathsToExclude(
+                        "/admin/**",
                         "/api/admin/**",
                         "/api/bot/admin/**"
                 )

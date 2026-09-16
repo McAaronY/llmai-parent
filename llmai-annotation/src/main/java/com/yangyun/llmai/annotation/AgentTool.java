@@ -1,6 +1,10 @@
 package com.yangyun.llmai.annotation;
 
-import java.lang.annotation.*;
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
@@ -8,10 +12,13 @@ import java.lang.annotation.*;
 public @interface AgentTool {
     /** 工具名称 */
     String name();
+
     /** 工具描述 */
     String description();
+
     /** JSON Schema 格式的参数定义 */
     String schema() default "{}";
+
     /** 需要绑定此工具的 Agent 名称列表 */
     String[] agents() default {};
 
@@ -21,12 +28,13 @@ public @interface AgentTool {
     boolean sync() default false;
 
     /**
-     * 工具执行位置：默认 {@code BACKEND}（后端 Java 反射调用）。
-     * 设为 {@code FRONTEND} 表示该工具由前端执行（如 navigator.clipboard、localStorage、
-     * 浏览器 API 等），大模型发起调用时不会后端真正执行，而是把 (id, name, args)
+     * 工具执行位置：默认 {@code BACKEND}（后端 Java 反射调用）。 设为 {@code FRONTEND} 表示该工具由前端执行（如
+     * navigator.clipboard、localStorage、 浏览器 API 等），大模型发起调用时不会后端真正执行，而是把 (id, name, args)
      * 透传给前端，等前端把结果回喂后端。
      *
-     * <p>可取值：{@code BACKEND} / {@code FRONTEND}</p>
+     * <p>
+     * 可取值：{@code BACKEND} / {@code FRONTEND}
+     * </p>
      */
     String executor() default "BACKEND";
 

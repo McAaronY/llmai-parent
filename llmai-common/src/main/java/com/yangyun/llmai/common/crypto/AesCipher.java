@@ -1,22 +1,25 @@
 package com.yangyun.llmai.common.crypto;
 
-import com.yangyun.llmai.common.config.AppProperties;
-import org.springframework.stereotype.Component;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.stereotype.Component;
+import com.yangyun.llmai.common.config.AppProperties;
 
 /**
  * AES-CBC 加解密工具（对应 Go internal/utils/enToDe.go）。
  *
- * <p><b>新格式</b>：key = SHA-256(KEY)，随机 16 字节 IV，输出 hex(IV ‖ ciphertext)。</p>
- * <p><b>旧格式回退</b>（历史数据兼容）：直接以 KEY 原始字节（16/24/32 字节）作密钥，
- * 取数据前 16 字节作 IV。解密时先试新格式、失败再回退旧格式——存量 bot token 密文必须能解开。</p>
+ * <p>
+ * <b>新格式</b>：key = SHA-256(KEY)，随机 16 字节 IV，输出 hex(IV ‖ ciphertext)。
+ * </p>
+ * <p>
+ * <b>旧格式回退</b>（历史数据兼容）：直接以 KEY 原始字节（16/24/32 字节）作密钥， 取数据前 16 字节作 IV。解密时先试新格式、失败再回退旧格式——存量 bot token
+ * 密文必须能解开。
+ * </p>
  */
 @Component
 public class AesCipher {
@@ -26,7 +29,7 @@ public class AesCipher {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final byte[] derivedKey; // SHA-256(KEY)
-    private final byte[] rawKey;     // KEY 原始字节
+    private final byte[] rawKey; // KEY 原始字节
 
     public AesCipher(AppProperties props) throws Exception {
         String keyEnv = props.getKey();
@@ -46,7 +49,8 @@ public class AesCipher {
             RANDOM.nextBytes(iv);
 
             Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(derivedKey, "AES"), new IvParameterSpec(iv));
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(derivedKey, "AES"),
+                    new IvParameterSpec(iv));
             byte[] cipherText = cipher.doFinal(padded);
 
             byte[] out = new byte[iv.length + cipherText.length];
@@ -70,7 +74,8 @@ public class AesCipher {
                 byte[] iv = Arrays.copyOfRange(all, 0, BLOCK);
                 byte[] cipherText = Arrays.copyOfRange(all, BLOCK, all.length);
                 Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(derivedKey, "AES"), new IvParameterSpec(iv));
+                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(derivedKey, "AES"),
+                        new IvParameterSpec(iv));
                 return new String(stripPkcs7(cipher.doFinal(cipherText)), StandardCharsets.UTF_8);
             }
         } catch (Exception ignored) {
@@ -88,7 +93,8 @@ public class AesCipher {
             byte[] iv = Arrays.copyOfRange(all, 0, BLOCK);
             byte[] cipherText = Arrays.copyOfRange(all, BLOCK, all.length);
             Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(rawKey, "AES"), new IvParameterSpec(iv));
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(rawKey, "AES"),
+                    new IvParameterSpec(iv));
             return new String(stripPkcs7(cipher.doFinal(cipherText)), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             throw e;

@@ -22,9 +22,7 @@ public class UserEntity {
     private String role;
 
     /**
-     * 密码版本号：每次修改密码自增，用于让旧 JWT 失效。
-     * 签发 token 时把当前值写入 claims，
-     * 校验时与 DB 实时值比对，不一致 → 401。
+     * 密码版本号：每次修改密码自增，用于让旧 JWT 失效。 签发 token 时把当前值写入 claims， 校验时与 DB 实时值比对，不一致 → 401。
      */
     private Integer passwordVersion;
 }

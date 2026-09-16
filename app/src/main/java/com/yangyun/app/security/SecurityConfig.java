@@ -1,16 +1,12 @@
 package com.yangyun.app.security;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yangyun.llmai.common.security.JwtService;
-import com.yangyun.llmai.common.config.AppProperties;
-import com.yangyun.llmai.common.db.entity.UserEntity;
-import com.yangyun.llmai.common.db.mapper.UserMapper;
-import io.jsonwebtoken.security.Keys;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,22 +33,25 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.filter.OncePerRequestFilter;
-
-import javax.crypto.SecretKey;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.common.config.AppProperties;
+import com.yangyun.llmai.common.db.entity.UserEntity;
+import com.yangyun.llmai.common.db.mapper.UserMapper;
+import com.yangyun.llmai.common.security.JwtService;
+import io.jsonwebtoken.security.Keys;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 安全配置：
  * <ul>
- *   <li>/public/**、/auth/**、Swagger 免鉴权；</li>
- *   <li>/api/** 需 Bearer JWT；/api/admin/** 需 admin 角色；</li>
- *   <li>单协议解码器：HS256（JwtService 签发，claims: user_id/username/role）；</li>
- *   <li>认证失败 401 {"code":401,...}，权限不足 403 {"code":403,"message":"需要管理员权限"}。</li>
+ * <li>/public/**、/auth/**、Swagger 免鉴权；</li>
+ * <li>/api/** 需 Bearer JWT；/api/admin/** 需 admin 角色；</li>
+ * <li>单协议解码器：HS256（JwtService 签发，claims: user_id/username/role）；</li>
+ * <li>认证失败 401 {"code":401,...}，权限不足 403 {"code":403,"message":"需要管理员权限"}。</li>
  * </ul>
  */
 @Configuration
@@ -67,44 +66,28 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            JwtDecoder jwtDecoder,
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
             Converter<Jwt, ? extends AbstractAuthenticationToken> jwtAuthenticationConverter,
             UserMapper userMapper) throws Exception {
-        http
-                .csrf(csrf -> csrf.disable())
-                .cors(cors -> {
-                })
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        http.csrf(csrf -> csrf.disable()).cors(cors -> {
+        }).sessionManagement(
+                session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         // /auth/me + /auth/password 必须登录后才能访问：
                         // 单独严格，剩余 /auth/** 仍走 permitAll（login/register 等）
                         .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/auth/password").authenticated()
-                        .requestMatchers(
-                                "/public/**",
-                                "/auth/**",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html",
-                                "/v3/api-docs/**",
-                                "/swagger-resources/**",
-                                "/webjars/**",
-                                "/actuator/**",
-                                "/error"
-                        ).permitAll()
+                        .requestMatchers("/public/**", "/auth/**", "/swagger-ui/**",
+                                "/swagger-ui.html", "/v3/api-docs/**", "/swagger-resources/**",
+                                "/webjars/**", "/actuator/**", "/error")
+                        .permitAll()
                         // 博客公开接口：游客可浏览已发布博客与评论
-                        .requestMatchers(HttpMethod.GET,
-                                "/api/blog/posts",
-                                "/api/blog/posts/*",
-                                "/api/blog/posts/*/comments"
-                        ).permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/blog/posts", "/api/blog/posts/*",
+                                "/api/blog/posts/*/comments")
+                        .permitAll().requestMatchers("/api/admin/**").hasRole("ADMIN")
                         // Bot 后台管理：仅管理员可操作禁言/配置/排行等
                         .requestMatchers("/api/bot/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/api/**").authenticated()
-                        .anyRequest().authenticated()
-                )
+                        .requestMatchers("/api/**").authenticated().anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         // 认证失败：401 + JSON body（迁移规格 5.2）
                         .authenticationEntryPoint((req, resp, e) -> {
@@ -115,14 +98,10 @@ public class SecurityConfig {
                             writeJson(resp, HttpStatus.UNAUTHORIZED, msg);
                         })
                         // 权限不足：403 + 需要管理员权限（迁移规格 5.3）
-                        .accessDeniedHandler((req, resp, e) ->
-                                writeJson(resp, HttpStatus.FORBIDDEN, "需要管理员权限"))
-                )
-                .oauth2ResourceServer(oauth2 -> oauth2
-                        .jwt(jwt -> jwt
-                                .decoder(jwtDecoder)
-                                .jwtAuthenticationConverter(jwtAuthenticationConverter))
-                )
+                        .accessDeniedHandler(
+                                (req, resp, e) -> writeJson(resp, HttpStatus.FORBIDDEN, "需要管理员权限")))
+                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.decoder(jwtDecoder)
+                        .jwtAuthenticationConverter(jwtAuthenticationConverter)))
                 // JWT 验签通过后回查数据库确认用户存在（仅针对 go-web-server 签发的 token）
                 .addFilterAfter(new UserExistenceCheckFilter(userMapper, objectMapper),
                         BearerTokenAuthenticationFilter.class);
@@ -132,16 +111,13 @@ public class SecurityConfig {
     /** JWT 解码器：HS256，密钥与 JwtService 同源。 */
     @Bean
     public JwtDecoder jwtDecoder(@Qualifier("hubJwtKey") SecretKey hubKey) {
-        return NimbusJwtDecoder.withSecretKey(hubKey)
-                .macAlgorithm(MacAlgorithm.HS256)
-                .build();
+        return NimbusJwtDecoder.withSecretKey(hubKey).macAlgorithm(MacAlgorithm.HS256).build();
     }
 
     /** 新 token 的 HS256 密钥（与 JwtService 同源）。 */
     @Bean(name = "hubJwtKey")
     public SecretKey hubJwtKey(AppProperties props) {
-        return Keys.hmacShaKeyFor(
-                props.getJwtSecret().getBytes(StandardCharsets.UTF_8));
+        return Keys.hmacShaKeyFor(props.getJwtSecret().getBytes(StandardCharsets.UTF_8));
     }
 
     @Bean
@@ -157,7 +133,8 @@ public class SecurityConfig {
     }
 
     /** 角色提取：读取 role 字符串 claim，统一转大写（role=admin → ROLE_ADMIN）。 */
-    public static class CustomJwtGrantedAuthoritiesConverter implements Converter<Jwt, Collection<GrantedAuthority>> {
+    public static class CustomJwtGrantedAuthoritiesConverter
+            implements Converter<Jwt, Collection<GrantedAuthority>> {
         @Override
         public Collection<GrantedAuthority> convert(Jwt jwt) {
             Set<GrantedAuthority> authorities = new HashSet<>();
@@ -175,12 +152,12 @@ public class SecurityConfig {
         resp.setStatus(status.value());
         resp.setContentType(MediaType.APPLICATION_JSON_VALUE);
         resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(resp.getWriter(), Map.of("code", status.value(), "message", message));
+        objectMapper.writeValue(resp.getWriter(),
+                Map.of("code", status.value(), "message", message));
     }
 
     /**
-     * 用户存在性回查过滤器（对应认证中间件第 5 步）。
-     * 仅对 iss=go-web-server 的新 token 生效；旧 AI token 不受影响。
+     * 用户存在性回查过滤器（对应认证中间件第 5 步）。 仅对 iss=go-web-server 的新 token 生效；旧 AI token 不受影响。
      */
     static class UserExistenceCheckFilter extends OncePerRequestFilter {
 
@@ -193,14 +170,10 @@ public class SecurityConfig {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request,
-                                        HttpServletResponse response,
-                                        FilterChain chain)
-                throws ServletException, IOException {
-            var auth = SecurityContextHolder
-                    .getContext().getAuthentication();
-            if (auth instanceof JwtAuthenticationToken jat
-                    && auth.isAuthenticated()) {
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                FilterChain chain) throws ServletException, IOException {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth instanceof JwtAuthenticationToken jat && auth.isAuthenticated()) {
                 Jwt jwt = jat.getToken();
                 // 注意：不能用 jwt.getIssuer()，它会把 iss 强转为 java.net.URL，
                 // 而 ISSUER="go-web-server" 不是合法 URL 会抛 IllegalArgumentException
@@ -221,8 +194,8 @@ public class SecurityConfig {
                     }
                     // 密码版本号校验：token 签发时的 passwordVersion 与 DB 实时值不一致
                     // → 视为修改密码后失效，要求重新登录
-                    int tokenPv = ((Number) jwt.getClaims()
-                            .getOrDefault("password_version", 0)).intValue();
+                    int tokenPv = ((Number) jwt.getClaims().getOrDefault("password_version", 0))
+                            .intValue();
                     int dbPv = currentPasswordVersion(username);
                     if (tokenPv != dbPv) {
                         writeUnauthorized(response, "Password changed, please login again");
@@ -234,15 +207,14 @@ public class SecurityConfig {
         }
 
         private long countByUsername(String username) {
-            return userMapper.selectCount(new LambdaQueryWrapper<UserEntity>()
-                    .eq(UserEntity::getUsername, username));
+            return userMapper.selectCount(
+                    new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getUsername, username));
         }
 
         /** 取该用户当前 DB 里的 passwordVersion（null 当 0）。 */
         private int currentPasswordVersion(String username) {
             UserEntity u = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
-                    .select(UserEntity::getPasswordVersion)
-                    .eq(UserEntity::getUsername, username));
+                    .select(UserEntity::getPasswordVersion).eq(UserEntity::getUsername, username));
             if (u == null || u.getPasswordVersion() == null) {
                 return 0;
             }
@@ -254,8 +226,7 @@ public class SecurityConfig {
             resp.setStatus(HttpStatus.UNAUTHORIZED.value());
             resp.setContentType(MediaType.APPLICATION_JSON_VALUE);
             resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            objectMapper.writeValue(resp.getWriter(),
-                    Map.of("code", 401, "message", message));
+            objectMapper.writeValue(resp.getWriter(), Map.of("code", 401, "message", message));
         }
     }
 }

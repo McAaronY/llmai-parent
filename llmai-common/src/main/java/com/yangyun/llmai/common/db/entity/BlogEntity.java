@@ -1,6 +1,7 @@
 package com.yangyun.llmai.common.db.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -43,6 +44,9 @@ public class BlogEntity {
 
     /** 标签，逗号分隔存储（最简实现，避免再开 tags 关联表）。 */
     private String tags;
+    
+    @TableField(exist = false)
+    private Integer commentCount;
 
     private Date createdAt;
 

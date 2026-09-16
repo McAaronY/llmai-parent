@@ -1,16 +1,18 @@
 package com.yangyun.llmai.auth.oauth;
 
-import lombok.Data;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
-
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+import lombok.Data;
 
 /**
  * 第三方 OAuth 配置（hub.oauth.*）：provider 名（github/gitee/...）对应一组 JustAuth 参数。
  *
- * <p>application.properties 中通过环境变量占位符绑定，例如：</p>
+ * <p>
+ * application.properties 中通过环境变量占位符绑定，例如：
+ * </p>
+ * 
  * <pre>
  * hub.oauth.enabled=true
  * hub.oauth.providers.github.client-id=${GITHUB_CLIENT_ID:}
