@@ -14,6 +14,8 @@
 | 2026-09-16 08:55:00 | 用户要求关闭 8081 端口 | 已结束 | 只做查询未发信号：`lsof -nP -iTCP:8081` 已无监听、`pgrep -f com.yangyun.app.AppApplication` 与 `spring-boot:run` 均无残留 —— 那个 IDEA debug 实例（PID 37964，9/15 22:57 启动）在此之前已被结束（应为你在 IDEA 里 Stop 的）。端口当前空闲，可直接重启新代码。 |
 | 2026-09-16 09:20:00 | 天气回答必须写清「查的是哪个具体地点」 | 已结束 | 1. `GeoCandidates.locatedText` 改成两行：`【查询地点】广东 茂名市 信宜（…）` + `【回答要求】回答开头必须写明完整地点…不能只复述用户输入的「信宜」`；2. 新增 `Candidate.fullLocation()`（省、市都保留，地名与上级重名不重复：珠海市→广东 珠海市、吉林市→吉林 吉林市、北京→北京 北京市）；3. `queryWeather` description 与歧义清单同步要求带省市归属；4. 测试：GeoCandidatesTest 21、WeatherToolsTest 13、WeatherToolsLiveTest 6（真连，输出即「广东 茂名市 信宜」）、ToolLoopGuardFlowTest 10，`mvn -o test` BUILD SUCCESS（llmai-agent 225 例）；5. 已知边界：属强提示非硬校验，若仍漏写则在 LlmChatClient 加终答校验 |
 | 2026-09-16 09:40:00 | 提交工作区未提交的文件 | 进行中 | 已提交 5 组：`0dba254` 既有代码改动（IDE 整理 + Redis TYPE 兼容/日志堆栈）、`c8b6b95` 博客列表批量统计评论数、`146ddec` AGENTS.md+前端文档、`ddacf4b` application.yml 请求头上限。**刻意未提交 5 项**：`application-dev.yml`（10 处真实 TiDB/Redis/模型密钥）、`SysAdminController.java` 的删除（会让 /api/admin/checkDB、/sql、/system-cmd 三个路由失去实现，且与 docs/GO_TO_JAVA_MIGRATION_SPEC.md 冲突）、`.env.example`（被填了真实 MYSQL/REDIS 密码）、`docs/text.md`（308 行模型输出样例，属不必要文件）、`.idea/`（IDE 本地状态）。 |
+| 2026-09-16 10:40:00 | 优化 OkHttpTool 这个 functionCall | 待测试 | 1. 4 个重叠工具收敛成 `httpGet`（只读/可缓存）+ `httpRequest`（任意方法/有副作用不缓存）；2. 补安全边界：scheme 白名单、域名黑白名单、默认禁内网（SSRF，逐跳校验含重定向）；3. 补资源边界：响应字节上限 + 回喂字符上限、非文本响应不回正文、请求体上限；4. 修 header/queryParams 值为数字时的 ClassCastException、GET 带 body / POST 不带 body 抛 IllegalArgumentException；5. 补关键日志（脱敏 Authorization/Cookie）+ 结果文案给模型明确下一步；6. 新增 `llm.http-tool.*` 配置与 `@AgentTool(cacheable)` + 失败结果不入缓存；7. 单测 OkHttpToolTest |
+| 2026-09-16 10:45:00 | 新增博客 Agent（专门写博客，只靠配置文件） | 待测试 | 1. `llm.agents.<key>.system-prompt` 支持在配置里写完整提示词（原来只能拼「你是+desc」）；2. `app/src/main/resources/application.yml` 新增 `blogAgent`：desc / route-example / tools / 中文博客写作提示词；3. AgentBootstrapTest 补两用例 + 文档 docs/BLOG_AGENT.md、docs/frontend/BLOG_AGENT_REQUIREMENT.md | 进行中 |
 
 ## 2026-09-15 四项优化：交付说明
 
@@ -173,3 +175,74 @@ llmai-bot 55、llmai-file 19、llmai-app 63。修复后：珠海 1 轮出天气�
   ② 真值移到 `.env`（`.gitignore` 已忽略 `.env`/`.env.local`），配置里只留 `${LLM_API_KEY}` 无默认值；
   ③ 推远程之前用 `git filter-repo`/BFG 清掉 `d2d1720..HEAD` 中的明文；
   ④ 需要的话我可以做 ② 和 ③（③要重写历史，必须你确认）。
+
+## 2026-09-16 10:40 / 10:45 两项需求：交付说明
+
+### 需求 1：OkHttpTool 这个 functionCall 优化
+
+**改造前的问题 → 处理**（详细表见 docs/HTTP_TOOL_AND_BLOG_AGENT.md 第 1.1 节，共 11 条）
+
+| 类别 | 问题 | 处理 |
+|---|---|---|
+| 安全 | 模型可让服务端打 `127.0.0.1:8081/api/admin/*`、`169.254.169.254`（SSRF 偷凭据） | 新增 `HttpUrlGuard`：协议白名单 + 域名黑白名单 + 默认禁回环/内网/链路本地/任意地址；**重定向改成手工逐跳跟随，每跳重新校验**（不用 OkHttp 自动跟随） |
+| 安全 | 模型能传 `Host`/`Content-Length` 干扰请求 | `llm.http-tool.blocked-headers` 命中即丢弃并告警 |
+| 缓存正确性 | `httpPostJson` 等写操作结果被缓存 300s → 模型以为「又写成功一次」 | `@AgentTool` 新增 `cacheable`（默认 true）→ `ToolDefinition` → `ToolCallCache.cacheable`；`httpRequest` 标 `false`（注册日志显示 `cache=false`） |
+| 缓存正确性 | 一次超时/拦截被固化 5 分钟 | `llm.tool-cache.exclude-result-prefixes`：`【请求失败】/【已拦截】/【参数不合法】/【工具未启用】` 开头的结果不进缓存 |
+| 稳定性 | `headers={"page":1}` 触发 `ClassCastException`（反射擦除后取 value 才强转） | 入参改 `Map<String,Object>`，统一 `String.valueOf`；数组值展开成多个同名参数 |
+| 稳定性 | `method=GET` 带 body、`POST` 不带 body → OkHttp 抛 `IllegalArgumentException` | 发请求前按 HTTP 语义校验；GET/HEAD 带体直接回「请把参数放 queryParams」，POST/PUT/PATCH 缺体补空体 |
+| 资源 | 抓网页把几十万字符读进内存；图片响应回喂乱码 | `max-response-bytes`（边读边停）+ `max-response-chars`（截断并告知模型「后面没了」）+ 只有文本类 content-type 才回正文 |
+| 可运维 | 全类零日志（违反项目规范第 4 条） | 就绪/发出/拦截/失败/成功日志齐全；`Authorization`、`Cookie`、`*api-key` 头脱敏；URL 只写到路径（query 常带 key） |
+| 提示词 | 4 个 function（GET / POST JSON / POST 表单 / 通用）重叠，每次多塞 ~1.6K 字 schema，模型更易反复试错 | 收敛成 **`httpGet`（只读、可缓存）+ `httpRequest`（任意方法、body/formParams 二选一、不缓存）**；结果文案统一带「下一步指令」 |
+
+**新增配置 `llm.http-tool.*`**（公共安全默认值写进 `app/src/main/resources/application.yml`，
+dev 想放开内网时在 `application-dev.yml` 里单独打开，已留注释模板）：
+`enabled / *-timeout-seconds / max-response-chars / max-response-bytes / max-request-chars /
+allow-private-network / allowed-schemes / allow-hosts / deny-hosts / text-content-types /
+blocked-headers / user-agent / follow-redirects / max-redirects`。
+
+**测试**：`OkHttpToolTest` 22 例（JDK 内置 HttpServer，不连外网、不引新依赖：SSRF 拦截、黑白名单、
+开关、头过滤、字符/字节/请求体上限、重定向逐跳与跳数上限、超时、入参校验、GET/POST JSON/表单、
+5xx 文案、以及与函数工厂配合验证「httpGet 命中缓存、httpRequest 第二次仍真发」）；
+`HttpUrlGuardTest` 9 例；`ToolCallCacheTest` +2 例。
+
+### 需求 2：博客 Agent（只靠配置文件新增 + 完整提示词）
+
+1. `AgentConfigProperties.AgentInstance` 新增 **`system-prompt`**；`AgentBootstrap.resolveSystemPrompt()`
+   配了就用配置原文（只裁首尾空白），没配才退回旧的「你是+desc」文案，并在启动日志写明来源：
+   `📝 Agent[blogAgent] 人设来自配置 llm.agents.blogAgent.system-prompt（1210字）`。
+2. `application.yml` 新增 `llm.agents.blogAgent`：`desc` / `route-example` / `temperature 0.7` /
+   `max-tokens 8192` / `tools: [httpGet]` + 1210 字中文提示词（角色、能做的事、工作流程、
+   正文硬要求、输出格式、边界；核心约束是**不许编造事实与数字**、缺素材写「（待补充：xxx）」、
+   Markdown 小标题从 `##` 起、固定输出顺序：候选标题 → 正文 → 摘要 → 标签与分类 → 待补充清单）。
+3. 提示词与模型配置分离：人设/温度/路由示例放公共文件（dev、prod 一致），
+   `base-url`/`api-key`/`model` 仍只在 profile 文件里；blogAgent 不写这三项 ⇒ 继承全局默认模型。
+4. 只给它只读的 `httpGet`（查版本/官方文档），**不绑 `httpRequest`** —— 写作 Agent 没有写数据的职责。
+5. 测试：`AgentBootstrapTest` +2 例（配置人设逐字生效、未配置时退回默认文案）；
+   `app/.../config/AgentConfigBootstrapTest` 4 例跑真实 Spring 容器，锁住
+   「application.yml 的 blogAgent 不被 profile 的 llm.agents 整块覆盖」「httpPostJson 已不存在」
+   「httpRequest 不可缓存」等关键契约。
+
+**验证**：`mvn -o test` 全模块 **BUILD SUCCESS** —— llmai-agent 260 例（原 225，新增 35）、
+app 67 例（原 63，新增 4）、bot 55、file 19、auth 37。
+
+### 异常记录（本次 3 次，均自查修掉，无遗留失败用例）
+
+| # | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 首轮编译失败：`无法将 HttpUrl.defaultPort 应用到给定类型` | 照抄 OkHttp 3 的 API 写法；4.x 里它是 `defaultPort(scheme)` 静态方法 | 改用 `url.newBuilder().query(null).fragment(null)` 生成「只到路径」的安全 URL |
+| 2 | 15 个用例 `NullPointerException`（`encodedQuery()` / `contentType.charset()`） | OkHttp 4 的 Kotlin 可空返回值：`encodedQuery()` 无 query 时返回 null；`MediaType.charset()` 可能返回 null | 判空改为 `!= null`；字符集统一 `contentType.charset(UTF_8)` |
+| 3 | 缓存用例 `expected 1 but was 2`、`assertThat(AtomicInteger)` 断言失效 | 断言写成了 `hasValue(0)`（对 AtomicInteger 不成立），以及用例真实失败被误读成缓存没生效 | 统一改成 `assertThat(hits.get())`；真实原因即第 2 条的 NPE |
+
+### 顺带发现（未处理，需你确认）
+
+1. `app/src/main/resources/application-dev.yml` 里 `financeAgent` 的 `base-url` / `api-key` / `model`
+   **被缩进到了 `rag-metadata:` 下面**（第 186~188 行），等于这三项没生效，financeAgent 实际在用全局
+   `llm.base-url`（agnes-ai.com），而不是它自己写的 `apihub.agnes-ai.cn`。
+   改法：把这三行退两级到 `financeAgent:` 下。因涉及你正在跑的模型选择，未擅自改动。
+2. `application-dev.yml` 里 `he.key` 仍被保留，而工作区未提交的 `WeatherTools/WeatherHeFeng` 已删掉
+   `@Value("${he.key}")` —— 目前不影响启动（配置留着没人读），但这组 WIP 若提交，和风密钥就只剩
+   `WeatherHeFeng` 里的硬编码那一份。
+3. `AiRouterController` 的 `/ai/chat` 目前**不能显式指定 Agent**，blogAgent 只能靠意图识别命中；
+   已在 docs/frontend/BLOG_AGENT_REQUIREMENT.md 第 6 节列为待确认增强项。
+4. 真机联调（让模型真写一篇博客）需要登录态，本次只做到容器级验证；
+   自测方式见 docs/HTTP_TOOL_AND_BLOG_AGENT.md 第 2.5 节。

@@ -40,4 +40,17 @@
   3. 日志长度统一由 llm.log.max-payload-chars 控制（dev=0 全量，prod=2000），
      不再在代码里写死截断（实现见 ai/log/LogText）
 
- 
+ 9. HTTP functionCall（ai/tool/OkHttpTool + HttpUrlGuard）
+  1. 两个 function：`httpGet`（只读、结果可缓存，绑 systemAgent + blogAgent）、
+     `httpRequest`（任意方法、可带 JSON body 或 formParams，**有副作用所以 cacheable=false**，只绑 systemAgent）
+  2. 安全边界（防 SSRF）：协议白名单、域名黑白名单、默认禁回环/内网/链路本地；
+     重定向由工具自己逐跳跟随（每跳重新校验 + max-redirects），不用 OkHttp 的自动跟随
+  3. 资源边界：连接/读/整体超时、请求体上限、响应字节与字符双上限、非文本 content-type 不回正文
+  4. 回喂文案统一带「下一步指令」，失败前缀（【请求失败】/【已拦截】/【参数不合法】/【工具未启用】）
+     登记在 llm.tool-cache.exclude-result-prefixes，不会被固化进缓存
+  5. 配置 llm.http-tool.*，详见 docs/HTTP_TOOL_AND_BLOG_AGENT.md
+10. Agent 完全可以只靠配置新增（2026-09-16）
+  1. `llm.agents.<key>.system-prompt` = 完整人设/工作流/输出要求；不配才退回「你是+desc」默认文案
+  2. `desc`（第一句给意图识别看）、`route-example`、`tools`、`temperature`、`max-tokens`、`provider` 同层可配
+  3. 样例：application.yml 里的 `blogAgent`（博客写作助手，提示词 1210 字，只绑只读 httpGet）
+  4. 验证测试：app 模块 AgentConfigBootstrapTest（跑真实容器，锁住跨文件 map 合并与人设生效）

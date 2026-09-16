@@ -133,6 +133,36 @@ class AgentBootstrapTest {
     }
 
     @Test
+    @DisplayName("配置里写了 system-prompt 时，人设原样进 Agent（只改配置就能新增 Agent）")
+    void systemPromptComesFromConfig() {
+        AgentConfigProperties.AgentInstance blog = new AgentConfigProperties.AgentInstance();
+        blog.setDesc("博客写作助手，帮用户写博客");
+        blog.setSystemPrompt("你是博客写作助手。\n# 工作流\n1. 先问清读者与字数\n2. 再给大纲\n");
+        props.getAgents().put("blogAgent", blog);
+
+        new AgentBootstrap(registry, props, toolFactory).bootstrap();
+
+        Agent blogAgent = registry.require("blogAgent");
+        assertThat(blogAgent.getSystemPrompt())
+                .as("提示词逐字来自配置，首尾空白裁掉")
+                .isEqualTo("你是博客写作助手。\n# 工作流\n1. 先问清读者与字数\n2. 再给大纲");
+        assertThat(blogAgent.getDescription()).contains("博客写作助手");
+    }
+
+    @Test
+    @DisplayName("没配 system-prompt 时退回旧的默认文案（不影响既有 Agent）")
+    void systemPromptFallsBackToTemplate() {
+        AgentConfigProperties.AgentInstance legacy = new AgentConfigProperties.AgentInstance();
+        legacy.setDesc("天气助手");
+        props.getAgents().put("legacyAgent", legacy);
+
+        new AgentBootstrap(registry, props, toolFactory).bootstrap();
+
+        assertThat(registry.require("legacyAgent").getSystemPrompt())
+                .isEqualTo("你是天气助手，请简洁准确地回答用户问题");
+    }
+
+    @Test
     @DisplayName("全链路: 同时支持 chatAgent 与 systemAgent 各自绑定各自的工具")
     void multipleAgentsBoundIndependently() {
         // 在 registry 里预先放一个 systemAgent，tools 为空

@@ -24,6 +24,13 @@ llm:
     exclude-tools:              # 不缓存名单，尾部 * 为前缀匹配
       - ProcessSystem
       - skill__*
+    exclude-result-prefixes:    # 结果以这些前缀开头也不缓存（错误/拦截结论不能固化 5 分钟）
+      - 【请求失败】
+      - 【已拦截】
+      - 【参数不合法】
+      - 【工具未启用】
+    # 另外：@AgentTool(cacheable = false) 的工具（如 httpRequest 这类有副作用的写操作）
+    # 永远不进缓存，不需要在这里点名
 
   log:
     max-payload-chars: 0        # 0 = 不截断（dev 必须全量）；prod 建议 2000
@@ -37,10 +44,25 @@ llm:
   skills:
     max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/llmai-skills.md）
     catalog-desc-max-chars: 120
+
+  http-tool:                    # HTTP functionCall 边界（详见 docs/HTTP_TOOL_AND_BLOG_AGENT.md）
+    enabled: true
+    max-response-chars: 4000    # 回喂正文上限，必须 <= tool.max-result-chars
+    max-response-bytes: 2000000
+    allow-private-network: false # 防 SSRF；dev 要调本机接口时才打开
+    allow-hosts: []             # 非空 = 只允许这些域名
+    deny-hosts: [169.254.169.254, metadata.google.internal]
+
+  agents:
+    <agentKey>:
+      system-prompt: |          # 完整人设写进配置即可新增 Agent（blogAgent 就是这么加的）
+        …
+      tools: [httpGet]          # 不写 = 由 @AgentTool(agents={…}) 自动绑定
 ```
 
-三处默认值都写在代码里（`AgentConfigProperties.Router/Log/Tool`、`ToolCacheProperties`、
-`SkillProperties`），yml 不配也能跑；dev/prod 已各自显式写入便于运维调整。
+这些默认值都写在代码里（`AgentConfigProperties.Router/Log/Tool`、`ToolCacheProperties`、
+`HttpToolProperties`、`SkillProperties`），yml 不配也能跑；公共安全值写在
+`app/src/main/resources/application.yml`，环境相关的写在 `application-dev.yml`。
 
 ---
 
@@ -206,6 +228,9 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | 模型只说「我先查一下…」就没下文 | 搜 `🔀 ... 同时返回了正文与工具调用`；现在按工具优先执行，不再静默丢弃工具调用 |
 | 工具结果被截断 | 搜 `✂️ 工具结果 N字 超过上限`；需要更多数据就调大 `llm.tool.max-result-chars`（或改工具只返回必要字段） |
 | 用户看到「这次没能查出确定结果」 | 搜 `🛑 ... 走统一降级出口` 与 `❌ 异常记录`；这是唯一的不可收敛出口，原因写在括号里 |
+| HTTP 工具说「访问不通」但手动 curl 正常 | 搜 `🚫 httpGet 被安全策略拦下`：多半是内网/黑名单，见 `llm.http-tool.*`（docs/HTTP_TOOL_AND_BLOG_AGENT.md） |
+| 写类工具（httpRequest）结果像旧的 | 确认注解上有 `cacheable=false`；日志 `✅ 注册工具: httpRequest (... cache=false)` |
+| Agent 回答不像配置里写的人设 | 搜 `📝 Agent[x] 人设来自配置`；显示「使用默认文案」就是 `system-prompt` 这个 key 没写对 |
 
 ---
 

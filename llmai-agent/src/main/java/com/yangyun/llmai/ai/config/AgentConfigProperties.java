@@ -113,6 +113,14 @@ public class AgentConfigProperties {
         private List<String> fallbackModels = new ArrayList<>();
         /** Agent 描述（用于意图识别时提供给大模型的能力列表） */
         private String desc;
+        /**
+         * Agent 系统提示词（人设 + 工作流 + 输出要求），支持 yml 多行文本块 {@code |}。
+         *
+         * <p>留空时 {@code AgentBootstrap} 沿用旧的默认文案「你是{desc}，请简洁准确地回答用户问题」。
+         * 想「不改代码只改配置就新增一个 Agent」，把这个字段写全就够了，
+         * 参考 {@code app/src/main/resources/application.yml} 里的 {@code blogAgent}。</p>
+         */
+        private String systemPrompt;
         /** 该 Agent 绑定的工具名列表（空 = 绑定全部可用工具） */
         private List<String> tools = new ArrayList<>();
         /** 意图识别路由示例，格式：用户问题=>工具名或none（空 = 不生成该 Agent 的示例） */

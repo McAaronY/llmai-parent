@@ -1,0 +1,83 @@
+package com.yangyun.app.config;
+
+import com.yangyun.llmai.ai.agent.Agent;
+import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.config.HttpToolProperties;
+import com.yangyun.llmai.ai.tool.ToolDefinition;
+import com.yangyun.llmai.ai.tool.ToolFactory;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 「只改配置就能新增 Agent」的落地验证：跑真实 Spring 容器（application.yml + 当前 profile）。
+ *
+ * <p>三件事必须同时成立，否则配置就是无效的：</p>
+ * <ol>
+ *   <li>写在 {@code application.yml} 里的公共 Agent（blogAgent）确实被注册了，
+ *       而且没有被 profile 文件里的 {@code llm.agents} 冲掉（跨文件 map 合并）；</li>
+ *   <li>人设正文来自 {@code llm.agents.blogAgent.system-prompt}，不是代码拼的那句默认文案；</li>
+ *   <li>HTTP 工具的 functionCall 真的进了函数工厂，写操作那个不允许缓存。</li>
+ * </ol>
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class AgentConfigBootstrapTest {
+
+    @Autowired
+    private AgentRegistry agentRegistry;
+
+    @Autowired
+    private ToolFactory toolFactory;
+
+    @Autowired
+    private HttpToolProperties httpToolProperties;
+
+    @Test
+    @DisplayName("blogAgent 由配置注册：人设、描述、工具、模型参数全部生效")
+    void blogAgentRegisteredFromYml() {
+        Agent blog = agentRegistry.require("blogAgent");
+
+        assertThat(blog.getDescription()).contains("博客");
+        assertThat(blog.getSystemPrompt())
+                .as("提示词逐字来自 yml")
+                .contains("博客写作助手")
+                .contains("## 正文硬要求")
+                .doesNotContain("请简洁准确地回答用户问题");
+        assertThat(blog.getTools()).contains("httpGet");
+        assertThat(blog.getRouteExample()).contains("Spring Boot");
+    }
+
+    @Test
+    @DisplayName("profile 文件里的 Agent 没被 application.yml 冲掉（map 跨文件合并）")
+    void profileAgentsStillAlive() {
+        assertThat(agentRegistry.get("chatAgent")).isPresent();
+        assertThat(agentRegistry.get("systemAgent")).isPresent();
+        assertThat(agentRegistry.get("routerAgent")).isPresent();
+    }
+
+    @Test
+    @DisplayName("HTTP functionCall 已注册：httpGet 绑给 systemAgent+blogAgent，httpRequest 不缓存")
+    void httpToolsRegistered() {
+        ToolDefinition get = toolFactory.get("httpGet");
+        ToolDefinition write = toolFactory.get("httpRequest");
+
+        assertThat(get).isNotNull();
+        assertThat(write).isNotNull();
+        assertThat(get.meta().allowedAgents()).contains("systemAgent", "blogAgent");
+        assertThat(get.isCacheable()).isTrue();
+        assertThat(write.isCacheable()).as("写操作绝不能复用上次结果").isFalse();
+        assertThat(toolFactory.get("httpPostJson")).as("已合并进 httpRequest，不再单独占 prompt")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("llm.http-tool 配置被绑定（默认值也能读到）")
+    void httpToolPropertiesBound() {
+        assertThat(httpToolProperties.getAllowedSchemes()).contains("http", "https");
+        assertThat(httpToolProperties.getMaxResponseChars()).isPositive();
+        assertThat(httpToolProperties.getMaxRedirects()).isPositive();
+    }
+}

@@ -77,7 +77,7 @@ public class AgentBootstrap {
                     ? "通过配置创建的智能体" : instance.getDesc();
             Agent agent = Agent.builder(key)
                     .description(desc)
-                    .systemPrompt("你是" + desc + "，请简洁准确地回答用户问题")
+                    .systemPrompt(resolveSystemPrompt(key, instance, desc))
                     .tools(instance.getTools())
                     .routeExample(instance.getRouteExample())
                     .memoryEnabled(instance.getMemoryEnabled() == null || instance.getMemoryEnabled())
@@ -106,6 +106,23 @@ public class AgentBootstrap {
         }
         String trimmed = providerKey.trim();
         return providerRegistry.contains(trimmed) ? trimmed : agentKey;
+    }
+
+    /**
+     * 人设文案的来源：{@code llm.agents.<key>.system-prompt} 写了就用它，没写才退回旧的默认文案。
+     *
+     * <p>这一步是「不改代码、只改配置就能新增 Agent」的关键：以前配置创建的 Agent
+     * 只能拼一句「你是+desc」，写不了工作流与输出要求。</p>
+     */
+    private String resolveSystemPrompt(String agentKey, AgentConfigProperties.AgentInstance instance, String desc) {
+        String configured = instance.getSystemPrompt();
+        if (configured != null && !configured.isBlank()) {
+            log.info("📝 Agent[{}] 人设来自配置 llm.agents.{}.system-prompt（{}字）", agentKey, agentKey,
+                    configured.length());
+            return configured.strip();
+        }
+        log.info("📝 Agent[{}] 未配置 system-prompt，使用默认文案（只有一句 “你是+desc”）", agentKey);
+        return "你是" + desc + "，请简洁准确地回答用户问题";
     }
 
     /**
