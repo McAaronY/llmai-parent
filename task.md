@@ -13,6 +13,7 @@
 | 2026-09-16 08:50:00 | 删除无引用死代码 RouteList.java | 已结束 | 1. 删除 `llmai-agent/.../ai/dto/RouteList.java`（早期「意图识别返回包装对象」遗留，现在 `IntentRouter.recognize` 直接返回 `List<RouteResult>`）；2. 删前全仓确认除自身外无任何引用（源码/测试/配置/文档/字符串），`RouteResult` 仍在用故保留；3. 同步 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 第 10 节、docs/LLM_PROMPT_TOOL_CACHE_LOG.md 遗留项；4. `mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例不变） |
 | 2026-09-16 08:55:00 | 用户要求关闭 8081 端口 | 已结束 | 只做查询未发信号：`lsof -nP -iTCP:8081` 已无监听、`pgrep -f com.yangyun.app.AppApplication` 与 `spring-boot:run` 均无残留 —— 那个 IDEA debug 实例（PID 37964，9/15 22:57 启动）在此之前已被结束（应为你在 IDEA 里 Stop 的）。端口当前空闲，可直接重启新代码。 |
 | 2026-09-16 09:20:00 | 天气回答必须写清「查的是哪个具体地点」 | 已结束 | 1. `GeoCandidates.locatedText` 改成两行：`【查询地点】广东 茂名市 信宜（…）` + `【回答要求】回答开头必须写明完整地点…不能只复述用户输入的「信宜」`；2. 新增 `Candidate.fullLocation()`（省、市都保留，地名与上级重名不重复：珠海市→广东 珠海市、吉林市→吉林 吉林市、北京→北京 北京市）；3. `queryWeather` description 与歧义清单同步要求带省市归属；4. 测试：GeoCandidatesTest 21、WeatherToolsTest 13、WeatherToolsLiveTest 6（真连，输出即「广东 茂名市 信宜」）、ToolLoopGuardFlowTest 10，`mvn -o test` BUILD SUCCESS（llmai-agent 225 例）；5. 已知边界：属强提示非硬校验，若仍漏写则在 LlmChatClient 加终答校验 |
+| 2026-09-16 09:40:00 | 提交工作区未提交的文件 | 进行中 | 已提交 5 组：`0dba254` 既有代码改动（IDE 整理 + Redis TYPE 兼容/日志堆栈）、`c8b6b95` 博客列表批量统计评论数、`146ddec` AGENTS.md+前端文档、`ddacf4b` application.yml 请求头上限。**刻意未提交 5 项**：`application-dev.yml`（10 处真实 TiDB/Redis/模型密钥）、`SysAdminController.java` 的删除（会让 /api/admin/checkDB、/sql、/system-cmd 三个路由失去实现，且与 docs/GO_TO_JAVA_MIGRATION_SPEC.md 冲突）、`.env.example`（被填了真实 MYSQL/REDIS 密码）、`docs/text.md`（308 行模型输出样例，属不必要文件）、`.idea/`（IDE 本地状态）。 |
 
 ## 2026-09-15 四项优化：交付说明
 
@@ -148,3 +149,27 @@ llmai-bot 55、llmai-file 19、llmai-app 63。修复后：珠海 1 轮出天气�
 2. 地名底表是否换成和风 `GeoArea`（open-meteo 中文地名质量一般）。
 3. 仓库无 git 远程（`origin` 无 URL），推送备份做不了 —— 需要你提供远程地址。
 4. `WeatherHeFeng` 硬编码密钥：已确认**不处理**。
+
+### 09:40 提交任务的异常记录（1 次，已修复）
+
+- **现象**：我先把 `.env.example` 提交进了 `196e850`，而该文件里写着真实的
+  `MYSQL_USER=3CGBnHdsn1b8ioJ.root` / `MYSQL_PASSWORD=vIDGl04U9iK7cWKR` / `REDIS_PASSWORD=KSlGbO7cY4MVjEJ9PpyS8S3UXCIr1Mxd`。
+- **原因**：提交前的密钥扫描用了**大小写敏感**的正则（`grep -nE "(password|secret|token)=..."`），
+  而文件里的键名是大写 `MYSQL_PASSWORD=`、且等号后带空格 → 没匹配上，我据此误判为「只有占位值」。
+- **处理**：`git reset --soft HEAD~1` + `git restore --staged .env.example` 撤销该提交，
+  重新只提交 `application.yml` 那一行（`ddacf4b`）；`.env.example` 回到未跟踪、内容一字未改。
+  本仓库**没有 git 远程**，那 3 个凭据从未被推送出去。已用大小写不敏感正则复扫 `4a818e6..HEAD` 全部提交 → 干净。
+- **预防措施**（写进规范执行清单）：
+  1. 密钥扫描一律 `-i` 且覆盖三种形态：`KEY: value`（yml）、`KEY=value`（env，含等号后空格）、`"key": "value"`（json）；
+  2. 提交前扫的对象是**即将入库的 diff**（`git diff --cached` / `git log -p`），不是按文件类型挑着扫；
+  3. 未跟踪的新文件（尤其 `.env*`、`*.local`、日志类）默认不入库，需逐个确认。
+
+### 09:40 顺带发现：仓库历史里已存在的凭据泄露（非本次造成，需你决定）
+
+- `HEAD` 里的 `app/src/main/resources/application-dev.yml` 已含 **6 处**真实模型 `sk-...` key
+  （工作区版本更多，达 10 处，但该文件本次未提交）。
+- 引入自提交 `d2d1720`「配置迁移为 yml 多环境」。仓库无远程 → 未对外泄露，但一旦要推远程，这些 key 就等于公开。
+- 建议顺序：① 先**轮换**这几把 key（最要紧，历史改写不能撤回已泄露的凭据）；
+  ② 真值移到 `.env`（`.gitignore` 已忽略 `.env`/`.env.local`），配置里只留 `${LLM_API_KEY}` 无默认值；
+  ③ 推远程之前用 `git filter-repo`/BFG 清掉 `d2d1720..HEAD` 中的明文；
+  ④ 需要的话我可以做 ② 和 ③（③要重写历史，必须你确认）。
