@@ -62,17 +62,24 @@ class WeatherToolsLiveTest {
     }
 
     @Test
-    @DisplayName("线上数据：不传 cityCn 也不会静默查错城（要么锁定、要么列编号让用户选）")
+    @DisplayName("线上数据：不传 cityCn 时绝不静默锁定一个城市，而是先去要中文写法")
     void withoutChineseNameNeverSilentlyWrong() {
         String result = weatherTools.queryWeather("xinyi", null, null, null);
 
         System.out.println("LiveNoCn >>> " + result.substring(0, Math.min(300, result.length())));
-        // 允许自动锁定（人口绝对优势）或列编号，但绝不能既锁定又列编号
-        assertThat(result.startsWith(GeoCandidates.LOCATED_FLAG) ^ result.startsWith(GeoCandidates.NEED_CHOICE_FLAG))
+        assertThat(result).doesNotStartWith(GeoCandidates.LOCATED_FLAG);
+        assertThat(result.startsWith(GeoCandidates.ASK_PARAM_FLAG) || result.startsWith(GeoCandidates.NEED_CHOICE_FLAG))
                 .isTrue();
-        if (result.startsWith(GeoCandidates.NEED_CHOICE_FLAG)) {
-            assertThat(result).contains("信宜");
-        }
+        assertThat(result).contains("信宜").contains("（seq=1）");
+    }
+
+    @Test
+    @DisplayName("线上数据：珠海即使漏传 cityCn，人口绝对优势也够可信 → 仍然一次锁定")
+    void zhuhaiWithoutCityCnStillLocksByPopulation() {
+        String result = weatherTools.queryWeather("zhuhai", null, null, null);
+
+        System.out.println("LiveZhuhaiNoCn >>> " + result.substring(0, Math.min(200, result.length())));
+        assertThat(result).startsWith(GeoCandidates.LOCATED_FLAG + "珠海市（广东 珠海市");
     }
 
     @Test

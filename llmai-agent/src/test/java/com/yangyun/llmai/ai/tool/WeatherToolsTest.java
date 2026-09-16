@@ -155,6 +155,39 @@ class WeatherToolsTest {
     }
 
     @Test
+    @DisplayName("漏传 cityCn 且只能硬猜时，先要一次中文写法（同时给出候选与 seq，不补也能问用户）")
+    void missingCityCnAsksForParamOnce() {
+        try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("xinyi"))).thenReturn(results(XINYI_RESULTS));
+
+            String result = new WeatherTools(om).queryWeather("xinyi", null, null, null);
+
+            assertThat(result)
+                    .startsWith(GeoCandidates.ASK_PARAM_FLAG + "city=xinyi 没带 cityCn")
+                    .contains("信宜")
+                    .contains("（seq=1）")
+                    .contains("cityCn=\"用户写的地名\"")
+                    .contains("B) 用户只给了拼音/英文");
+            // 没有真的去查天气，也没让用户白等
+            tools.verify(() -> Tools.getWeatherApi(any(), any(), any()), never());
+        }
+    }
+
+    @Test
+    @DisplayName("用户已选过编号（带 seq）时不再要 cityCn，直接查天气")
+    void seqFromUserSkipsParamPrompt() {
+        try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {
+            tools.when(() -> Tools.getLotAndAtr(any(), any(), eq("xinyi"))).thenReturn(results(XINYI_RESULTS));
+            tools.when(() -> Tools.getWeatherApi(any(), eq("34.38424"), eq("118.34617")))
+                    .thenReturn("{\"current\":{\"temperature_2m\":21}}");
+
+            String result = new WeatherTools(om).queryWeather("xinyi", null, 1, null);
+
+            assertThat(result).startsWith("【查询地点】新安").endsWith("{\"current\":{\"temperature_2m\":21}}");
+        }
+    }
+
+    @Test
     @DisplayName("多个写法相同、量级相当的地点 → 返回带 seq 的编号清单（不再把原始 JSON 丢回上下文）")
     void asksUserWhenTwoSameSpelledCitiesMatch() {
         try (MockedStatic<Tools> tools = Mockito.mockStatic(Tools.class)) {

@@ -9,6 +9,7 @@
 | 2026-09-15 20:40:00 | Agent 提示词与日志/缓存四项优化 | 待测试 | 1. 意图识别提示词只保留 Agent 清单（不再塞 RAG/长描述/硬编码示例）；2. 大模型 functionCall 结果缓存（llm.tool-cache.*）；3. 日志不再截断，dev 必须全量（llm.log.max-payload-chars=0）；4. 技能（Skill）第 1 层提示词压到 1000 字符内（llm.skills.max-prompt-chars）；附：修复 WeatherToolsTest 因 getLotAndAtr 返回类型改 JsonNode 导致的既有失败 |
 | 2026-09-15 22:20:00 | 修复「查珠海天气被同一个工具调用空转 6 轮」 | 待测试 | 1. 新增 GeoCandidates：模糊地理编码候选排序/去重/显著件过滤，1 个显著候选直接锁定（珠海→广东珠海一次出天气）；2. queryWeather 增加 seq / admin1 消歧入参，多个同级同名时返回带编号清单并明确要求本轮问用户；3. LlmChatClient 增加「同工具+同参数」重复调用熔断，循环上限改可配（llm.tool.max-rounds / block-duplicate-calls）；4. 新增 GeoCandidatesTest(11) / WeatherToolsTest(9) / ToolLoopGuardFlowTest(6)，全量 mvn -o test BUILD SUCCESS；5. 新增 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md（现象/原因/方案/预防）并更新 docs/LLM_PROMPT_TOOL_CACHE_LOG.md |
 | 2026-09-15 23:25:00 | 天气地名歧义第 2、3 次返工：seq 编号语义 + 中文写法消歧 | 待测试 | 1. 编号统一成「候选表下标」并在每行原样打印 `（seq=N）`，修掉「用户选 1 结果查到江苏新安」的静默错城；2. 新增 `cityCn` 入参（照抄用户原文中文地名）做同名度分层，删除无效的 language=en 拉丁名校验（实测「新安」英文名也是 Xinyi）；3. `Tools.getWeatherApi` 去掉 hourly、新增 `llm.tool.max-result-chars`（默认 6000）单条结果长度闸门、`llm.tool.max-calls-per-tool`（默认 3）单工具次数上限；4. 不可收敛统一走 `degradeToAnswer`（返回可读文案，不再抛异常成「处理失败」），空正文先催一次；5. 测试 GeoCandidatesTest 17 / WeatherToolsTest 11 / ToolLoopGuardFlowTest 9 / WeatherToolsLiveTest 5（真连，`-Dllm.live=true`）；6. docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 重写为 3 次事故复盘 |
+| 2026-09-15 23:55:00 | 天气消歧追加两项硬约束（用户确认后开工） | 待测试 | 1. `cityCn` 漏传且只能靠人口/级别硬猜时，工具回 `【请补全参数】`（附候选与 seq），要求模型照抄用户原文重调一次；判据新增 `Outcome.confident`，珠海这类人口绝对优势仍一次锁定、不多烧一轮。2. `LlmChatClient` 分支顺序改为「工具优先」：模型同一条回答里既有正文又有 tool_calls 时不再静默丢弃工具调用，并打 `🔀` 日志。3. 测试：GeoCandidatesTest 20、WeatherToolsTest 13、ToolLoopGuardFlowTest 10（含正文+工具同轮用例）、WeatherToolsLiveTest 6（真连）；`mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例）。4. `WeatherHeFeng` 硬编码密钥按用户要求**不处理**。5. 复盘文档新增第 9/10 节 |
 
 ## 2026-09-15 四项优化：交付说明
 
@@ -105,3 +106,12 @@ llmai-bot 55、llmai-file 19、llmai-app 63。修复后：珠海 1 轮出天气�
 
 - 8081 实例需要重启加载新代码；重启后请用「信宜今天天气怎么样」「中山市今天天气」各验一次（预期第 1 次就给出天气，不再出现「请回复编号」）。
 - `queryWeather` 的 `cityCn` 为必填，模型漏传时退化为「列编号让用户选」（不报错）；是否要加强制提示待确认。
+
+### 23:55 追加两项的实现要点
+
+- 触发条件收紧为「缺 cityCn + 候选>1 + 锁定不可信」，四种情况的行为与线上实测写在
+  `docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md` 第 9.1 节的表里；用户已回过编号（带 `seq`）时绝不再要参数。
+- 写测试时自查出两个自身失误（已修，记录备查）：① Java 文本块里 `\"` 被编译期吃掉导致桩 JSON 非法，
+  工具根本没被执行 → 断言 `toolInvocations=0` 才暴露；② `confident=false` 用例一开始选错分支
+  （那条数据走的是「列候选」而不是「硬猜锁定」）。
+- 异常记录累计次数：本任务 3 次（事故 2、事故 3、23:55 自查的测试失误），均已修复，无遗留失败用例。

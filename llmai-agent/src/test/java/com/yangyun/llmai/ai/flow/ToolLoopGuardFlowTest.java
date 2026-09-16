@@ -255,6 +255,27 @@ class ToolLoopGuardFlowTest {
     }
 
     @Test
+    @DisplayName("同一条回答既有正文又有工具调用：按工具优先，正文不被静默丢弃")
+    void toolCallsTakePriorityOverContent() {
+        String both = """
+                {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+                  "content":"我先查一下珠海的天气。",
+                  "tool_calls":[{"id":"c1","type":"function","function":{"name":"queryWeather",
+                   "arguments":"{\\"city\\":\\"zhuhai\\",\\"cityCn\\":\\"珠海\\"}"}}]}}],"usage":{}}
+                """;
+        graph.http.script(INTENT, both, FINAL_ANSWER);
+
+        var answer = graph.conversationService.ask("查一下珠海今天天气");
+
+        assertThat(toolInvocations.get()).isEqualTo(1);           // 工具确实执行了，没被正文带过去
+        assertThat(answer.answer()).startsWith("查到两个珠海");
+        String secondMessages = graph.http.capturedRequests.get(2).get("messages").toString();
+        assertThat(secondMessages)
+                .contains("我先查一下珠海的天气。")                 // 模型那句正文留在上下文里
+                .contains("c1");                                   // 工具结果按 tool_call_id 回传
+    }
+
+    @Test
     @DisplayName("模型把正文留在思考里（content 为空）时催一次，仍不回正文才降级")
     void blankAnswerIsNudgedOnceThenDegraded() {
         String blank = """

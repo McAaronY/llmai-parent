@@ -251,6 +251,47 @@ class GeoCandidatesTest {
         assertThat(outcome.choices()).hasSize(2);
     }
 
+    // ==================== confident：锁定有没有实据 ====================
+
+    @Test
+    @DisplayName("没传 cityCn、又只能收窄到一个零人口候选时，picked 带上 confident=false")
+    void hardGuessIsMarkedNotConfident() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(array(
+                city(1, "某家村", "江苏", "宿迁市", "PPLA2", 500_000),
+                city(2, "某家村", "广东", "清远市", "PPL", 0)), null);
+
+        GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, null, "广东");
+
+        assertThat(outcome.picked().id()).isEqualTo(2);
+        assertThat(outcome.confident()).isFalse();
+    }
+
+    @Test
+    @DisplayName("用户选过编号、或写法完全一致、或人口有据 → confident=true")
+    void confidentMarksAreSet() {
+        List<GeoCandidates.Candidate> ranked = threeCities();
+
+        assertThat(GeoCandidates.decide(ranked, 2, null).confident()).isTrue();
+        assertThat(GeoCandidates.decide(ranked, null, null).confident()).isFalse();   // 这条是真歧义
+        assertThat(GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海").getFirst().nameTier())
+                .isEqualTo(GeoCandidates.TIER_EXACT);
+    }
+
+    @Test
+    @DisplayName("补参数提示里带候选与 seq，模型不补参数也能直接问用户")
+    void askParamTextKeepsEscapeHatch() {
+        List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(XINYI_RESULTS), null);
+
+        String text = GeoCandidates.askParamText("xinyi", GeoCandidates.numbered(ranked));
+
+        assertThat(text)
+                .startsWith("【请补全参数】")
+                .contains("cityCn=\"用户写的地名\"")
+                .contains("（seq=1）")
+                .contains("B) 用户只给了拼音/英文")
+                .hasSizeLessThan(1200);
+    }
+
     // ==================== admin1 与工具方法 ====================
 
     @Test

@@ -270,18 +270,16 @@ public class LlmChatClient {
             ChatMessage assistantMsg = resp.choices().getFirst().message();
             String finishReason = resp.choices().getFirst().finishReason();
 
-            // 情况1：最终文本回答 → 写记忆并返回
-            if (assistantMsg.content() != null && !assistantMsg.content().toString().isBlank()
-                    && (assistantMsg.toolCalls() == null || assistantMsg.toolCalls().isEmpty())) {
-                String content = assistantMsg.content().toString().trim();
-                if (useMemory) {
-                    content = saveMemory(agent, turn, config, content);
-                }
-                return LlmResult.of(content, lastModel, totalUsage, pending);
-            }
+            boolean hasText = assistantMsg.content() != null && !assistantMsg.content().toString().isBlank();
+            boolean hasToolCalls = assistantMsg.toolCalls() != null && !assistantMsg.toolCalls().isEmpty();
 
-            // 情况2：要求调用工具 → 执行后把结果回传继续下一轮
-            if (assistantMsg.toolCalls() != null && !assistantMsg.toolCalls().isEmpty()) {
+            // 情况1：要求调用工具 → 先执行工具（模型同一条回答里既写正文又要求调用工具时，
+            // 正文不当终答：它会跟着 assistant 消息一起留在上下文里，之前这样会被静默丢掉整轮工具结果）
+            if (hasToolCalls) {
+                if (hasText) {
+                    log.info("🔀 Agent[{}] 第 {} 轮同时返回了正文与工具调用，按工具优先处理（正文长度 {} 字）",
+                            agent.getName(), round, assistantMsg.content().toString().trim().length());
+                }
                 messages.add(assistantMsg);
                 List<String> results = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls, callsPerTool, pending);
 
@@ -317,6 +315,15 @@ public class LlmChatClient {
                     messages.add(new ChatMessage("tool", results.get(i), calls.get(i).id()));
                 }
                 continue;
+            }
+
+            // 情况2：只有正文 → 终答，写记忆并返回
+            if (hasText) {
+                String content = assistantMsg.content().toString().trim();
+                if (useMemory) {
+                    content = saveMemory(agent, turn, config, content);
+                }
+                return LlmResult.of(content, lastModel, totalUsage, pending);
             }
 
             // 情况3：既无正文也无工具调用。部分供应商会把内容全写进 reasoning_content、正文交空，

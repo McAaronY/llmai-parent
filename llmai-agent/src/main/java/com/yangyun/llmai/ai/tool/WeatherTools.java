@@ -51,7 +51,8 @@ public class WeatherTools {
         description = "按城市名查询当日与未来一周天气。city 填城市名拼音（不带「市/县」后缀、不带空格），"
                 + "例：北京→beijing、广州→guangzhou、信宜→xinyi；"
                 + "cityCn 必须照抄用户原文里的中文地名（如「信宜」「珠海」），"
-                + "它是区分同名地点最有效的依据（查信宜时中文接口还会返回新安/信义/新义等近名地方）。"
+                + "它是区分同名地点最有效的依据（查信宜时中文接口还会返回新安/信义/新义等近名地方）；"
+                + "漏传 cityCn 时工具会回「【请补全参数】」要求你照抄用户原文的中文地名重调一次。"
                 + "若返回值以「【需要用户选择】」开头，说明存在多个写法相同、量级相当的地点："
                 + "本轮必须把候选清单（含每行括号里的 seq）列给用户、请他回复编号，然后结束回答，"
                 + "禁止用相同参数重复调用本工具（只会拿回同一份清单）；"
@@ -98,6 +99,16 @@ public class WeatherTools {
         }
 
         GeoCandidates.Outcome outcome = GeoCandidates.decide(ranked, seq, admin1);
+
+        // 唯一能区分「信宜 / 新安 / 新义」的就是用户原文的中文写法。它没传、而系统又只能靠人口硬猜时，
+        // 先要一次 cityCn（同时也给出候选与 seq，模型不补参数也能直接问用户，不会卡在这里）
+        boolean cnMissing = cityCn == null || cityCn.isBlank();
+        if (cnMissing && seq == null && ranked.size() > 1 && !outcome.confident()) {
+            log.warn("🌏 天气查询[{}]缺 cityCn：候选 {} 条且只能靠人口/级别硬猜，要求模型带上用户原文的中文地名重查",
+                    keyword, ranked.size());
+            return GeoCandidates.askParamText(keyword, GeoCandidates.numbered(ranked));
+        }
+
         if (outcome.needUserChoice()) {
             log.info("🌏 天气查询[{}|{}]有 {} 个量级相当的同名候选，返回编号清单让用户选择（参数 seq={}, admin1={}）：{}",
                     keyword, cityCn, outcome.choices().size(), seq, admin1,

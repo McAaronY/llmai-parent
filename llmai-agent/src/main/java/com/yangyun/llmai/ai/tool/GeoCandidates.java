@@ -56,6 +56,9 @@ public final class GeoCandidates {
     /** 已锁定结果的统一开头标记 */
     public static final String LOCATED_FLAG = "【查询地点】";
 
+    /** 缺 cityCn 时的开头标记：让模型补一次用户原文的中文地名 */
+    public static final String ASK_PARAM_FLAG = "【请补全参数】";
+
     private GeoCandidates() {
     }
 
@@ -138,11 +141,13 @@ public final class GeoCandidates {
     /**
      * 决策结果。
      *
-     * @param picked  已确定的城市，非 null 时调用方直接去查天气
-     * @param choices 需要用户选择的候选（编号即 {@code seq}，与候选表下标一致，不随参数变化）
-     * @param note    补充说明，例如「seq=7 超出范围」
+     * @param picked    已确定的城市，非 null 时调用方直接去查天气
+     * @param choices    需要用户选择的候选（编号即 {@code seq}，与候选表下标一致，不随参数变化）
+     * @param note       补充说明，例如「seq=7 超出范围」
+     * @param confident  锁定这个城市有没有实据：与用户写的地名一致、或有人口数据、或用户已选过编号。
+     *                   为 false 说明只是按人口/级别硬猜，调用方应当先回去要 {@code cityCn}
      */
-    public record Outcome(Candidate picked, List<Numbered> choices, String note) {
+    public record Outcome(Candidate picked, List<Numbered> choices, String note, boolean confident) {
 
         boolean needUserChoice() {
             return picked == null && choices != null && !choices.isEmpty();
@@ -231,14 +236,15 @@ public final class GeoCandidates {
      */
     public static Outcome decide(List<Candidate> ranked, Integer seq, String admin1) {
         // 编号永远指全量候选表里的下标，先算出来，后面所有分支共用，保证跨调用一致
-        List<Numbered> numbered = number(ranked);
+        List<Numbered> numbered = numbered(ranked);
 
         if (seq != null) {
             if (seq < 1 || seq > ranked.size()) {
                 return new Outcome(null, head(numbered),
-                        "seq=" + seq + " 超出范围（有效编号 1~" + ranked.size() + "）");
+                        "seq=" + seq + " 超出范围（有效编号 1~" + ranked.size() + "）", false);
             }
-            return new Outcome(ranked.get(seq - 1), null, null);
+            // 用户在清单里明确挑过这一条，不需要 cityCn 也算可信
+            return new Outcome(ranked.get(seq - 1), null, null, true);
         }
 
         List<Candidate> pool = ranked;
@@ -265,17 +271,16 @@ public final class GeoCandidates {
                 .toList();
 
         if (pool.size() == 1) {
-            return new Outcome(top, null, poolNote);
+            return new Outcome(top, null, poolNote, confidentPick(top, poolNote));
         }
         // 没有竞争者时：第一名要么与用户写的地名一致，要么本身有人口数据
         // （如「珠海」：珠海市 220 万 vs 其余全是零人口村子，不该再追问用户）
-        boolean confident = top.nameTier() == TIER_EXACT || top.population() > 0 || poolNote != null;
-        if (rivals.isEmpty() && confident) {
+        if (rivals.isEmpty() && confidentPick(top, poolNote)) {
             String note = poolNote != null ? poolNote
                     : (ranked.size() > 1
                     ? "已按最可能的地点查询，另有 " + (ranked.size() - 1) + " 个同名/近名地点未采用；"
                     + "用户若要的是别处，用 city+seq 或 city+admin1 重查，不要重复调用相同参数" : null);
-            return new Outcome(top, null, note);
+            return new Outcome(top, null, note, true);
         }
         if (rivals.isEmpty()) {
             // 既没做成拉丁名校验、第一名又没人口数据（一堆小村子）：列几条让用户选，不能静默挑一个
@@ -285,12 +290,18 @@ public final class GeoCandidates {
                     .toList();
             return new Outcome(null, new ArrayList<>(fallbackChoices),
                     poolNote != null ? poolNote
-                            : "无法确认这些地名与用户写的完全同名（且都是没人口数据的小地名），请让用户确认具体地点");
+                            : "无法确认这些地名与用户写的完全同名（且都是没人口数据的小地名），请让用户确认具体地点",
+                    false);
         }
         List<Numbered> choices = new ArrayList<>();
         choices.add(numbered.get(ranked.indexOf(top)));
         choices.addAll(rivals);
-        return new Outcome(null, choices, poolNote);
+        return new Outcome(null, choices, poolNote, false);
+    }
+
+    /** 锁定第一名有没有实据（详见 {@link Outcome#confident()}） */
+    private static boolean confidentPick(Candidate top, String poolNote) {
+        return top.nameTier() == TIER_EXACT || top.population() > 0 || poolNote != null;
     }
 
     // ==================== 文案 ====================
@@ -312,6 +323,25 @@ public final class GeoCandidates {
                 .append("2) 用户选定后，再调 queryWeather(city=\"").append(city)
                 .append("\", seq=用户选的那一行括号里的 seq)；seq 不会因为带了 admin1 或换个参数而改变。\n")
                 .append("用完全相同的参数重复调用只会得到同样的清单，属于无效操作。");
+        return sb.toString();
+    }
+
+    /**
+     * 模型漏传 {@code cityCn} 时的返回文本：先要一次用户原文的中文地名，
+     * 同时也把候选（含 seq）摆出来，保证模型就算不去补参数也能直接问用户，不会卡住。
+     */
+    public static String askParamText(String city, List<Numbered> choices) {
+        List<Numbered> shown = head(choices);
+        StringBuilder sb = new StringBuilder();
+        sb.append(ASK_PARAM_FLAG).append("city=").append(city).append(" 没带 cityCn，而候选有 ").append(shown.size())
+                .append(" 个写法不同的地方，只按人口/级别猜不可靠（历史上就猜错过一次）：\n");
+        for (Numbered n : shown) {
+            sb.append(n.seq()).append(". ").append(n.candidate().describe()).append("（seq=").append(n.seq()).append("）\n");
+        }
+        sb.append("请这样处理（二选一，都不许用完全相同的参数重发）：\n")
+                .append("A) 用户原文里有中文地名的话，照抄进 cityCn 立刻重调一次：")
+                .append("queryWeather(city=\"").append(city).append("\", cityCn=\"用户写的地名\")，例：信宜、珠海；\n")
+                .append("B) 用户只给了拼音/英文、没有中文写法，就把上面的候选列给用户请他回复编号，然后结束本轮回答。");
         return sb.toString();
     }
 
@@ -338,8 +368,8 @@ public final class GeoCandidates {
 
     // ==================== 内部 ====================
 
-    /** 给候选表打上从 1 开始的稳定编号 */
-    private static List<Numbered> number(List<Candidate> ranked) {
+    /** 给候选表打上从 1 开始的稳定编号（展示与 seq 解析共用） */
+    public static List<Numbered> numbered(List<Candidate> ranked) {
         List<Numbered> out = new ArrayList<>(ranked.size());
         for (int i = 0; i < ranked.size(); i++) {
             out.add(new Numbered(i + 1, ranked.get(i)));

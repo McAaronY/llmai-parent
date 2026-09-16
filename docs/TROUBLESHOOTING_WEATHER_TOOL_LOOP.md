@@ -260,18 +260,60 @@ $ curl 'https://geocoding-api.open-meteo.com/v1/search?name=xinyi&count=10&langu
    事故 3 就是打桩用例全绿、真实数据打脸。累计用例：`GeoCandidatesTest` 17、
    `WeatherToolsTest` 11、`WeatherToolsLiveTest` 5、`ToolLoopGuardFlowTest` 9。
 
-## 9. 顺带发现（本次未改，需用户确认）
+## 9. 追加两项（用户确认后实现，23:55）
 
-1. `WeatherHeFeng` 把和风天气的 `KID/PROJECT_ID/DEVOLPER_ID/PRIVATE_KEY` **硬编码在源码里**，
-   且 `getHeFengToken()` 用 `System.out.println` 打印签名 JWT：既泄漏到标准输出（不进日志文件、也无法脱敏），
-   又随源码进仓库。建议改为配置项 + 关闭打印。
-2. ~~`Tools.getWeatherApi` 会把 `hourly` 全量数据返回给模型~~ —— 已在第 6 节修掉（`&hourly=` 参数已移除）。
-3. `LlmChatClient` 的「情况1」判定是「content 非空且无 tool_calls 才算终答」，
-   若模型同时返回正文和 tool_calls，工具调用会被静默丢弃（本案例日志里正文只有 `\n\n`，未触发）。
-   需要的话可以改成「有 tool_calls 就优先执行工具」。
-4. `queryWeather` 现在要求 `cityCn` 必填，模型偶尔会漏传（漏传时不会报错，只是退化成「列编号让用户选」）。
-   如果想更硬，可以在 `WeatherTools` 里对 `cityCn` 缺失且候选 >1 的情况直接返回一句
-   「请把用户原文的地名填到 cityCn」的提示，代价是多一轮。
-5. open-meteo 的中文地名质量一般（信宜市被标成 `PPL 居民点`、部分条目直接返回拉丁名），
-   若后续要更准的判定，考虑换成带行政级别字典的数据源（和风 `GeoArea` 已有 CityBean 可用）。
-4. `llmai-agent/.../ai/dto/RouteList.java` 仍是无引用死代码。
+### 9.1 `cityCn` 缺失时的硬约束
+
+`cityCn` 在 schema 里是必填，但模型仍可能漏传。漏传时工具不再靠人口硬猜一个城市，
+而是回一段「补参数」指令（`GeoCandidates.askParamText`，前缀 `【请补全参数】`）：
+
+```
+【请补全参数】city=xinyi 没带 cityCn，而候选有 5 个写法不同的地方，只按人口/级别猜不可靠（历史上就猜错过一次）：
+1. 新安（江苏 徐州市｜县城｜人口300511）（seq=1）
+…
+请这样处理（二选一，都不许用完全相同的参数重发）：
+A) 用户原文里有中文地名的话，照抄进 cityCn 立刻重调一次：queryWeather(city="xinyi", cityCn="用户写的地名")，例：信宜、珠海；
+B) 用户只给了拼音/英文、没有中文写法，就把上面的候选列给用户请他回复编号，然后结束本轮回答。
+```
+
+触发条件刻意收紧，避免为了要参数而多烧一轮：
+
+| 情况 | 行为 | 线上实测 |
+|---|---|---|
+| 缺 `cityCn` + 候选 >1 + 锁定依据只有人口/级别 | 要一次 `cityCn` | `xinyi` → `【请补全参数】`（不静默锁定） |
+| 缺 `cityCn` 但第一名人口绝对优势 | 直接锁定，不追问 | `zhuhai` → `【查询地点】珠海市（广东 珠海市…` |
+| 用户已回过编号（带 `seq`） | 直接锁定 | `xinyi + seq=1` → 新安（用户就是选了它） |
+| 唯一命中 / `admin1` 收窄到唯一 | 直接锁定 | 正常 |
+
+判据落在 `Outcome.confident`：写法完全一致（EXACT）、或第一名有人口数据、或 `admin1` 收窄且有人口，才算可信。
+
+### 9.2 模型同一条回答里「正文 + 工具调用」并存时，工具优先
+
+`LlmChatClient.runToolLoop` 的分支顺序改为 **工具 → 正文 → 空正文催办**：
+
+```java
+boolean hasText      = 正文非空;
+boolean hasToolCalls = tool_calls 非空;
+if (hasToolCalls) { 执行工具 }      // 正文跟着 assistant 消息留在上下文，不会被丢掉
+else if (hasText) { 终答 }
+else { 催一次正文 → 仍空则降级 }
+```
+
+改动前是「正文非空且无工具调用」才算终答 —— 模型只要顺手写一句「我先查一下…」，
+整轮工具调用就被静默丢弃，用户拿到一句没有结果的话。现在会打一条
+`🔀 Agent[chatAgent] 第 N 轮同时返回了正文与工具调用，按工具优先处理` 的日志。
+
+回归：`ToolLoopGuardFlowTest.toolCallsTakePriorityOverContent`（正文与 `tool_calls` 同轮 → 工具确实执行、
+那句正文留在下一轮 messages 里）、`WeatherToolsTest.missingCityCnAsksForParamOnce`、
+`WeatherToolsLiveTest.withoutChineseNameNeverSilentlyWrong`、`WeatherToolsLiveTest.zhuhaiWithoutCityCnStillLocksByPopulation`。
+
+## 10. 顺带发现
+
+1. **已确认不处理**：`WeatherHeFeng` 把和风天气的 `KID/PROJECT_ID/DEVOLPER_ID/PRIVATE_KEY` 硬编码在源码里，
+   且 `getHeFengToken()` 用 `System.out.println` 打印签名 JWT。用户明确表示这条不改，记录备查。
+2. **已修**：`Tools.getWeatherApi` 原先把 `hourly` 全量数据回喂模型 → 见第 6 节（`&hourly=` 已移除 + 长度闸门）。
+3. **已修**：模型同时返回正文与 `tool_calls` 时工具被静默丢弃 → 见 9.2 节（工具优先）。
+4. **已修**：`cityCn` 漏传只退化成问编号 → 见 9.1 节（主动要求补参数）。
+5. 待确认：open-meteo 的中文地名质量一般（信宜市被标成 `PPL 居民点`、部分条目直接返回拉丁名），
+   若要更准的判定，可考虑换成带行政级别字典的数据源（和风 `GeoArea` 已有 CityBean 可用）。
+6. 待确认：`llmai-agent/.../ai/dto/RouteList.java` 仍是无引用死代码，可择机删除。
