@@ -21,6 +21,19 @@ public record ChatResponse(
     ) {}
 
     /**
+     * 第一个 choice 的 finish_reason，没有 choices 时返回 null。
+     *
+     * <p>用来判断 {@code length}（被 max_tokens 截断）与 {@code tool_calls}，
+     * 免得每个调用点都写一遍判空。</p>
+     */
+    public String finishReasonOfFirstChoice() {
+        if (choices == null || choices.isEmpty()) {
+            return null;
+        }
+        return choices.getFirst().finishReason();
+    }
+
+    /**
      * Token 用量（OpenAI 兼容）
      * <ul>
      *   <li>promptTokens / completionTokens / totalTokens：标准字段</li>

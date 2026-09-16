@@ -53,6 +53,15 @@ public class SemanticMemoryProperties {
     /** 异步总结使用的模型配置键（llm.agents.&lt;key&gt;）；留空则沿用本轮 Agent 的模型配置 */
     private String asyncConfigKey = "";
 
+    /**
+     * 异步总结这一次请求最多允许模型输出多少 token。
+     *
+     * <p>原来写死 512，2026-09-16 现场日志里 {@code finish_reason=length}：
+     * 模型正在写 facts 数组就被截断，整段语义记忆 JSON 解析失败 → 本轮上下文丢失。
+     * 总结块要装累计 summary + 最多 8 条 facts，1500 才够；<=0 表示不改模型配置的原值。</p>
+     */
+    private int summarizerMaxTokens = 1500;
+
     /** 生成长度预算，交给 {@link SemanticMemory#applyBudget} 与累计合并使用 */
     public SemanticMemoryBudget budget() {
         return new SemanticMemoryBudget(maxFacts, maxChars, maxSummaryChars,

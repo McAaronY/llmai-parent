@@ -11,7 +11,9 @@ llm:
   router:                       # 意图识别提示词（只送 Agent 清单）
     agent-desc-max-chars: 60    # 清单里每个 Agent 描述最多多少字
     include-knowledge-bases: false   # 是否额外列出知识库名字（只列名字，不带说明）
-    max-examples: 2             # few-shot 示例最多几条（每个 Agent 取第一行）
+    max-examples: 6             # few-shot 示例总条数上限（以前 2 条，一半 Agent 根本没示例）
+    max-examples-per-agent: 1   # 每个 Agent 最多贡献几条示例
+    format-retry: true          # 模型回了正文而不是 JSON 时，催一次格式再降级（见事故复盘）
     example-query-max-chars: 30
     history-rounds: 3           # 路由历史最多回带几轮（与 memory-max-rounds 无关）
     history-query-max-chars: 40
@@ -231,6 +233,8 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | HTTP 工具说「访问不通」但手动 curl 正常 | 搜 `🚫 httpGet 被安全策略拦下`：多半是内网/黑名单，见 `llm.http-tool.*`（docs/HTTP_TOOL_AND_BLOG_AGENT.md） |
 | 写类工具（httpRequest）结果像旧的 | 确认注解上有 `cacheable=false`；日志 `✅ 注册工具: httpRequest (... cache=false)` |
 | Agent 回答不像配置里写的人设 | 搜 `📝 Agent[x] 人设来自配置`；显示「使用默认文案」就是 `system-prompt` 这个 key 没写对 |
+| 写博客/写文章没命中 blogAgent | 搜 `🧭 意图识别没按 JSON 格式回答` 与 `🎯 意图:`；先看 `📥 [LLM响应` 里路由模型是不是把文章自己写了（docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）；调用方明确场景时直接给 `/ai/chat` 传 `agent=blogAgent` |
+| 路由模型答题而不是分类 | routerAgent 的 `temperature` 必须 ≤0.1、`max_tokens` 给几百就够；确认 `llm.router.format-retry=true` |
 
 ---
 

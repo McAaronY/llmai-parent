@@ -54,6 +54,20 @@ Agent 调用 LLM + 工具循环
 最终回答（含累计 token 用量 + LLM 调用明细）
 ```
 
+### 2.1.1 指定 Agent 直连（`agent` 参数）
+
+`POST /ai/chat` 有一个可选表单字段 `agent`：
+
+| 传法 | 链路 | 什么时候用 |
+|---|---|---|
+| 不传 / 空 | 用户提问 → **意图识别** → 目标 Agent → 工具循环 | 自由对话入口（用户想说啥都行） |
+| `agent=blogAgent`（任意已注册名字） | 用户提问 → **直接进该 Agent** → 工具循环 | 场景已经确定的页面，如博客编辑器。省一次大模型调用，也不会被路由误判 |
+
+- 响应里的 `data.intents[0]` 会是 `{"intent":"manual","confidence":1.0,"targetAgent":"blogAgent",...}`，
+  且 `data.calls` 里**没有** `__intent_router__` 那条（因为压根没走意图识别）。
+- 名字不存在：HTTP 200 + `{"code":400,"message":"Agent 不存在: xxx，可用: [...]","data":null}`。
+- 想拿到可用名字：`GET /api/agents`。
+
 ### 2.2 工具执行位置（executor）
 
 每个工具有一个 `executor` 字段，决定 LLM 发起 `tool_call` 时由谁执行：

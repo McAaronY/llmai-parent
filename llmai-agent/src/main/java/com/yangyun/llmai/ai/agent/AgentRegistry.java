@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -85,16 +86,32 @@ public class AgentRegistry {
      * @param includeKnowledgeBases   是否额外列出关联知识库的名字（只列名字，不带说明文字）
      */
     public String describeAll(int descMaxChars, boolean includeKnowledgeBases) {
+        return describeAll(descMaxChars, includeKnowledgeBases, List.of());
+    }
+
+    /**
+     * 同上，额外支持把某些 Agent 从清单里拿掉。
+     *
+     * <p>典型用法：意图识别不该把「routerAgent 自己」列进候选——2026-09-16 现场里
+     * 清单多这一行，模型更容易把路由当成闲聊。</p>
+     *
+     * <p>输出永远按 Agent 名排序：注册表是 ConcurrentHashMap，不排序同一套配置每次重启
+     * prompt 字面都不一样，路由结果会飘、上游 prompt 缓存也全废。</p>
+     */
+    public String describeAll(int descMaxChars, boolean includeKnowledgeBases, List<String> excludeNames) {
         StringBuilder sb = new StringBuilder();
-        list().forEach(a -> {
-            sb.append("- ").append(a.getName())
-              .append(": ").append(briefDescription(a.getDescription(), descMaxChars));
-            String kbs = includeKnowledgeBases ? knowledgeBases(a) : "";
-            if (!kbs.isEmpty()) {
-                sb.append(" [知识库: ").append(kbs).append(']');
-            }
-            sb.append('\n');
-        });
+        list().stream()
+                .filter(a -> excludeNames == null || !excludeNames.contains(a.getName()))
+                .sorted(Comparator.comparing(Agent::getName))
+                .forEach(a -> {
+                    sb.append("- ").append(a.getName())
+                      .append(": ").append(briefDescription(a.getDescription(), descMaxChars));
+                    String kbs = includeKnowledgeBases ? knowledgeBases(a) : "";
+                    if (!kbs.isEmpty()) {
+                        sb.append(" [知识库: ").append(kbs).append(']');
+                    }
+                    sb.append('\n');
+                });
         return sb.toString().stripTrailing();
     }
 

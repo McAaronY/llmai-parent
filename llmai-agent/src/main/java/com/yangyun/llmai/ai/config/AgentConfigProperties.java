@@ -63,8 +63,24 @@ public class AgentConfigProperties {
         private int agentDescMaxChars = 60;
         /** 是否把 Agent 关联的知识库名字带给意图识别模型（只带名字，不带说明文本） */
         private boolean includeKnowledgeBases = false;
-        /** few-shot 路由示例最多几条（每个 Agent 一条，按注册顺序） */
-        private int maxExamples = 2;
+        /**
+         * few-shot 路由示例的总条数上限。
+         *
+         * <p>从 2 提到 6：2026-09-16 那次「写博客没命中 blogAgent」现场里，
+         * 上限 2 只能装下按名字排序的前两个 Agent（blogAgent + chatAgent），
+         * finance / system 完全没有示例，模型对「写东西到底给谁」缺少参照。</p>
+         */
+        private int maxExamples = 6;
+        /** 每个 Agent 最多贡献几条路由示例（同一条 route-example 的不同行） */
+        private int maxExamplesPerAgent = 1;
+        /**
+         * 模型没按 JSON 格式回答时，是否补一句格式要求重问一次。
+         *
+         * <p>背景：同一次事故里路由模型直接把用户的写作要求做了（回了一整篇正文），
+         * 旧逻辑当场抛异常降级 chatAgent；催一次格式的成本只有几十 token，
+         * 比整轮降级便宜得多。关掉就退回「一次不成即降级」。</p>
+         */
+        private boolean formatRetry = true;
         /** 示例里用户问题最多多少字符 */
         private int exampleQueryMaxChars = 30;
         /** 路由历史最多回带几轮 */

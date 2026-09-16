@@ -95,6 +95,15 @@ llm:
   # llm.agents.<key> 就能新增一个 Agent：desc 给意图识别看，system-prompt 是完整人设。
   # 下面这个 blogAgent 全部靠配置完成，没写一行 Java（需代码绑工具时才改 @AgentTool.agents）。
   agents:
+    # 意图识别是「只回几十个字 JSON」的分类任务：温度必须低、额度必须小。
+    # 2026-09-16 事故：routerAgent 沿用了聊天配置（temperature 0.5 / max-tokens 16384），
+    # 结果它面对「你是一名资深博主,请写一篇…」直接自己写完了整篇文章，路由 JSON 没有了。
+    # base-url / api-key / model 仍由各 profile 文件给；profile 里若重写这两项会覆盖这里。
+    routerAgent:
+      temperature: 0.1
+      max-tokens: 512
+      memory-enabled: false
+
     blogAgent:
       # 路由用的一句话能力介绍（意图识别只取 | 之前那句，且最多 llm.router.agent-desc-max-chars 字）
       desc: 博客写作助手，专门写博客/技术文章/公众号推文：定选题、起标题、列大纲、写正文、润色改写、出摘要与标签 |
@@ -102,6 +111,7 @@ llm:
       route-example: |
         帮我写一篇关于 Spring Boot 3 升级踩坑的技术博客=>httpGet
         把这段会议记录整理成一篇可以发布的博客=>none
+        帮我润色这篇公众号推文并起个标题=>none
       # 写作类任务不需要高温抢词，也不需要超长上下文；0.7 兼顾表达多样与事实稳定
       temperature: 0.7
       max-tokens: 8192

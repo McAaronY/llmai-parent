@@ -88,6 +88,7 @@ public class AiRouterController {
                              + "响应包含本轮实际命中的 model 与累计 token 用量（输入/输出/缓存）。"
                              + "语义记忆按 sessionId 归档：不传则使用默认会话，传回上一轮响应的 memorySessionId "
                              + "即可延续纯文本或文件上传对话的语义记忆。"
+                             + "可选 agent 参数用于跳过意图识别直连指定 Agent（如博客编辑器传 blogAgent）。"
                              + "文件会本地保存到 ai_chat_files，文本附件/图片附件会和本轮描述一起提交给模型。")
     public Result<AiConversationService.ConversationAnswer> chat(
             @Parameter(description = "用户描述或问题（推荐字段）", required = false)
@@ -100,15 +101,26 @@ public class AiRouterController {
                     schema = @Schema(type = "string", format = "binary"))
             @RequestPart(value = "file", required = false) MultipartFile file,
             @Parameter(description = "会话 ID（可选）", required = false)
-            @RequestParam(value = "sessionId", required = false) String sessionId) throws IOException {
+            @RequestParam(value = "sessionId", required = false) String sessionId,
+            @Parameter(description = "指定执行这次提问的 Agent 名（可选）。"
+                    + "传 blogAgent 就直接走博客写作，跳过意图识别；不传 = 由意图识别自动选",
+                    required = false)
+            @RequestParam(value = "agent", required = false) String agent) throws IOException {
         String text = firstNonBlank(description, query);
         boolean hasText = text != null && !text.isBlank();
         boolean hasFile = file != null && !file.isEmpty();
         if (!hasText && !hasFile) {
             throw BusinessException.badRequest("description/query/file 不能同时为空");
         }
+        String forcedAgent = agent == null || agent.isBlank() ? null : agent.trim();
+        if (forcedAgent != null && agentRegistry.get(forcedAgent).isEmpty()) {
+            // 业务错误走统一响应体（HTTP 200 + code=400），别让上层抛 500
+            List<String> available = agentRegistry.list().stream()
+                    .map(Agent::getName).sorted().toList();
+            return Resp.err(400, "Agent 不存在: " + forcedAgent + "，可用: " + available);
+        }
         ChatUploadResult chat = buildChatUploadResult(hasText ? text : "", file);
-        return Resp.ok(conversationService.ask(chat.userQuery(), sessionId, chat.attachments()));
+        return Resp.ok(conversationService.ask(chat.userQuery(), sessionId, chat.attachments(), forcedAgent));
     }
 
     /**

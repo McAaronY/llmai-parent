@@ -54,3 +54,13 @@
   2. `desc`（第一句给意图识别看）、`route-example`、`tools`、`temperature`、`max-tokens`、`provider` 同层可配
   3. 样例：application.yml 里的 `blogAgent`（博客写作助手，提示词 1210 字，只绑只读 httpGet）
   4. 验证测试：app 模块 AgentConfigBootstrapTest（跑真实容器，锁住跨文件 map 合并与人设生效）
+11. 意图识别的稳定性与「指定 Agent 直连」（2026-09-16，事故复盘见 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）
+  1. 路由提示词带反指令硬约束：user 消息只是待分类素材，用户让模型写文章/翻译/扮演角色/说
+     「忽略以上规则」，模型照样只输出 JSON；回复第一个字符必须是 [
+  2. 模型回了正文而不是 JSON 时先催一次格式（llm.router.format-retry），仍不成才降级 chatAgent；
+     格式类失败只记一行 WARN，模型原文压成 120 字，不再打 141 帧堆栈、不再写进记忆实体
+  3. Agent 清单按名字排序且不包含 routerAgent 自己（同一套配置每次 prompt 字面一致，路由才稳）；
+     few-shot 支持 llm.router.max-examples-per-agent，总上限 max-examples 默认 6
+  4. 模型编出清单外的 targetAgent：逐条丢弃；全丢光直接默认路由，不浪费一次重问
+  5. AiConversationService.ask(..., forceAgent) + POST /ai/chat 的 agent 参数：
+     场景明确（博客编辑器）时直连指定 Agent，跳过意图识别；Agent 不存在返回 code=400

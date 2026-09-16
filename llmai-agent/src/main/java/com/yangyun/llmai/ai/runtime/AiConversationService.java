@@ -90,11 +90,39 @@ public class AiConversationService {
      * 完整对话入口（支持附件）。文件附件只进入本轮模型消息，语义记忆使用文字摘要，避免把图片 base64 等大体积内容长期写进历史。
      */
     public ConversationAnswer ask(String userQuery, String sessionId, List<ContentPart> attachments) {
-        String memorySessionId = normalizeSession(sessionId);
-        log.info("========== 用户提问 (session={}): {} ==========", memorySessionId, userQuery);
+        return ask(userQuery, sessionId, attachments, null);
+    }
 
-        // 1. 意图识别
-        List<RouteResult> routes = intentRouter.recognize(userQuery);
+    /**
+     * 完整对话入口（可指定 Agent，跳过意图识别）。
+     *
+     * <p>为什么要这个入口：博客编辑器这类「场景已经确定」的页面，把一整段写作模板交给
+     * 意图识别去猜，既多烧一次大模型调用（现场实测 16.6 秒 + 1477 token），
+     * 又会遇到路由模型直接替用户把文章写完、进而降级到 chatAgent 的问题
+     * （见 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）。调用方明确知道要找谁时就直接指定。</p>
+     *
+     * @param forceAgent 指定执行的 Agent 名（{@code llm.agents.<key>} 或注册中心里的名字）；
+     *                   空 = 走意图识别自动选。名字不存在时抛 {@link IllegalArgumentException}
+     */
+    public ConversationAnswer ask(String userQuery, String sessionId,
+                                  List<ContentPart> attachments, String forceAgent) {
+        String memorySessionId = normalizeSession(sessionId);
+        log.info("========== 用户提问 (session={} 指定Agent={}): {} ==========",
+                memorySessionId, forceAgent == null || forceAgent.isBlank() ? "(自动路由)" : forceAgent,
+                userQuery);
+
+        // 1. 意图识别（指定了 Agent 就直接跳过，省一次大模型调用）
+        List<RouteResult> routes;
+        if (forceAgent != null && !forceAgent.isBlank()) {
+            String target = forceAgent.trim();
+            Agent chosen = agentRegistry.get(target)
+                    .orElseThrow(() -> new IllegalArgumentException("Agent 不存在: " + target));
+            routes = List.of(new RouteResult("manual", 1.0, chosen.getName(), "none",
+                    "调用方指定 Agent，已跳过意图识别"));
+            log.info("📌 指定 Agent 直连: {}（跳过意图识别）", chosen.getName());
+        } else {
+            routes = intentRouter.recognize(userQuery);
+        }
 
         // 收集本次 ask 内所有的 LLM 调用统计
         StringBuilder answer = new StringBuilder();

@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class SemanticMemorySummarizer {
 
-    /** 总结请求只要 JSON，不需要大样本输出 */
-    private static final int SUMMARY_MAX_TOKENS = 512;
+    /** 兜底的输出预算（配置给了非正数时用它）：见 {@code llm.semantic-memory.summarizer-max-tokens} */
+    private static final int FALLBACK_SUMMARY_MAX_TOKENS = 1500;
 
     private final LlmRequestExecutor requestExecutor;
     private final ModelRouter modelRouter;
@@ -121,6 +121,13 @@ public class SemanticMemorySummarizer {
         log.info("🧩 语义记忆补写模型返回: session={} agent={} 第{}轮 model={} tokens={} 耗时={}ms",
                 sessionId, agentName, round, used.model(), usage.totalTokens(), System.currentTimeMillis() - start);
 
+        // 被 max_tokens 截断时 JSON 一定不完整，先喊出来，别让人去猜「这轮上下文怎么丢了」
+        if ("length".equalsIgnoreCase(resp.finishReasonOfFirstChoice())) {
+            log.warn("⚠️ 语义记忆补写被输出上限截断（finish_reason=length）: session={} agent={} 第{}轮 "
+                    + "请调大 llm.semantic-memory.summarizer-max-tokens（当前 {}）",
+                    sessionId, agentName, round, props.getSummarizerMaxTokens());
+        }
+
         SemanticMemory parsed = codec.parseJson(sessionId, agentName, round,
                 LlmRequestExecutor.extractJson(raw));
         if (parsed == null) {
@@ -151,10 +158,15 @@ public class SemanticMemorySummarizer {
         return withSummaryBudget(dedicated);
     }
 
-    /** 总结只要一小段 JSON，压小 max_tokens 省成本；temperature 调低保证稳定 */
+    /**
+     * 总结请求 temperature 调 0 保证格式稳定；输出预算取
+     * {@code llm.semantic-memory.summarizer-max-tokens}（写死 512 会把语义记忆 JSON 拦腰截断）。
+     */
     private ResolvedConfig withSummaryBudget(ResolvedConfig config) {
+        int maxTokens = props.getSummarizerMaxTokens() > 0
+                ? props.getSummarizerMaxTokens() : FALLBACK_SUMMARY_MAX_TOKENS;
         return new ResolvedConfig(config.baseUrl(), config.apiKey(), config.model(),
-                0.0, SUMMARY_MAX_TOKENS, config.memoryEnabled());
+                0.0, maxTokens, config.memoryEnabled());
     }
 
     @PreDestroy

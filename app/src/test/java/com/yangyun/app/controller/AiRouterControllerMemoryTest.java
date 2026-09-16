@@ -30,6 +30,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.isNull;
 
 @DisplayName("AI 对话入口：文本和文件共用同一个 /ai/chat 接口与 sessionId 记忆链路")
 class AiRouterControllerMemoryTest {
@@ -38,6 +39,7 @@ class AiRouterControllerMemoryTest {
     Path tempDir;
 
     private AiConversationService conversationService;
+    private AgentRegistry agentRegistry;
     private AiRouterController controller;
 
     @BeforeEach
@@ -45,9 +47,10 @@ class AiRouterControllerMemoryTest {
         conversationService = mock(AiConversationService.class);
         PathGuard pathGuard = mock(PathGuard.class);
         when(pathGuard.safeFilePath("ai_chat_files")).thenReturn(tempDir);
+        agentRegistry = mock(AgentRegistry.class);
         controller = new AiRouterController(
                 conversationService,
-                mock(AgentRegistry.class),
+                agentRegistry,
                 mock(ToolFactory.class),
                 mock(IntentRouter.class),
                 mock(FinanceAgentBootstrap.class),
@@ -61,8 +64,9 @@ class AiRouterControllerMemoryTest {
     void textAndFileUseSameSessionId() throws Exception {
         ArgumentCaptor<String> textQueryCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<List<ContentPart>> textPartsCaptor = ArgumentCaptor.forClass(List.class);
-        controller.chat(null, "纯文本：我叫什么？", null, "shared-session");
-        verify(conversationService).ask(textQueryCaptor.capture(), eq("shared-session"), textPartsCaptor.capture());
+        controller.chat(null, "纯文本：我叫什么？", null, "shared-session", null);
+        verify(conversationService).ask(textQueryCaptor.capture(), eq("shared-session"),
+                textPartsCaptor.capture(), isNull());
         assertThat(textQueryCaptor.getValue()).isEqualTo("纯文本：我叫什么？");
         assertThat(textPartsCaptor.getValue()).isEmpty();
 
@@ -71,8 +75,9 @@ class AiRouterControllerMemoryTest {
         MockMultipartFile file = new MockMultipartFile("file", "note.txt", "text/plain", "用户名字是张三".getBytes());
         ArgumentCaptor<String> fileQueryCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<List<ContentPart>> filePartsCaptor = ArgumentCaptor.forClass(List.class);
-        controller.chat("看这个文件", null, file, "shared-session");
-        verify(conversationService).ask(fileQueryCaptor.capture(), eq("shared-session"), filePartsCaptor.capture());
+        controller.chat("看这个文件", null, file, "shared-session", null);
+        verify(conversationService).ask(fileQueryCaptor.capture(), eq("shared-session"),
+                filePartsCaptor.capture(), isNull());
 
         assertThat(fileQueryCaptor.getValue())
                 .contains("看这个文件")
@@ -91,11 +96,12 @@ class AiRouterControllerMemoryTest {
     @SuppressWarnings("unchecked")
     void uploadedFileTextIsSeparatedFromAttachments() throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "long.txt", "text/plain", "文件正文".getBytes());
-        controller.chat("请分析这个文件", null, file, "file-session");
+        controller.chat("请分析这个文件", null, file, "file-session", null);
 
         ArgumentCaptor<String> queryCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<List<ContentPart>> partsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(conversationService).ask(queryCaptor.capture(), eq("file-session"), partsCaptor.capture());
+        verify(conversationService).ask(queryCaptor.capture(), eq("file-session"),
+                partsCaptor.capture(), isNull());
 
         assertThat(queryCaptor.getValue())
                 .contains("请分析这个文件")
@@ -108,6 +114,33 @@ class AiRouterControllerMemoryTest {
                     assertThat(part.type()).isEqualTo("text");
                     assertThat(part.text()).isEqualTo("文件正文");
                 });
+    }
+
+    @Test
+    @DisplayName("带 agent 参数时透传给会话服务（跳过意图识别由后端决定）")
+    @SuppressWarnings("unchecked")
+    void agentParamIsPassedThrough() throws Exception {
+        when(agentRegistry.get("blogAgent"))
+                .thenReturn(java.util.Optional.of(
+                        com.yangyun.llmai.ai.agent.Agent.builder("blogAgent").description("博客写作助手").build()));
+
+        controller.chat("写一篇爱情博客", null, null, "blog-session", "blogAgent");
+
+        ArgumentCaptor<List<ContentPart>> partsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(conversationService).ask(eq("写一篇爱情博客"), eq("blog-session"),
+                partsCaptor.capture(), eq("blogAgent"));
+    }
+
+    @Test
+    @DisplayName("agent 不存在：返回业务错误码 400，不调会话服务")
+    void unknownAgentReturnsBusinessError() throws Exception {
+        when(agentRegistry.get("ghost")).thenReturn(java.util.Optional.empty());
+
+        var resp = controller.chat("帮我写篇博客", null, null, null, "ghost");
+
+        assertThat(resp.getCode()).isEqualTo(400);
+        assertThat(resp.getMessage()).contains("ghost");
+        org.mockito.Mockito.verifyNoInteractions(conversationService);
     }
 
     @Test

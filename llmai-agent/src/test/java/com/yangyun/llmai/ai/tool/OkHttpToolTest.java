@@ -195,8 +195,8 @@ class OkHttpToolTest {
     @Test
     @DisplayName("模型传入的 Host / Content-Length 头被忽略，普通头照发")
     void blockedHeadersAreDropped() {
-        String out = tool.httpGet(base + "/echo", Map.of("page", 1),
-                Map.of("Host", "evil.example.com", "Content-Length", "0", "X-Custom", "kept"));
+        String out = tool.httpGet(base + "/echo",
+                Map.of("Host", "evil.example.com", "Content-Length", "0", "X-Custom", "kept"), Map.of("page", 1));
 
         Seen seen0 = seen.get(0);
         assertThat(seen0.headers().get("host")).doesNotContain("evil.example.com").contains("127.0.0.1");
@@ -248,8 +248,7 @@ class OkHttpToolTest {
         p.setMaxRequestChars(100);
         setUpWith(p);
 
-        String out = tool.httpRequest(base + "/echo", "POST", Map.of("text", "y".repeat(500)),
-                null, null, null);
+        String out = tool.httpRequest(base + "/echo", "POST", null, null, Map.of("text", "y".repeat(500)), null);
 
         assertThat(out).startsWith(OkHttpTool.PREFIX_BAD_ARGS).contains("max-request-chars");
         assertThat(hits.get()).isZero();
@@ -305,8 +304,8 @@ class OkHttpToolTest {
     @Test
     @DisplayName("queryParams / headers 的值是数字或数组也不会炸（老实现 ClassCastException）")
     void coercesNonStringParamValues() {
-        String out = tool.httpGet(base + "/echo", Map.of("page", 1, "tags", List.of("a", "b")),
-                Map.of("X-Retry", 3));
+        String out = tool.httpGet(base + "/echo", Map.of("X-Retry", 3),
+                Map.of("page", 1, "tags", List.of("a", "b")));
 
         assertThat(out).contains("【HTTP 200】").contains("\"ok\":true");
         assertThat(seen.get(0).query()).contains("page=1").contains("tags=a").contains("tags=b");
@@ -324,9 +323,9 @@ class OkHttpToolTest {
     @Test
     @DisplayName("GET 带请求体 / body 与 formParams 同时给：都拒绝且不发请求")
     void rejectsBadBodyCombinations() {
-        assertThat(tool.httpRequest(base + "/echo", "GET", Map.of("a", 1), null, null, null))
+        assertThat(tool.httpRequest(base + "/echo", "GET", null, null, Map.of("a", 1), null))
                 .startsWith(OkHttpTool.PREFIX_BAD_ARGS).contains("不能带请求体");
-        assertThat(tool.httpRequest(base + "/echo", "POST", Map.of("a", 1), Map.of("b", 2), null, null))
+        assertThat(tool.httpRequest(base + "/echo", "POST", null, null, Map.of("a", 1), Map.of("b", 2)))
                 .startsWith(OkHttpTool.PREFIX_BAD_ARGS).contains("二选一");
         assertThat(hits.get()).isZero();
     }
@@ -355,7 +354,7 @@ class OkHttpToolTest {
     @Test
     @DisplayName("httpPostJson：JSON 体原样送到服务端")
     void postJsonSendsBody() {
-        String out = tool.httpRequest(base + "/echo", "POST", Map.of("title", "博客标题"), null, null, null);
+        String out = tool.httpRequest(base + "/echo", "POST", null, null, Map.of("title", "博客标题"), null);
 
         assertThat(out).contains("【HTTP 200】");
         Seen seen0 = seen.get(0);
@@ -367,7 +366,7 @@ class OkHttpToolTest {
     @Test
     @DisplayName("formParams 走 x-www-form-urlencoded 编码")
     void postFormSendsFormEncoding() {
-        String out = tool.httpRequest(base + "/echo", "POST", null, Map.of("user", "abc123"), null, null);
+        String out = tool.httpRequest(base + "/echo", "POST", null, null, null, Map.of("user", "abc123"));
 
         assertThat(out).contains("【HTTP 200】");
         Seen seen0 = seen.get(0);
@@ -405,6 +404,26 @@ class OkHttpToolTest {
         factory.invoke(OkHttpTool.TOOL_REQUEST, "{\"url\":\"" + url + "\",\"method\":\"DELETE\"}");
         assertThat(hits.get()).as("httpRequest 有副作用，绝不能复用缓存").isEqualTo(3);
         factory.toolCache().clear();
+    }
+
+    @Test
+    @DisplayName("两个 function 的 schema 必须是合法 JSON（注解扫描阶段就会解析）")
+    void schemasAreValidJson() throws Exception {
+        ObjectMapper om = new ObjectMapper();
+        int checked = 0;
+        for (java.lang.reflect.Method m : OkHttpTool.class.getDeclaredMethods()) {
+            com.yangyun.llmai.annotation.AgentTool at = m.getAnnotation(com.yangyun.llmai.annotation.AgentTool.class);
+            if (at == null) {
+                continue;
+            }
+            var node = om.readTree(at.schema());
+            assertThat(node.path("type").asText()).isEqualTo("object");
+            assertThat(node.path("properties").isEmpty()).isFalse();
+            // 形参顺序与 schema 属性顺序一一对应（都是按名字取值，顺序对齐只为可读性）
+            assertThat(node.path("required").isArray()).isTrue();
+            checked++;
+        }
+        assertThat(checked).as("两个 function 都检查到").isEqualTo(2);
     }
 
     // ==================== 辅助 ====================

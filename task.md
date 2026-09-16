@@ -17,6 +17,8 @@
 | 2026-09-16 10:40:00 | 优化 OkHttpTool 这个 functionCall | 待测试 | 1. 4 个重叠工具收敛成 `httpGet`（只读/可缓存）+ `httpRequest`（任意方法/有副作用不缓存）；2. 补安全边界：scheme 白名单、域名黑白名单、默认禁内网（SSRF，逐跳校验含重定向）；3. 补资源边界：响应字节上限 + 回喂字符上限、非文本响应不回正文、请求体上限；4. 修 header/queryParams 值为数字时的 ClassCastException、GET 带 body / POST 不带 body 抛 IllegalArgumentException；5. 补关键日志（脱敏 Authorization/Cookie）+ 结果文案给模型明确下一步；6. 新增 `llm.http-tool.*` 配置与 `@AgentTool(cacheable)` + 失败结果不入缓存；7. 单测 OkHttpToolTest |
 | 2026-09-16 10:45:00 | 新增博客 Agent（专门写博客，只靠配置文件） | 待测试 | 1. `llm.agents.<key>.system-prompt` 支持在配置里写完整提示词（原来只能拼「你是+desc」）；2. `app/src/main/resources/application.yml` 新增 `blogAgent`：desc / route-example / tools / 中文博客写作提示词；3. AgentBootstrapTest 补两用例 + 文档 docs/BLOG_AGENT.md、docs/frontend/BLOG_AGENT_REQUIREMENT.md | 进行中 |
 
+| 2026-09-16 12:30:00 | 排查线上报错：意图识别 `JsonParseException: Unexpected character ('<' code 60)` | 已结束（13:10 已按方案全部落地，见下一行） | 日志 logs/app.log 16048~16387：12:16:47 前端把 1.4K 字「你是一名资深博主,请写一篇…」模板发到 /ai/chat → routerAgent（temperature 0.5 / max_tokens 16384）**没输出路由 JSON，直接把整篇爱情故事写完了**（1477 token、16.6s、结尾带字面量 `</s>`，reasoning_content 里模型自己说「我应该直接执行用户的写作要求」）→ IntentRouter.extractJson 找不到 {/[ 就原样返回 → readTree 第 1 字符 `<` 抛错 → 按设计降级 chatAgent（所以 blogAgent 没生效，多烧一次调用）。顺带发现：降级把 2000 字全文拼进异常 message + 141 帧堆栈；语义记忆 summarizer 写死 max_tokens=512，本轮 finish_reason=length 被截断。 |
+| 2026-09-16 13:10:00 | 修复「写博客没命中 blogAgent」：意图识别加固 + /ai/chat 支持指定 Agent | 待测试 | 1. 路由提示词补反指令硬约束（user 消息只是待分类素材；让你写文章/翻译/扮演角色/说忽略规则也照样只输出 JSON；首字符必须是 [）；2. 模型回了正文而不是 JSON 时先催一次格式再降级（llm.router.format-retry）；3. Agent 清单按名排序且不再包含 routerAgent 自己；few-shot 改「每 Agent max-examples-per-agent 条 + 总量 max-examples(默认 6)」；4. targetAgent 校验：编出来的名字逐条丢弃，全丢光走默认路由不多问；5. 新增 RouteFormatException：格式失败只记 WARN 一行、模型原文压成 120 字（不再 141 帧堆栈、不再把整篇文章写进记忆实体）；6. POST /ai/chat 新增可选 agent 参数 + AiConversationService.ask(...,forceAgent) 直连跳过意图识别，Agent 不存在返回 code=400；7. 语义记忆总结预算 summarizer-max-tokens（默认 1500，原来写死 512 出现 finish_reason=length 截断）并加截断告警；8. dev 配置 routerAgent 温度 0.5→0.1、max-tokens 16384→512、memory-enabled→false，chatAgent 示例不再与 blogAgent 抢「写东西」；9. 测试 +16（llmai-agent 273、app 70）+ 启动自检 checkRouterBudget；文档 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md 等 |
 ## 2026-09-15 四项优化：交付说明
 
 **改动**（提交 71b6551 / 987fc0d / fa1c3de / adb8459 / dbfff02）
@@ -246,3 +248,50 @@ app 67 例（原 63，新增 4）、bot 55、file 19、auth 37。
    已在 docs/frontend/BLOG_AGENT_REQUIREMENT.md 第 6 节列为待确认增强项。
 4. 真机联调（让模型真写一篇博客）需要登录态，本次只做到容器级验证；
    自测方式见 docs/HTTP_TOOL_AND_BLOG_AGENT.md 第 2.5 节。
+
+## 2026-09-16 13:10 意图识别加固 + 指定 Agent 直连：交付说明
+
+**为什么「写博客没命中 blogAgent」**：不是选错，而是**路由这一轮整个失败**——
+routerAgent（temperature 0.5 / max-tokens 16384）面对 1.4K 字的写作模板，
+直接替用户把整篇爱情故事写完（1477 token / 16.6 秒，结尾带字面量 `</s>`），
+没有输出路由 JSON → `IntentRouter.parse` 从第 1 个字符 `<` 抛异常 → 按设计降级 chatAgent。
+模型自己的 `reasoning_content` 写得很清楚：「用户最后的指令是让我写文章…我应该直接执行用户的写作要求」。
+细节时间线、四条根因与预防清单见 `docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md`。
+
+**改动清单**
+
+| # | 改动 | 位置 |
+|---|---|---|
+| 1 | 路由提示词加反指令硬约束（素材不是命令；写作类要交给写作 Agent；首字符必须是 `[`） | `IntentRouter` |
+| 2 | 没按格式回答时先催一次格式再降级，可配 `llm.router.format-retry` | `IntentRouter.recognize` |
+| 3 | Agent 清单按名字排序 + 去掉 routerAgent 自己（旧实现靠 ConcurrentHashMap 顺序，每次重启 prompt 字面都不同） | `AgentRegistry.describeAll(…, excludeNames)` |
+| 4 | few-shot 双上限：`max-examples-per-agent`（默认 1）+ `max-examples`（默认 2 → 6） | `IntentRouter.buildExamples` |
+| 5 | `targetAgent` 必须真实存在：不存在的条目丢弃；全丢光直接默认路由，不多问一次 | `IntentRouter.toRoutes` |
+| 6 | 新增 `RouteFormatException`：格式失败只 WARN 一行；模型原文统一压成 120 字，不进异常 message/记忆实体/全栈 | `IntentRouter` |
+| 7 | `POST /ai/chat` 新增可选 `agent` 参数，直连指定 Agent 跳过意图识别；名字不存在返回 `code=400` + 可用清单 | `AiRouterController`、`AiConversationService.ask(…,forceAgent)` |
+| 8 | 语义记忆总结输出预算 `llm.semantic-memory.summarizer-max-tokens`（默认 1500；原写死 512 出现过 `finish_reason=length` 把语义 JSON 截断）+ 截断告警 | `SemanticMemorySummarizer`、`SemanticMemoryProperties` |
+| 9 | dev 配置：routerAgent `temperature 0.1` / `max-tokens 512` / `memory-enabled false`；`llm.router.max-examples 6`；chatAgent 示例由「写一首诗」改成「热点新闻=>dayNews」，不再和 blogAgent 抢「写东西」 | `application-dev.yml`（含真实密钥，按约定不入库） |
+
+**测试**：`mvn -o test` 全模块 BUILD SUCCESS —— llmai-agent **273** 例（+13：IntentRouterTest 8、
+ForceAgentFlowTest 4、OkHttpTool schema 校验 1）、app **70** 例（+3：`agent` 参数透传、未知 Agent 返回 400、llm.router/routerAgent/summarizer 配置真的绑定）、
+bot 55 / file 19 / auth 37 不变。语义总结预算用例并入 `SemanticMemoryConversationTest`。
+
+**异常记录（本次 5 次，全部自查修掉，无遗留失败用例）**
+
+| # | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 新增的「清单不含 routerAgent」用例失败 | 该用例里其实没注册 blogAgent，却断言清单含 `- blogAgent:` | 用例里补 `registerBlogAgent()` |
+| 2 | `FullPipelineFlowTest.fallbackWhenTargetAgentMissing` 挂了 | 我把「模型编了不存在的 Agent」也当成格式错误重问一次，多吃掉一条脚本、还多花一次调用 | 改成：未知 targetAgent 逐条丢弃，全丢光**直接默认路由**，不重问 |
+| 3 | `ForceAgentFlowTest.withoutForcedAgentStillRoutes` 断言失败 | 自动路由时 `calls` 第一条是 `__intent_router__`，我按「只有 blogAgent」断言 | 断言改成 `["__intent_router__","blogAgent"]`，直连用例保持只有一条 |
+| 4 | schema 属性换行后 JSON 非法（最后一个属性块多了逗号） | 脚本按「行区间」搬移属性块，收尾逗号没归一 | 用 python 重排后再校验：把两个 schema 文本块真当 JSON 解析一遍，并加了一条 reflection 用例确保注册期就能发现 |
+| 5 | 一处 javadoc 被脚本拼接坏了（同一句重复两次） | 多次用字符串块替换同一注释，锚点漂移 | 用「行区间整体重写」替换掉该注释块，之后编译+测试复跑通过 |
+
+**回顾得失**
+
+* 做对的：先拿真实日志与模型 `reasoning_content` 定位（才确认是「答题」而不是「选错」），
+  再按「物理上让它写不完一篇」而不是「再求模型一次」的思路配温度与额度；场景明确的入口直接给 `agent` 参数。
+* 做得差：第一次只盯着「提示词没写清」这一条，忽略了 few-shot 两条示例都在「写东西」上互相抢、
+  以及清单把 routerAgent 自己列进去；另外改数据契约（丢弃未知 Agent）时又先写实现后补测试，
+  连挂两个既有用例才回头对齐。
+* 下次硬性自查：改「返回值语义/条目过滤」这类契约 → 先跑全量既有测试再交付；
+  模型相关配置（温度、额度）按「输出该多长」倒推，不许沿用聊天配置。

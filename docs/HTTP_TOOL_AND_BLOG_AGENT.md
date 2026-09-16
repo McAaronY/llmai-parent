@@ -148,8 +148,13 @@ mvn -o test          # 全量：llmai-agent 260 例 / app 67 例，BUILD SUCCESS
 ✅ 注册 Agent: Agent{name='blogAgent', …, tools=[httpGet]}
 ```
 
-端到端：`POST /ai/chat`，`description=帮我写一篇讲清 Spring Boot 3 配置迁移的博客，读者是初级 Java 开发`
+端到端（自动路由）：`POST /ai/chat`，`description=帮我写一篇讲清 Spring Boot 3 配置迁移的博客，读者是初级 Java 开发`
 → 日志里应出现 `🎯 意图: … → 目标Agent: blogAgent`，回答是 Markdown 成稿（含候选标题/摘要/标签）。
+
+端到端（推荐，直连）：`POST /ai/chat` 再加一个表单字段 `agent=blogAgent`
+→ 日志 `📌 指定 Agent 直连: blogAgent（跳过意图识别）`，本轮只花一次大模型调用。
+意图识别这条路在 2026-09-16 出过一次「路由模型自己把博客写了、整轮降级到 chatAgent」的事故，
+复盘与加固见 [TROUBLESHOOTING_INTENT_ROUTER_JSON.md](./TROUBLESHOOTING_INTENT_ROUTER_JSON.md)。
 
 ## 3. 排障速查（新增行）
 

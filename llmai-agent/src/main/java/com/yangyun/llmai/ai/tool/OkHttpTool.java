@@ -138,14 +138,14 @@ public class OkHttpTool {
                   "type": "string",
                   "description": "完整请求地址，例如 https://api.example.com/v1/articles"
                 },
-                "queryParams": {
-                  "type": "object",
-                  "description": "URL 查询参数，值可以是数字或字符串，例如 {\\"page\\":1,\\"size\\":10}",
-                  "additionalProperties": true
-                },
                 "headers": {
                   "type": "object",
                   "description": "请求头，例如 {\\"Accept\\":\\"application/json\\"}",
+                  "additionalProperties": true
+                },
+                "queryParams": {
+                  "type": "object",
+                  "description": "URL 查询参数，值可以是数字或字符串，例如 {\\"page\\":1,\\"size\\":10}",
                   "additionalProperties": true
                 }
               },
@@ -154,7 +154,7 @@ public class OkHttpTool {
             """,
             agents = {"systemAgent", "blogAgent"}
     )
-    public String httpGet(String url, Map<String, Object> queryParams, Map<String, Object> headers) {
+    public String httpGet(String url, Map<String, Object> headers, Map<String, Object> queryParams) {
         return send(TOOL_GET, "GET", url, queryParams, headers, null, null);
     }
 
@@ -178,13 +178,9 @@ public class OkHttpTool {
                   "description": "HTTP 方法（大小写不敏感）",
                   "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
                 },
-                "body": {
+                "headers": {
                   "type": "object",
-                  "description": "JSON 请求体（对象），与 formParams 互斥"
-                },
-                "formParams": {
-                  "type": "object",
-                  "description": "application/x-www-form-urlencoded 表单参数，与 body 互斥",
+                  "description": "请求头",
                   "additionalProperties": true
                 },
                 "queryParams": {
@@ -192,9 +188,13 @@ public class OkHttpTool {
                   "description": "URL 查询参数",
                   "additionalProperties": true
                 },
-                "headers": {
+                "body": {
                   "type": "object",
-                  "description": "请求头",
+                  "description": "JSON 请求体（对象），与 formParams 互斥"
+                },
+                "formParams": {
+                  "type": "object",
+                  "description": "application/x-www-form-urlencoded 表单参数，与 body 互斥",
                   "additionalProperties": true
                 }
               },
@@ -205,8 +205,8 @@ public class OkHttpTool {
             // 写操作的结果绝不能被缓存复用
             cacheable = false
     )
-    public String httpRequest(String url, String method, Object body, Map<String, Object> formParams,
-                              Map<String, Object> queryParams, Map<String, Object> headers) {
+    public String httpRequest(String url, String method, Map<String, Object> headers,
+                              Map<String, Object> queryParams, Object body, Map<String, Object> formParams) {
         return send(TOOL_REQUEST, method, url, queryParams, headers, body, formParams);
     }
 
@@ -214,6 +214,11 @@ public class OkHttpTool {
 
     /**
      * 两个 function 共用一条链路：校验入参 → 过安全闸门 → 逐跳重定向地发请求 → 把响应压成模型能读的文本。
+     *
+     * <p>形参顺序刻意与各自 schema 的属性顺序一一对应（url → method → headers → queryParams → body → formParams）。
+     * 反射装配按「参数名」从大模型回带的 JSON 里取值，顺序本身不影响正确性，
+     * 但 {@code headers / queryParams / formParams} 三个参数类型完全相同，
+     * 顺序对齐后读代码、核对模型回带内容都不用来回跳。</p>
      *
      * <p>本方法刻意不抛异常：所有失败都变成「前缀 + 原因 + 下一步」的文本回喂大模型，
      * 让它有机会把情况讲清楚，而不是收到一句「工具执行失败」。</p>

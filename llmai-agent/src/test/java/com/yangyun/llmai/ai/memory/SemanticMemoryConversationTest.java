@@ -274,6 +274,23 @@ class SemanticMemoryConversationTest {
     }
 
     /** 等异步补写线程跑完（线程池是守护线程，测试里轮询等待） */
+    @Test
+    @DisplayName("异步总结的输出预算取 llm.semantic-memory.summarizer-max-tokens（以前写死 512 会截断语义 JSON）")
+    void summarizerUsesConfiguredMaxTokens() throws Exception {
+        graph.semanticProps.setSummarizerMaxTokens(1234);
+        graph.http.script("{\"task\":\"写博客\",\"status\":\"已完成\",\"userIntent\":\"写博客\","
+                + "\"assistantSummary\":\"已交付\",\"summary\":\"用户要写博客，助手已交付\","
+                + "\"facts\":[],\"nextActions\":[],\"error\":null}");
+
+        graph.semanticSummarizer.summarize("s-budget", AGENT,
+                new com.yangyun.llmai.ai.client.model.ResolvedConfig(
+                        "http://stub", "sk-test", "stub-model", 0.1, 16384, true),
+                1, "帮我写一篇博客", "已交付初稿");
+
+        assertThat(graph.http.lastRequest().get("max_tokens").asInt()).isEqualTo(1234);
+        assertThat(graph.http.lastRequest().get("temperature").asDouble()).isZero();
+    }
+
     private void awaitNoPendingSummary() throws InterruptedException {
         for (int i = 0; i < 200; i++) {
             if (graph.semanticMemory.pendingSummaryTasks() == 0) {

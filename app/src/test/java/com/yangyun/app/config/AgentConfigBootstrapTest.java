@@ -35,6 +35,12 @@ class AgentConfigBootstrapTest {
     @Autowired
     private HttpToolProperties httpToolProperties;
 
+    @Autowired
+    private com.yangyun.llmai.ai.config.AgentConfigProperties configProperties;
+
+    @Autowired
+    private com.yangyun.llmai.ai.memory.SemanticMemoryProperties semanticMemoryProperties;
+
     @Test
     @DisplayName("blogAgent 由配置注册：人设、描述、工具、模型参数全部生效")
     void blogAgentRegisteredFromYml() {
@@ -71,6 +77,28 @@ class AgentConfigBootstrapTest {
         assertThat(write.isCacheable()).as("写操作绝不能复用上次结果").isFalse();
         assertThat(toolFactory.get("httpPostJson")).as("已合并进 httpRequest，不再单独占 prompt")
                 .isNull();
+    }
+
+    @Test
+    @DisplayName("llm.router 与 routerAgent 的键确实绑定上了（写错 key 时这里就会红）")
+    void routerConfigIsBound() {
+        var router = configProperties.getRouter();
+        assertThat(router.getMaxExamples()).as("llm.router.max-examples").isEqualTo(6);
+        assertThat(router.getMaxExamplesPerAgent()).as("llm.router.max-examples-per-agent").isEqualTo(1);
+        assertThat(router.isFormatRetry()).as("llm.router.format-retry").isTrue();
+
+        var routerAgent = configProperties.getAgents().get("routerAgent");
+        assertThat(routerAgent).isNotNull();
+        assertThat(routerAgent.getTemperature())
+                .as("分类任务不该用聊天的 0.5 温度")
+                .isEqualTo(0.1);
+        assertThat(routerAgent.getMaxTokens())
+                .as("额度小到写不下一整篇文章")
+                .isEqualTo(512);
+        assertThat(routerAgent.getMemoryEnabled()).isFalse();
+        assertThat(semanticMemoryProperties.getSummarizerMaxTokens())
+                .as("llm.semantic-memory.summarizer-max-tokens")
+                .isEqualTo(1500);
     }
 
     @Test

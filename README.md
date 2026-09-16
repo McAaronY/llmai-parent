@@ -39,6 +39,7 @@ llmai-parent/
 | [docs/llmai-skills.md](./docs/llmai-skills.md) | Skills（技能）模块：三层渐进式披露与配置 |
 | [docs/LLM_Memory.md](./docs/LLM_Memory.md) | 记忆系统（滑动窗口历史 + 语义记忆）设计 |
 | [docs/LLM_PROMPT_TOOL_CACHE_LOG.md](./docs/LLM_PROMPT_TOOL_CACHE_LOG.md) | 提示词瘦身 / functionCall 缓存 / 日志全量（含配置与排障速查） |
+| [docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md](./docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md) | **🆕 事故复盘：写博客没命中 blogAgent**（路由模型答题而不是分类 → 降级），含修复与预防清单 |
 | [docs/HTTP_TOOL_AND_BLOG_AGENT.md](./docs/HTTP_TOOL_AND_BLOG_AGENT.md) | **🆕 HTTP functionCall 安全加固** 与 **只靠配置新增 Agent（blogAgent 博客写作助手）** |
 | [docs/frontend/BLOG_AGENT_REQUIREMENT.md](./docs/frontend/BLOG_AGENT_REQUIREMENT.md) | **🆕 博客写作 Agent 前端开发需求**（渲染、续写、标题/摘要/标签提取） |
 | [docs/llmai-bot.md](./docs/llmai-bot.md) | llmai-bot 模块设计 |

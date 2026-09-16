@@ -28,7 +28,21 @@ Content-Type: multipart/form-data
 description = 用户诉求（推荐字段；旧字段 query 仍兼容）
 sessionId   = 上一轮响应里的 data.memorySessionId（首轮不传）
 file        = 可选，素材文件（文本/图片会被转成附件提交给模型）
+agent       = 可选，指定执行本次提问的 Agent；博客编辑器这类明确场景请固定传 blogAgent
 ```
+
+### 2.1.1 `agent` 参数（强烈建议博客场景传）
+
+| 传法 | 行为 |
+|---|---|
+| 不传 / 空串 | 走意图识别自动选 Agent（多一次大模型调用，且可能选错） |
+| `agent=blogAgent` | **跳过意图识别**，直接由博客写作 Agent 处理；本次问答只花一次大模型调用 |
+| `agent=不存在的名字` | 业务错误：HTTP 200 + `{"code":400,"message":"Agent 不存在: xxx，可用: [...]"}`，`data` 为 null |
+
+> 为什么必须有这个参数：2026-09-16 事故里，前端把 1.4K 字的写作模板当提问发出，
+> 意图识别模型直接替用户把文章写完（而不是输出路由 JSON），整轮降级到 `chatAgent`，
+> 博客人设全部丢失、还多烧 16.6 秒。场景已经明确就别让模型去猜。
+> 复盘见 [../TROUBLESHOOTING_INTENT_ROUTER_JSON.md](../TROUBLESHOOTING_INTENT_ROUTER_JSON.md)。
 
 博客场景建议的默认提问模板（前端「一键开始」按钮可直接填入，便于路由命中）：
 
@@ -93,9 +107,9 @@ file        = 可选，素材文件（文本/图片会被转成附件提交给�
 ## 4. 交互流程
 
 ```text
-[新建] 输入主题/粘贴素材 → POST /ai/chat（不带 sessionId）
+[新建] 输入主题/粘贴素材 → POST /ai/chat（带 agent=blogAgent，不带 sessionId）
       → 渲染 answer（候选标题 + 大纲/正文）→ 保存 memorySessionId
-[续写/改稿] 用户说「第 3 节展开、篇幅压到 1200 字」 → POST /ai/chat（带 sessionId=memorySessionId）
+[续写/改稿] 用户说「第 3 节展开、篇幅压到 1200 字」 → POST /ai/chat（带 agent=blogAgent + sessionId=memorySessionId）
 [定稿] 「复制到编辑器」取整段 answer；「存入博客草稿」走既有 POST /api/blogs（需登录，见博客接口文档）
 ```
 
@@ -104,9 +118,10 @@ file        = 可选，素材文件（文本/图片会被转成附件提交给�
 
 ## 5. 需要注意的后端行为
 
-1. **命中靠意图识别**：`blogAgent` 的 `desc` 是「博客写作助手，专门写博客/技术文章/公众号推文…」，
-   用户说「帮我写篇文章」「整理成博客」「润色这段」都会路由到它；说「查天气」不会。
-   若产品要求「必须进博客 Agent」，需要后端在 `/ai/chat` 增加显式指定 Agent 的参数（当前没有，见第 6 节）。
+1. **命中方式有两种**：传 `agent=blogAgent` 直连（推荐）；不传则靠意图识别，
+   `blogAgent` 的 `desc` 是「博客写作助手，专门写博客/技术文章/公众号推文…」，
+   「帮我写篇文章」「整理成博客」「润色这段」应路由到它，「查天气」不会。
+   不传参数时的历史事故与现在的兜底（催一次格式再降级）见复盘文档。
 2. **它会调用只读工具 `httpGet` 查资料**：日志里能看到 `🔧 [httpGet] GET https://…`。
    工具被安全策略拦下时（内网/黑名单），模型会把「没查到」如实讲出来，属正常表现。
 3. 博客 Agent 没有写数据的工具（`httpRequest` 不绑给它），不会替用户提交任何表单。
@@ -115,13 +130,15 @@ file        = 可选，素材文件（文本/图片会被转成附件提交给�
 
 | 需求 | 说明 |
 |---|---|
-| `POST /ai/chat` 支持 `agent=blogAgent` 强制指定 | 免去意图识别一跳，省 token、避免误路由 |
+| ~~`POST /ai/chat` 支持 `agent=blogAgent` 强制指定~~ | **已实现（2026-09-16）**，见 2.1.1 |
 | 返回结构化成稿 | 现在靠前端从 Markdown 里提取标题/摘要/标签；后端可让 blogAgent 直接返回 `{title, markdown, summary, tags}` |
 | 一键转草稿 | 后端提供「把本轮 answer 存为当前用户博客草稿」的接口，省一次前端拼接 |
 
 ## 7. 自测清单（前端联调）
 
-* [ ] 「帮我写一篇讲清 Java 21 虚拟线程的博客」→ `intents[0].targetAgent == "blogAgent"`，返回含候选标题与 `## ` 小标题
+* [ ] 传 `agent=blogAgent` → 日志出现 `📌 指定 Agent 直连: blogAgent（跳过意图识别）`，且本轮只有一次大模型请求
+* [ ] 不传 `agent`，只说「帮我写一篇讲清 Java 21 虚拟线程的博客」→ `intents[0].targetAgent == "blogAgent"`，返回含候选标题与 `## ` 小标题
+* [ ] 传一个不存在的 `agent=abc` → `code=400` 且 message 里带可用 Agent 清单
 * [ ] 追问「把第 2 节展开并给一段可运行代码」并带 `sessionId` → 内容延续，不重新问需求
 * [ ] 代码块有语言、能复制；`（待补充：…）` 有高亮
 * [ ] 上传一个 md 素材 + 一句「整理成博客」→ 正文基于素材，不编造数字
