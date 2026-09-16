@@ -122,6 +122,26 @@ public final class GeoCandidates {
             return String.join(" ", parts);
         }
 
+        /**
+         * 完整地点串：省 市 + 地名，给用户看的正式说法。
+         * 省与市即使写法相近也都要留（「吉林 吉林市」＝吉林省吉林市），只在地名与上级重名时不重复
+         * （珠海市 → 「广东 珠海市」，信宜 → 「广东 茂名市 信宜」）。
+         */
+        String fullLocation() {
+            List<String> parts = new ArrayList<>();
+            for (String upper : new String[]{admin1, admin2}) {
+                if (upper != null && !upper.isBlank()) {
+                    parts.add(upper.trim());
+                }
+            }
+            boolean nameAlreadyShown = parts.stream()
+                    .anyMatch(p -> compactRegion(p).equals(compactRegion(name)));
+            if (!nameAlreadyShown && name != null && !name.isBlank()) {
+                parts.add(name.trim());
+            }
+            return parts.isEmpty() ? name : String.join(" ", parts);
+        }
+
         /** 一行候选说明：珠海市（广东 珠海市｜地级市｜人口2207090） */
         String describe() {
             StringBuilder sb = new StringBuilder();
@@ -319,7 +339,8 @@ public final class GeoCandidates {
             sb.append("提示：").append(note).append('\n');
         }
         sb.append("本轮请这样处理（禁止用完全相同的参数重复调用本工具）：\n")
-                .append("1) 把上面的候选用中文列给用户（每个候选后面的 seq 值一并保留），请他回复编号；然后直接结束本轮回答。\n")
+                .append("1) 把上面的候选原样列给用户（每行的省市归属和 seq 都要保留，别只写地名），")
+                .append("请他回复编号，然后直接结束本轮回答。\n")
                 .append("2) 用户选定后，再调 queryWeather(city=\"").append(city)
                 .append("\", seq=用户选的那一行括号里的 seq)；seq 不会因为带了 admin1 或换个参数而改变。\n")
                 .append("用完全相同的参数重复调用只会得到同样的清单，属于无效操作。");
@@ -346,23 +367,29 @@ public final class GeoCandidates {
     }
 
     /**
-     * 确定城市后附加在天气结果前的一行，让大模型知道「按哪儿查的」，答用户可以顺带说明，说错了也能纠正。
+     * 确定城市后附在天气结果前的两行：先说清「查的是哪个具体地点」，再硬性要求模型把这个地点写进回答。
      *
-     * @param note 补充说明（例如「另有 9 个同名/近名地点未采用」），由调用方决定要不要给
+     * <p>为什么要单独写一行要求：日志里模型只回「**信宜今天天气**」，用户无从判断系统查的是不是他要的
+     * 那个信宜（事故 2 里它查成了江苏徐州新安）。工具知道完整归属（广东 茂名市），就必须让模型说出来。</p>
+     *
+     * @param userWrote 用户/模型传入的地名写法（{@code cityCn}，没有就用拼音），用于对比提醒
+     * @param note      补充说明（例如「另有 9 个同名/近名地点未采用」），可为 null
      */
-    public static String locatedText(Candidate c, String note) {
+    public static String locatedText(Candidate c, String userWrote, String note) {
         StringBuilder sb = new StringBuilder();
-        sb.append(LOCATED_FLAG).append(c.name());
-        if (!c.region().isEmpty()) {
-            sb.append('（').append(c.region()).append('｜').append(c.levelLabel());
-            if (c.population() > 0) {
-                sb.append("｜人口").append(c.population());
-            }
-            sb.append('）');
+        sb.append(LOCATED_FLAG).append(c.fullLocation()).append('（').append(c.levelLabel());
+        if (c.population() > 0) {
+            sb.append("｜人口").append(c.population());
         }
+        sb.append("）\n");
+        String wrote = userWrote == null || userWrote.isBlank() ? "用户写的地名" : userWrote.trim();
+        sb.append("【回答要求】回答开头必须写明完整地点「").append(c.fullLocation())
+                .append("」，不能只复述用户输入的「").append(wrote)
+                .append("」，否则用户无法确认查的是哪一处");
         if (note != null && !note.isBlank()) {
-            sb.append('（').append(note).append('）');
+            sb.append("；").append(note);
         }
+        sb.append("。若这不是用户要的地方，用户说一声就用 city+seq 或 city+admin1 重查，不要重复调用相同参数。");
         return sb.append('\n').toString();
     }
 

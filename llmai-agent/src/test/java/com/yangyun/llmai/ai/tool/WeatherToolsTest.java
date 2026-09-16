@@ -115,7 +115,8 @@ class WeatherToolsTest {
             String result = new WeatherTools(om).queryWeather("beijing", "北京", null, null);
 
             assertThat(result)
-                    .startsWith("【查询地点】北京市")
+                    .startsWith("【查询地点】北京 北京市（省会｜人口21000000）")
+                    .contains("【回答要求】回答开头必须写明完整地点「北京 北京市」")
                     .endsWith("{\"current\":{\"temperature_2m\":25}}");
         }
     }
@@ -131,7 +132,8 @@ class WeatherToolsTest {
             String result = new WeatherTools(om).queryWeather("zhuhai", "珠海", null, null);
 
             assertThat(result)
-                    .startsWith("【查询地点】珠海市（广东 珠海市｜地级市｜人口2207090）")
+                    .startsWith("【查询地点】广东 珠海市（地级市｜人口2207090）")
+                    .contains("【回答要求】回答开头必须写明完整地点「广东 珠海市」，不能只复述用户输入的「珠海」")
                     .contains("temperature_2m");
             assertThat(result).doesNotContain("哪一个是你需要的呢").doesNotContain(GeoCandidates.NEED_CHOICE_FLAG);
         }
@@ -147,7 +149,10 @@ class WeatherToolsTest {
 
             String result = new WeatherTools(om).queryWeather("xinyi", "信宜", null, null);
 
-            assertThat(result).startsWith("【查询地点】信宜（广东 茂名市")
+            assertThat(result)
+                    .startsWith("【查询地点】广东 茂名市 信宜（居民点｜人口98259）")
+                    .contains("【回答要求】回答开头必须写明完整地点「广东 茂名市 信宜」")
+                    .contains("不能只复述用户输入的「信宜」")
                     .endsWith("{\"current\":{\"temperature_2m\":29}}");
             // 绝对不能拿江苏新安的坐标去查
             tools.verify(() -> Tools.getWeatherApi(any(), eq("34.38424"), eq("118.34617")), never());
@@ -183,7 +188,11 @@ class WeatherToolsTest {
 
             String result = new WeatherTools(om).queryWeather("xinyi", null, 1, null);
 
-            assertThat(result).startsWith("【查询地点】新安").endsWith("{\"current\":{\"temperature_2m\":21}}");
+            assertThat(result)
+                    .startsWith("【查询地点】江苏 徐州市 新安（县城｜人口300511）")
+                    // 用户在清单里明确选了编号，就不再要求补 cityCn
+                    .doesNotContain("【请补全参数】")
+                    .endsWith("{\"current\":{\"temperature_2m\":21}}");
         }
     }
 
@@ -217,7 +226,7 @@ class WeatherToolsTest {
             String result = new WeatherTools(om).queryWeather("jilin", "吉林市", 1, null);
 
             assertThat(result)
-                    .startsWith("【查询地点】吉林市（吉林 吉林市")
+                    .startsWith("【查询地点】吉林 吉林市（地级市｜人口3950000）")
                     .endsWith("{\"current\":{\"temperature_2m\":28}}");
         }
     }
@@ -231,7 +240,7 @@ class WeatherToolsTest {
 
             String result = new WeatherTools(om).queryWeather("jilin", "吉林市", null, "广东省");
 
-            assertThat(result).startsWith("【查询地点】吉林市（广东 汕尾市");
+            assertThat(result).startsWith("【查询地点】广东 汕尾市 吉林市");
         }
     }
 

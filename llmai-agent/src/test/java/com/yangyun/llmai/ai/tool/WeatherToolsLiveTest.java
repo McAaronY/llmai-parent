@@ -34,7 +34,8 @@ class WeatherToolsLiveTest {
 
         System.out.println("LiveXinyi >>> " + result.substring(0, Math.min(220, result.length())));
         assertThat(result)
-                .startsWith(GeoCandidates.LOCATED_FLAG + "信宜（广东 茂名市")
+                .startsWith(GeoCandidates.LOCATED_FLAG + "广东 茂名市 信宜")
+                .contains("【回答要求】回答开头必须写明完整地点「广东 茂名市 信宜」")
                 .doesNotContain(GeoCandidates.NEED_CHOICE_FLAG)
                 .contains("\"current\"");
     }
@@ -46,7 +47,7 @@ class WeatherToolsLiveTest {
 
         System.out.println("LiveZhuhai >>> " + result.substring(0, Math.min(220, result.length())));
         assertThat(result)
-                .startsWith(GeoCandidates.LOCATED_FLAG + "珠海市（广东 珠海市")
+                .startsWith(GeoCandidates.LOCATED_FLAG + "广东 珠海市")
                 .doesNotContain(GeoCandidates.NEED_CHOICE_FLAG);
     }
 
@@ -57,7 +58,7 @@ class WeatherToolsLiveTest {
 
         System.out.println("LiveZhongshan >>> " + result.substring(0, Math.min(220, result.length())));
         assertThat(result)
-                .startsWith(GeoCandidates.LOCATED_FLAG + "中山（广东")
+                .startsWith(GeoCandidates.LOCATED_FLAG + "广东 中山市")
                 .doesNotContain(GeoCandidates.NEED_CHOICE_FLAG);
     }
 
@@ -79,7 +80,7 @@ class WeatherToolsLiveTest {
         String result = weatherTools.queryWeather("zhuhai", null, null, null);
 
         System.out.println("LiveZhuhaiNoCn >>> " + result.substring(0, Math.min(200, result.length())));
-        assertThat(result).startsWith(GeoCandidates.LOCATED_FLAG + "珠海市（广东 珠海市");
+        assertThat(result).startsWith(GeoCandidates.LOCATED_FLAG + "广东 珠海市");
     }
 
     @Test

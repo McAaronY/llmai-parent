@@ -57,7 +57,9 @@ public class WeatherTools {
                 + "本轮必须把候选清单（含每行括号里的 seq）列给用户、请他回复编号，然后结束回答，"
                 + "禁止用相同参数重复调用本工具（只会拿回同一份清单）；"
                 + "用户选定后调 queryWeather(city=同一个拼音, cityCn=同一个中文地名, seq=用户回复的那个编号) 即可拿到天气。"
-                + "返回值以「【查询地点】」开头时表示已自动锁定城市，回答时顺便说清是哪座城市。",
+                + "返回值以「【查询地点】」开头时表示已自动锁定城市：必须按返回值里的【回答要求】，"
+                + "在回答开头写明完整地点（省 市 + 地名，如「广东 茂名市 信宜」），"
+                + "不能只复述用户输入的写法，否则用户无法确认查的是哪一处。",
         schema = """
             {
               "type": "object",
@@ -120,7 +122,7 @@ public class WeatherTools {
         log.info("🌏 天气查询[{}|{}]锁定地点: {}（{}）候选 {} 条，seq={}, admin1={}",
                 keyword, cityCn, picked.describe(), picked.latitude() + "," + picked.longitude(),
                 ranked.size(), seq, admin1);
-        return GeoCandidates.locatedText(picked, outcome.note())
+        return GeoCandidates.locatedText(picked, cityCn != null ? cityCn : keyword, outcome.note())
                 + Tools.getWeatherApi(httpClient, picked.latitude(), picked.longitude());
     }
 

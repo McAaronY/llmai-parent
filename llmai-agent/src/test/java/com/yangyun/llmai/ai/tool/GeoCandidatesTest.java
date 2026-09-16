@@ -356,10 +356,31 @@ class GeoCandidatesTest {
         List<GeoCandidates.Candidate> ranked = GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海");
         GeoCandidates.Candidate picked = GeoCandidates.decide(ranked, null, null).picked();
 
-        assertThat(GeoCandidates.locatedText(picked, "注：随便一句"))
-                .startsWith("【查询地点】珠海市（广东 珠海市｜地级市｜人口2207090）")
+        String text = GeoCandidates.locatedText(picked, "珠海", "注：随便一句");
+
+        assertThat(text)
+                .startsWith("【查询地点】广东 珠海市（地级市｜人口2207090）\n")
+                .contains("【回答要求】回答开头必须写明完整地点「广东 珠海市」，不能只复述用户输入的「珠海」")
                 .contains("注：随便一句")
                 .endsWith("\n");
+    }
+
+    @Test
+    @DisplayName("完整地点串：省市都保留、地名与上级重名时不重复")
+    void fullLocationDedupesRepeats() {
+        assertThat(GeoCandidates.ranked(results(XINYI_RESULTS), "信宜").getFirst().fullLocation())
+                .isEqualTo("广东 茂名市 信宜");
+        assertThat(GeoCandidates.ranked(results(ZHUHAI_RESULTS), "珠海").getFirst().fullLocation())
+                .isEqualTo("广东 珠海市");
+        // 省与市即使只差一个「市」字也要都留着：吉林 吉林市 = 吉林省吉林市
+        assertThat(twoCities().getFirst().fullLocation()).isEqualTo("吉林 吉林市");
+        assertThat(GeoCandidates.ranked(results("""
+                [{"id":1,"name":"北京市","latitude":39.9,"longitude":116.4,
+                  "feature_code":"PPLA","population":21000000,"admin1":"北京","admin2":"北京市"}]
+                """), "北京").getFirst().fullLocation()).isEqualTo("北京 北京市");
+        // 归属信息全缺时至少还能显示地名本身
+        assertThat(GeoCandidates.ranked(array(city(7, "某地", null, null, "PPL", 0)), null)
+                .getFirst().fullLocation()).isEqualTo("某地");
     }
 
     @Test
