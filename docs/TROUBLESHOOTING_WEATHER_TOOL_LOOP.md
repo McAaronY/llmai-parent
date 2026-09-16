@@ -316,4 +316,6 @@ else { 催一次正文 → 仍空则降级 }
 4. **已修**：`cityCn` 漏传只退化成问编号 → 见 9.1 节（主动要求补参数）。
 5. 待确认：open-meteo 的中文地名质量一般（信宜市被标成 `PPL 居民点`、部分条目直接返回拉丁名），
    若要更准的判定，可考虑换成带行政级别字典的数据源（和风 `GeoArea` 已有 CityBean 可用）。
-6. 待确认：`llmai-agent/.../ai/dto/RouteList.java` 仍是无引用死代码，可择机删除。
+6. **已删除**（2026-09-16 08:50）：`llmai-agent/.../ai/dto/RouteList.java` 无引用死代码。
+   它是早期「意图识别返回包装对象」的遗留，现在 `IntentRouter.recognize` 直接返回 `List<RouteResult>`；
+   删除前已确认全仓（含测试、配置、文档、字符串引用）除自身外无任何引用，`RouteResult` 仍在用、保留。

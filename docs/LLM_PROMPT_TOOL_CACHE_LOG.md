@@ -214,4 +214,4 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
    建议挪到 `.env`（`.gitignore` 已排除 `.env`），代码里用 `${LLM_API_KEY}` 之类占位符读取。
 2. `app/src/main/resources/application-dev.yml`、`Tools.java` 等仍是未提交的本地改动，
    本次只提交了 Agent 提示词 / 缓存 / 日志 / 技能预算相关文件，避免把无关 WIP 与密钥带进仓库。
-3. `llmai-agent/.../ai/dto/RouteList.java` 已是无引用死代码，可择机删除。
+3. ~~`llmai-agent/.../ai/dto/RouteList.java` 已是无引用死代码~~ —— 已于 2026-09-16 删除。
