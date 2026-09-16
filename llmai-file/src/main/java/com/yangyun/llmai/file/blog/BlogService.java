@@ -1,6 +1,7 @@
 package com.yangyun.llmai.file.blog;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yangyun.llmai.common.db.entity.BlogCommentEntity;
@@ -190,6 +191,26 @@ public class BlogService {
             wrapper.and(w -> w.like(BlogEntity::getTitle, like).or().like(BlogEntity::getSummary, like));
         }
         IPage<BlogEntity> result = blogMapper.selectPage(p, wrapper);
+        
+        List<Long> blogIds = result.getRecords().stream()
+            .map(BlogEntity::getId)
+            .collect(Collectors.toList());
+      
+        if (!blogIds.isEmpty()) {
+            QueryWrapper<BlogCommentEntity> commentWrapper = new QueryWrapper<BlogCommentEntity>()
+                    .select("blog_id", "COUNT(*) AS comment_count")
+                    .in("blog_id", blogIds)
+                    .groupBy("blog_id");
+            List<Map<String, Object>> countList = blogCommentMapper.selectMaps(commentWrapper);
+            countList.forEach(i->{
+                result.getRecords().forEach(b->{
+                  Long  blogId = ((Number) i.get("blog_id")).longValue();
+                  if(b.getId()==blogId){
+                         b.setCommentCount(((Number) i.get("comment_count")).intValue());
+                  }
+                });
+            });
+        }
         return toPage(result, null);
     }
 
@@ -324,6 +345,7 @@ public class BlogService {
                         b.getSummary(),
                         b.getStatus(),
                         b.getViewCount(),
+                        b.getCommentCount(),
                         b.getTags(),
                         b.getCreatedAt(),
                         b.getUpdatedAt(),
