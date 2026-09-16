@@ -7,12 +7,12 @@
 | 2026-09-14 15:45:00 | 返工 LLM 模型供应商管理、验证文件上传上下文记忆、补写需求文档 | 待测试 | 1. provider 与 Agent 分离；2. providers 返回模型供应商列表；3. switch 支持 Agent 切换 provider；4. current 返回所有 Agent 当前使用的 provider；5. GET/POST /ai/chat 共用 sessionId 记忆链路；6. 新增 docs/AI_CHAT_FILE_UPLOAD_AND_LLM_PROVIDER_ADMIN_REQUIREMENT.md |
 | 2026-09-14 16:25:00 | 只保留 POST /ai/chat、修复 Swagger 文件选择框、生成前端开发文档 | 待测试 | 1. /ai/chat 不再支持 GET；2. POST multipart file 使用 binary schema；3. 新增接口注解测试；4. docs/FRONTEND_AI_CHAT_FILE_AND_LLM_ADMIN_GUIDE.md |
 | 2026-09-15 20:40:00 | Agent 提示词与日志/缓存四项优化 | 待测试 | 1. 意图识别提示词只保留 Agent 清单（不再塞 RAG/长描述/硬编码示例）；2. 大模型 functionCall 结果缓存（llm.tool-cache.*）；3. 日志不再截断，dev 必须全量（llm.log.max-payload-chars=0）；4. 技能（Skill）第 1 层提示词压到 1000 字符内（llm.skills.max-prompt-chars）；附：修复 WeatherToolsTest 因 getLotAndAtr 返回类型改 JsonNode 导致的既有失败 |
-| 2026-09-15 22:20:00 | 修复「查珠海天气被同一个工具调用空转 6 轮」 | 待测试 | 1. 新增 GeoCandidates：模糊地理编码候选排序/去重/显著件过滤，1 个显著候选直接锁定（珠海→广东珠海一次出天气）；2. queryWeather 增加 seq / admin1 消歧入参，多个同级同名时返回带编号清单并明确要求本轮问用户；3. LlmChatClient 增加「同工具+同参数」重复调用熔断，循环上限改可配（llm.tool.max-rounds / block-duplicate-calls）；4. 新增 GeoCandidatesTest(11) / WeatherToolsTest(9) / ToolLoopGuardFlowTest(6)，全量 mvn -o test BUILD SUCCESS；5. 新增 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md（现象/原因/方案/预防）并更新 docs/LLM_PROMPT_TOOL_CACHE_LOG.md |
-| 2026-09-15 23:25:00 | 天气地名歧义第 2、3 次返工：seq 编号语义 + 中文写法消歧 | 待测试 | 1. 编号统一成「候选表下标」并在每行原样打印 `（seq=N）`，修掉「用户选 1 结果查到江苏新安」的静默错城；2. 新增 `cityCn` 入参（照抄用户原文中文地名）做同名度分层，删除无效的 language=en 拉丁名校验（实测「新安」英文名也是 Xinyi）；3. `Tools.getWeatherApi` 去掉 hourly、新增 `llm.tool.max-result-chars`（默认 6000）单条结果长度闸门、`llm.tool.max-calls-per-tool`（默认 3）单工具次数上限；4. 不可收敛统一走 `degradeToAnswer`（返回可读文案，不再抛异常成「处理失败」），空正文先催一次；5. 测试 GeoCandidatesTest 17 / WeatherToolsTest 11 / ToolLoopGuardFlowTest 9 / WeatherToolsLiveTest 5（真连，`-Dllm.live=true`）；6. docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 重写为 3 次事故复盘 |
-| 2026-09-15 23:55:00 | 天气消歧追加两项硬约束（用户确认后开工） | 待测试 | 1. `cityCn` 漏传且只能靠人口/级别硬猜时，工具回 `【请补全参数】`（附候选与 seq），要求模型照抄用户原文重调一次；判据新增 `Outcome.confident`，珠海这类人口绝对优势仍一次锁定、不多烧一轮。2. `LlmChatClient` 分支顺序改为「工具优先」：模型同一条回答里既有正文又有 tool_calls 时不再静默丢弃工具调用，并打 `🔀` 日志。3. 测试：GeoCandidatesTest 20、WeatherToolsTest 13、ToolLoopGuardFlowTest 10（含正文+工具同轮用例）、WeatherToolsLiveTest 6（真连）；`mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例）。4. `WeatherHeFeng` 硬编码密钥按用户要求**不处理**。5. 复盘文档新增第 9/10 节 |
-| 2026-09-16 08:50:00 | 删除无引用死代码 RouteList.java | 待测试 | 1. 删除 `llmai-agent/.../ai/dto/RouteList.java`（早期「意图识别返回包装对象」遗留，现在 `IntentRouter.recognize` 直接返回 `List<RouteResult>`）；2. 删前全仓确认除自身外无任何引用（源码/测试/配置/文档/字符串），`RouteResult` 仍在用故保留；3. 同步 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 第 10 节、docs/LLM_PROMPT_TOOL_CACHE_LOG.md 遗留项；4. `mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例不变） |
-| 2026-09-16 08:55:00 | 用户要求关闭 8081 端口 | 已结束（待确认） | 只做查询未发信号：`lsof -nP -iTCP:8081` 已无监听、`pgrep -f com.yangyun.app.AppApplication` 与 `spring-boot:run` 均无残留 —— 那个 IDEA debug 实例（PID 37964，9/15 22:57 启动）在此之前已被结束（应为你在 IDEA 里 Stop 的）。端口当前空闲，可直接重启新代码。 |
-| 2026-09-16 09:20:00 | 天气回答必须写清「查的是哪个具体地点」 | 待测试 | 1. `GeoCandidates.locatedText` 改成两行：`【查询地点】广东 茂名市 信宜（…）` + `【回答要求】回答开头必须写明完整地点…不能只复述用户输入的「信宜」`；2. 新增 `Candidate.fullLocation()`（省、市都保留，地名与上级重名不重复：珠海市→广东 珠海市、吉林市→吉林 吉林市、北京→北京 北京市）；3. `queryWeather` description 与歧义清单同步要求带省市归属；4. 测试：GeoCandidatesTest 21、WeatherToolsTest 13、WeatherToolsLiveTest 6（真连，输出即「广东 茂名市 信宜」）、ToolLoopGuardFlowTest 10，`mvn -o test` BUILD SUCCESS（llmai-agent 225 例）；5. 已知边界：属强提示非硬校验，若仍漏写则在 LlmChatClient 加终答校验 |
+| 2026-09-15 22:20:00 | 修复「查珠海天气被同一个工具调用空转 6 轮」 | 已结束 | 1. 新增 GeoCandidates：模糊地理编码候选排序/去重/显著件过滤，1 个显著候选直接锁定（珠海→广东珠海一次出天气）；2. queryWeather 增加 seq / admin1 消歧入参，多个同级同名时返回带编号清单并明确要求本轮问用户；3. LlmChatClient 增加「同工具+同参数」重复调用熔断，循环上限改可配（llm.tool.max-rounds / block-duplicate-calls）；4. 新增 GeoCandidatesTest(11) / WeatherToolsTest(9) / ToolLoopGuardFlowTest(6)，全量 mvn -o test BUILD SUCCESS；5. 新增 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md（现象/原因/方案/预防）并更新 docs/LLM_PROMPT_TOOL_CACHE_LOG.md |
+| 2026-09-15 23:25:00 | 天气地名歧义第 2、3 次返工：seq 编号语义 + 中文写法消歧 | 已结束 | 1. 编号统一成「候选表下标」并在每行原样打印 `（seq=N）`，修掉「用户选 1 结果查到江苏新安」的静默错城；2. 新增 `cityCn` 入参（照抄用户原文中文地名）做同名度分层，删除无效的 language=en 拉丁名校验（实测「新安」英文名也是 Xinyi）；3. `Tools.getWeatherApi` 去掉 hourly、新增 `llm.tool.max-result-chars`（默认 6000）单条结果长度闸门、`llm.tool.max-calls-per-tool`（默认 3）单工具次数上限；4. 不可收敛统一走 `degradeToAnswer`（返回可读文案，不再抛异常成「处理失败」），空正文先催一次；5. 测试 GeoCandidatesTest 17 / WeatherToolsTest 11 / ToolLoopGuardFlowTest 9 / WeatherToolsLiveTest 5（真连，`-Dllm.live=true`）；6. docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 重写为 3 次事故复盘 |
+| 2026-09-15 23:55:00 | 天气消歧追加两项硬约束（用户确认后开工） | 已结束 | 1. `cityCn` 漏传且只能靠人口/级别硬猜时，工具回 `【请补全参数】`（附候选与 seq），要求模型照抄用户原文重调一次；判据新增 `Outcome.confident`，珠海这类人口绝对优势仍一次锁定、不多烧一轮。2. `LlmChatClient` 分支顺序改为「工具优先」：模型同一条回答里既有正文又有 tool_calls 时不再静默丢弃工具调用，并打 `🔀` 日志。3. 测试：GeoCandidatesTest 20、WeatherToolsTest 13、ToolLoopGuardFlowTest 10（含正文+工具同轮用例）、WeatherToolsLiveTest 6（真连）；`mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例）。4. `WeatherHeFeng` 硬编码密钥按用户要求**不处理**。5. 复盘文档新增第 9/10 节 |
+| 2026-09-16 08:50:00 | 删除无引用死代码 RouteList.java | 已结束 | 1. 删除 `llmai-agent/.../ai/dto/RouteList.java`（早期「意图识别返回包装对象」遗留，现在 `IntentRouter.recognize` 直接返回 `List<RouteResult>`）；2. 删前全仓确认除自身外无任何引用（源码/测试/配置/文档/字符串），`RouteResult` 仍在用故保留；3. 同步 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md 第 10 节、docs/LLM_PROMPT_TOOL_CACHE_LOG.md 遗留项；4. `mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 224 例不变） |
+| 2026-09-16 08:55:00 | 用户要求关闭 8081 端口 | 已结束 | 只做查询未发信号：`lsof -nP -iTCP:8081` 已无监听、`pgrep -f com.yangyun.app.AppApplication` 与 `spring-boot:run` 均无残留 —— 那个 IDEA debug 实例（PID 37964，9/15 22:57 启动）在此之前已被结束（应为你在 IDEA 里 Stop 的）。端口当前空闲，可直接重启新代码。 |
+| 2026-09-16 09:20:00 | 天气回答必须写清「查的是哪个具体地点」 | 已结束 | 1. `GeoCandidates.locatedText` 改成两行：`【查询地点】广东 茂名市 信宜（…）` + `【回答要求】回答开头必须写明完整地点…不能只复述用户输入的「信宜」`；2. 新增 `Candidate.fullLocation()`（省、市都保留，地名与上级重名不重复：珠海市→广东 珠海市、吉林市→吉林 吉林市、北京→北京 北京市）；3. `queryWeather` description 与歧义清单同步要求带省市归属；4. 测试：GeoCandidatesTest 21、WeatherToolsTest 13、WeatherToolsLiveTest 6（真连，输出即「广东 茂名市 信宜」）、ToolLoopGuardFlowTest 10，`mvn -o test` BUILD SUCCESS（llmai-agent 225 例）；5. 已知边界：属强提示非硬校验，若仍漏写则在 LlmChatClient 加终答校验 |
 
 ## 2026-09-15 四项优化：交付说明
 
@@ -118,3 +118,33 @@ llmai-bot 55、llmai-file 19、llmai-app 63。修复后：珠海 1 轮出天气�
   工具根本没被执行 → 断言 `toolInvocations=0` 才暴露；② `confident=false` 用例一开始选错分支
   （那条数据走的是「列候选」而不是「硬猜锁定」）。
 - 异常记录累计次数：本任务 3 次（事故 2、事故 3、23:55 自查的测试失误），均已修复，无遗留失败用例。
+
+## 2026-09-16 09:30 天气地名歧义任务链：收尾（用户确认结束）
+
+**状态**：用户回复「ok，这个任务到此结束」→ 本任务链 5 条全部置为「已结束」。
+
+**交付**（提交顺序）：`f8d38ca` 中文写法消歧 + 修 `seq` 静默查错城 → `6771725` 缺 `cityCn` 主动要参数 +
+工具调用优先于正文 → `5238607` 删 `RouteList` 死代码 → `d2e6183` 8081 端口核查 → `5c221ab` 回答写全完整地点。
+
+**最终效果（用户实测 09:12 日志 + 真连用例）**：`信宜的天气今天如何` → 1 次工具调用锁定
+「广东 茂名市 信宜」并出天气，全程 14.4 秒、2 次大模型请求、prompt 峰值 3061 token；
+同参数重复调用被 `🚫` 拦下（那次是模型在同一轮并发两条相同调用，属预期保护行为，不影响结果）。
+对比事故现场：6 次工具调用 / 5 轮 / 46 秒 / prompt 10363 token / 没给出天气。
+
+**回顾得失（自我改进项，后续同类任务照此执行）**
+
+1. 做得对：每次都拿真实日志与真实外部接口数据定位（curl 验证 `language=en` 才推翻了自己的方案）；
+   把每次失败都写成可执行的回归用例，尤其是保留一条真连测试防「打桩自证」。
+2. 做得差：**第一版修复引入了比原 bug 更糟的静默错误**（`seq` 两套编号口径 → 查错城），
+   根因是改数据契约时没有先写「跨调用一致性」的测试；且第一版只盯住「珠海」这一条样本，
+   没像用户要求的那样把「中山/信宜」等多条样本一起跑过就交付。
+3. 下次的硬性自查清单：① 改工具入参/返回契约 → 先补「两次调用结果一致」的用例；
+   ② 用 ≥3 条真实样本（含边界）验证再交付；③ 任何「静默选一个」的兜底都必须显式标注可信度，
+   不可信的宁可多问一次。
+
+**未结事项（不属于本任务，需新需求再开工）**
+
+1. 终答硬校验：工具给过 `【查询地点】X` 而模型终答不含 X 时自动重问一次（当前只是强提示）。
+2. 地名底表是否换成和风 `GeoArea`（open-meteo 中文地名质量一般）。
+3. 仓库无 git 远程（`origin` 无 URL），推送备份做不了 —— 需要你提供远程地址。
+4. `WeatherHeFeng` 硬编码密钥：已确认**不处理**。
