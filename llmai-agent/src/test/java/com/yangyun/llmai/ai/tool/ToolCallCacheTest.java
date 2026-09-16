@@ -154,6 +154,30 @@ class ToolCallCacheTest {
     }
 
     @Test
+    @DisplayName("工具自己声明 cacheable=false（有副作用的写操作）时永不缓存")
+    void toolOptedOutOfCacheIsNeverCached() {
+        ToolDefinition write = ToolDefinition.builder("httpRequest", "描述")
+                .cacheable(false).handler(args -> "结果").build();
+
+        assertThat(cache.cacheable(write)).isFalse();
+
+        props.setExcludeTools(List.of());
+        ToolDefinition readOnly = ToolDefinition.builder("httpGet", "描述")
+                .handler(args -> "结果").build();
+        assertThat(cache.cacheable(readOnly)).isTrue();
+    }
+
+    @Test
+    @DisplayName("exclude-result-prefixes 命中的结果不进缓存（超时/拦截结论不能固化）")
+    void configuredResultPrefixesAreNotCached() {
+        props.setExcludeResultPrefixes(List.of("【请求失败】", "【已拦截】"));
+
+        assertThat(cache.put(cache.keyOf("httpGet", "{\"url\":\"a\"}"), "【请求失败】网络超时")).isFalse();
+        assertThat(cache.put(cache.keyOf("httpGet", "{\"url\":\"b\"}"), "【已拦截】禁止访问内网")).isFalse();
+        assertThat(cache.put(cache.keyOf("httpGet", "{\"url\":\"c\"}"), "【HTTP 200】正文")).isTrue();
+    }
+
+    @Test
     @DisplayName("ttlSeconds<=0 表示不过期")
     void zeroTtlMeansNeverExpire() {
         props.setTtlSeconds(0);

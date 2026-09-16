@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 @Slf4j
-@EnableConfigurationProperties({SemanticMemoryProperties.class, ToolCacheProperties.class})
+@EnableConfigurationProperties({SemanticMemoryProperties.class, ToolCacheProperties.class, HttpToolProperties.class})
 public class AgentCoreConfig {
 
     /**

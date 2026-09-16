@@ -34,7 +34,6 @@ public class ToolCallCache {
 
     /** 失败结果的前缀：与 ToolFactory.invoke 里的错误文案保持一致，命中即不缓存 */
     private static final List<String> UNCACHABLE_PREFIXES = List.of("工具执行失败", "工具未注册");
-
     private final ToolCacheProperties props;
     /** 参数归一化用的 mapper：按 key 排序输出，保证等价参数生成同一个 key */
     private final ObjectMapper normalizer;
@@ -74,6 +73,7 @@ public class ToolCallCache {
      * 这个工具本次要不要走缓存。
      *
      * <p>不缓存的情况：总开关关闭、前端执行的工具（结果本来就要等前端回喂）、
+     * 工具自己声明了「不缓存」（{@code @AgentTool(cacheable=false)}，有副作用的写类工具）、
      * {@code exclude-tools} 命中的工具。</p>
      */
     public boolean cacheable(ToolDefinition definition) {
@@ -81,6 +81,9 @@ public class ToolCallCache {
             return false;
         }
         if (definition.executor() != ToolExecutor.BACKEND) {
+            return false;
+        }
+        if (!definition.isCacheable()) {
             return false;
         }
         return !excluded(definition.name());
@@ -146,6 +149,9 @@ public class ToolCallCache {
 
     /**
      * 写入缓存。失败文案、超长结果不入缓存（前者会把错误固化 5 分钟，后者会白占内存）。
+     *
+     * <p>「失败文案」的判定：框架级前缀（{@link #UNCACHABLE_PREFIXES}）+ 配置里的
+     * {@code exclude-result-prefixes}（工具自己的错误/拦截文案前缀）。</p>
      *
      * @return 是否真的写进去了
      */
@@ -215,6 +221,15 @@ public class ToolCallCache {
         for (String prefix : UNCACHABLE_PREFIXES) {
             if (result.startsWith(prefix)) {
                 return true;
+            }
+        }
+        List<String> configured = props.getExcludeResultPrefixes();
+        if (configured != null) {
+            for (String prefix : configured) {
+                if (prefix != null && !prefix.isBlank() && result.startsWith(prefix.trim())) {
+                    log.debug("♻️ 结果前缀 {} 命中 exclude-result-prefixes，不进缓存", prefix);
+                    return true;
+                }
             }
         }
         return props.getMaxValueChars() > 0 && result.length() > props.getMaxValueChars();

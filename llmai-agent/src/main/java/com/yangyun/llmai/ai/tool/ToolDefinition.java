@@ -14,12 +14,16 @@ public class ToolDefinition {
     private final boolean sync;
     /** 工具执行位置：BACKEND（默认）由后端 Java 反射调用，FRONTEND 透传给前端执行 */
     private final ToolExecutor executor;
+    /** 结果是否允许进 functionCall 缓存（有副作用的工具设 false） */
+    private final boolean cacheable;
 
-    private ToolDefinition(ToolMeta meta, ToolHandler handler, boolean sync, ToolExecutor executor) {
+    private ToolDefinition(ToolMeta meta, ToolHandler handler, boolean sync, ToolExecutor executor,
+                           boolean cacheable) {
         this.meta = meta;
         this.handler = handler;
         this.sync = sync;
         this.executor = executor == null ? ToolExecutor.BACKEND : executor;
+        this.cacheable = cacheable;
     }
 
     public static Builder builder(String name, String description) {
@@ -42,6 +46,11 @@ public class ToolDefinition {
         return executor;
     }
 
+    /** 结果能否进 functionCall 缓存 */
+    public boolean isCacheable() {
+        return cacheable;
+    }
+
     public String name() {
         return meta.funcName();
     }
@@ -53,6 +62,7 @@ public class ToolDefinition {
         private List<String> allowedAgents = List.of(); // 空 = 全局工具
         private boolean sync = false;
         private ToolExecutor executor = ToolExecutor.BACKEND;
+        private boolean cacheable = true;
         private ToolHandler handler;
 
         private Builder(String name, String description) {
@@ -110,13 +120,19 @@ public class ToolDefinition {
             return this;
         }
 
+        /** 结果是否允许进 functionCall 缓存（有副作用的工具传 false） */
+        public Builder cacheable(boolean cacheable) {
+            this.cacheable = cacheable;
+            return this;
+        }
+
         public ToolDefinition build() {
             if (handler == null && executor == ToolExecutor.BACKEND) {
                 throw new IllegalStateException("工具 " + name + " 缺少 handler");
             }
             return new ToolDefinition(
                     new ToolMeta(name, description, parametersSchema, allowedAgents, executor),
-                    handler, sync, executor);
+                    handler, sync, executor, cacheable);
         }
     }
 }

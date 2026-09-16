@@ -45,6 +45,7 @@ public class AgentToolAnnotationProcessor implements BeanPostProcessor {
                         .allowedAgents(Arrays.asList(annotation.agents()))
                         .sync(annotation.sync())
                         .executor(annotation.executor())
+                        .cacheable(annotation.cacheable())
                         .handler(toolFactory.reflectionHandler(bean, method))
                         .build());
                 log.info("注解扫描注册工具: {} -> {}.{}", annotation.name(), beanName, method.getName());

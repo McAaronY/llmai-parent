@@ -49,6 +49,17 @@ public class ToolCacheProperties {
      */
     private List<String> excludeTools = new ArrayList<>(List.of("ProcessSystem", "skill__*"));
 
+    /**
+     * 工具返回结果以这些前缀开头时不进缓存。
+     *
+     * <p>原因：错误结论不能固化。一次超时 / 一次安全拦截 / 一次参数报错，如果进了缓存，
+     * 接下来 TTL 分钟内同参数的调用都会拿到这句「失败」，接回好了模型也不会再试。
+     * 默认包含了 {@code OkHttpTool} 的失败与拦截文案前缀，
+     * 自定义工具可以用自己的错误前缀往这里追加。</p>
+     */
+    private List<String> excludeResultPrefixes = new ArrayList<>(List.of(
+            "【请求失败】", "【已拦截】", "【参数不合法】", "【工具未启用】"));
+
     /** 测试/手工装配用的「关闭缓存」配置 */
     public static ToolCacheProperties disabled() {
         ToolCacheProperties props = new ToolCacheProperties();
