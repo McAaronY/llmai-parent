@@ -21,8 +21,9 @@ public class AgentCoreConfig {
      * 函数（工具）工厂：注解扫描 + HTTP 动态注册统一收口，并带上 functionCall 结果缓存配置。
      */
     @Bean
-    public ToolFactory toolFactory(ObjectMapper objectMapper, ToolCacheProperties toolCacheProperties) {
-        return new ToolFactory(objectMapper, toolCacheProperties);
+    public ToolFactory toolFactory(ObjectMapper objectMapper, ToolCacheProperties toolCacheProperties,
+                                   AgentConfigProperties agentProperties) {
+        return new ToolFactory(objectMapper, toolCacheProperties, agentProperties.getTool());
     }
 
     /**

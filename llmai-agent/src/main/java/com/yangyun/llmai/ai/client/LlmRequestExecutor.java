@@ -56,13 +56,19 @@ public class LlmRequestExecutor {
         return chat(config, messages, List.of());
     }
 
-    /** 取出回复正文 */
+    /**
+     * 取出回复正文：content 为空时退回 reasoning_content，并清掉 &lt;/s&gt; 之类的控制 token。
+     * 统一走 {@link ModelText}，避免每个调用点各写一遍判空。
+     */
     public String content(ChatResponse resp) {
         if (resp == null || resp.choices() == null || resp.choices().isEmpty()) {
             throw new RuntimeException("LLM 返回为空");
         }
-        Object content = resp.choices().getFirst().message().content();
-        return content == null ? "" : content.toString();
+        String text = ModelText.content(resp);
+        if (text.isBlank() && "length".equalsIgnoreCase(resp.finishReasonOfFirstChoice())) {
+            log.warn("⚠️ 大模型回带 finish_reason=length 且正文为空：输出预算不够（思考内容也计入 completion）");
+        }
+        return text;
     }
 
     /** ChatResponse.Usage → TokenUsage（任一字段为 null 时不参与计算） */
@@ -90,27 +96,6 @@ public class LlmRequestExecutor {
      * 从大模型回复里抠出 JSON（容忍 ```json 代码块围栏、以及前后解释文字）。
      */
     public static String extractJson(String content) {
-        if (content == null) {
-            return "{}";
-        }
-        String text = content.trim();
-        int fence = text.indexOf("```");
-        if (fence >= 0) {
-            int start = text.indexOf('\n', fence);
-            int end = text.lastIndexOf("```");
-            if (start > 0 && end > start) {
-                text = text.substring(start + 1, end).trim();
-            }
-        }
-        int brace = text.indexOf('{');
-        int bracket = text.indexOf('[');
-        int from = brace >= 0 && (bracket < 0 || brace < bracket) ? brace : bracket;
-        if (from < 0) {
-            return text;
-        }
-        char open = text.charAt(from);
-        char close = open == '{' ? '}' : ']';
-        int to = text.lastIndexOf(close);
-        return to > from ? text.substring(from, to + 1) : text;
+        return ModelText.extractJson(content);
     }
 }

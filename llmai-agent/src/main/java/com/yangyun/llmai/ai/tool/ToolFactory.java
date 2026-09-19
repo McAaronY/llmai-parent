@@ -40,6 +40,8 @@ public class ToolFactory {
 
     /** functionCall 结果缓存（由 llm.tool-cache.* 控制） */
     private final ToolCallCache toolCache;
+    /** 工具循环配置（llm.tool.*）：这里只用「按前缀识别本轮结束/不可重试」 */
+    private final com.yangyun.llmai.ai.config.AgentConfigProperties.Tool toolProps;
 
     public ToolFactory(ObjectMapper objectMapper) {
         // 手工装配（测试、非 Spring 场景）默认不启用缓存，保持与引入缓存前一致的行为；
@@ -48,6 +50,12 @@ public class ToolFactory {
     }
 
     public ToolFactory(ObjectMapper objectMapper, ToolCacheProperties cacheProps) {
+        this(objectMapper, cacheProps, null);
+    }
+
+    public ToolFactory(ObjectMapper objectMapper, ToolCacheProperties cacheProps,
+                       com.yangyun.llmai.ai.config.AgentConfigProperties.Tool toolProps) {
+        this.toolProps = toolProps;
         this.objectMapper = objectMapper;
         this.toolCache = new ToolCallCache(cacheProps, objectMapper);
         this.executor = Executors.newFixedThreadPool(
@@ -158,6 +166,17 @@ public class ToolFactory {
      * @return 供大模型继续推理的结果文本（String 原样；POJO 序列化为 JSON）
      */
     public String invoke(String toolName, String argsJson) {
+        return invokeOutcome(toolName, argsJson).textOrEmpty();
+    }
+
+    /**
+     * 带语义的工具调用（推荐入口）：返回 {@link ToolOutcome}，能区分
+     * 「成功」/「可重试的失败」/「别再试了」。
+     *
+     * <p>规则：失败结果一律不进 functionCall 缓存（把错误固化 5 分钟是最坏的情况）；
+     * 工具抛异常统一转成可重试的失败，交由调用循环决定要不要继续。</p>
+     */
+    public ToolOutcome invokeOutcome(String toolName, String argsJson) {
         ToolDefinition def = toolPool.get(toolName);
         boolean useCache = toolCache.cacheable(def);
         String cacheKey = useCache ? toolCache.keyOf(toolName, argsJson) : null;
@@ -168,22 +187,62 @@ public class ToolFactory {
                         toolName, LlmHttpClient.abbreviate(argsJson, 200),
                         toolCache.stats().ttlSeconds(), cached.length(),
                         toolCache.remainingMillis(cacheKey) / 1000);
-                return cached;
+                return ToolOutcome.ok(cached);
             }
         }
         try {
             Object result = invokeRaw(toolName, argsJson);
-            String text = serializeResult(result);
+            ToolOutcome outcome = toOutcome(result);
+            if (outcome.error()) {
+                log.warn("⚠️ 工具 {} 回带失败结果{}: {}", toolName,
+                        outcome.terminate() ? "（不可重试，本轮将直接收尾回答）" : "",
+                        LlmHttpClient.abbreviate(outcome.textOrEmpty(), 200));
+                return outcome;
+            }
+            String text = outcome.textOrEmpty();
             if (useCache && toolCache.put(cacheKey, text)) {
                 log.info("🧰 [缓存写入] 工具 {}({}) 结果 {}字 已缓存",
                         toolName, LlmHttpClient.abbreviate(argsJson, 200), text.length());
             }
-            return text;
+            return outcome;
         } catch (Exception e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             log.error("❌ 工具执行异常: {}", toolName, cause);
-            return "工具执行失败: " + cause.getMessage();
+            return ToolOutcome.error("工具执行失败: " + cause.getMessage());
         }
+    }
+
+    /**
+     * 工具返回值归一化：已经是 {@link ToolOutcome} 就原样用；
+     * 其它（String / POJO）按老规则序列化成成功结果，再按 {@code llm.tool.*-result-prefixes}
+     * 把「本轮结束 / 不可重试」这类语义从文案前缀里认出来（给还没改造返回类型的老工具用）。
+     */
+    private ToolOutcome toOutcome(Object result) throws Exception {
+        if (result instanceof ToolOutcome outcome) {
+            return outcome;
+        }
+        return markByPrefix(ToolOutcome.ok(serializeResult(result)));
+    }
+
+    private ToolOutcome markByPrefix(ToolOutcome outcome) {
+        String text = outcome.textOrEmpty();
+        List<String> noRetry = toolProps == null ? List.of() : toolProps.getNoRetryResultPrefixes();
+        for (String prefix : nullSafe(noRetry)) {
+            if (!prefix.isBlank() && text.startsWith(prefix.trim())) {
+                return outcome.withFlags(true, true);
+            }
+        }
+        List<String> stop = toolProps == null ? List.of() : toolProps.getStopResultPrefixes();
+        for (String prefix : nullSafe(stop)) {
+            if (!prefix.isBlank() && text.startsWith(prefix.trim())) {
+                return outcome.withFlags(false, true);
+            }
+        }
+        return outcome;
+    }
+
+    private static List<String> nullSafe(List<String> list) {
+        return list == null ? List.of() : list;
     }
 
     /**
@@ -213,11 +272,21 @@ public class ToolFactory {
      */
     public List<String> invokeAll(List<ToolCall> toolCalls,
                                   List<com.yangyun.llmai.ai.dto.PendingToolCall> pendingCollector) {
+        return invokeAllOutcomes(toolCalls, pendingCollector).stream()
+                .map(ToolOutcome::textOrEmpty).toList();
+    }
+
+    /**
+     * 与 {@link #invokeAll} 相同，但把 {@link ToolOutcome} 一起交出来，
+     * 让工具循环能识别「全部失败且不可重试」从而提前收尾（见 LlmChatClient）。
+     */
+    public List<ToolOutcome> invokeAllOutcomes(List<ToolCall> toolCalls,
+                                               List<com.yangyun.llmai.ai.dto.PendingToolCall> pendingCollector) {
         if (toolCalls == null || toolCalls.isEmpty()) return List.of();
 
         // 先拆分同步/异步/前端
-        Map<Integer, CompletableFuture<String>> asyncFutures = new LinkedHashMap<>();
-        Map<Integer, String> results = new HashMap<>();
+        Map<Integer, CompletableFuture<ToolOutcome>> asyncFutures = new LinkedHashMap<>();
+        Map<Integer, ToolOutcome> results = new HashMap<>();
 
         for (int i = 0; i < toolCalls.size(); i++) {
             ToolCall call = toolCalls.get(i);
@@ -226,7 +295,8 @@ public class ToolFactory {
             // 未注册的工具：原样回退到 handler 路径上抛错，转成可读错误文本
             if (def == null) {
                 log.warn("⚠️ 大模型调用了未注册工具: {}", call.function().name());
-                results.put(i, "工具未注册: " + call.function().name());
+                results.put(i, ToolOutcome.terminal("工具未注册: " + call.function().name()
+                        + "。请不要再用这个名字调用工具，直接用已有信息回答用户。"));
                 continue;
             }
 
@@ -239,28 +309,28 @@ public class ToolFactory {
                     pendingCollector.add(new com.yangyun.llmai.ai.dto.PendingToolCall(
                             call.id(), call.function().name(), args));
                 }
-                results.put(i, "本工具由前端执行（id=" + call.id()
-                        + "），请等待前端回传结果后继续。");
+                results.put(i, ToolOutcome.ok("本工具由前端执行（id=" + call.id()
+                        + "），请等待前端回传结果后继续。"));
                 continue;
             }
 
             boolean sync = def.isSync();
             if (sync) {
-                results.put(i, invoke(call.function().name(), call.function().arguments()));
+                results.put(i, invokeOutcome(call.function().name(), call.function().arguments()));
                 log.info("🔧 [同步] 工具 {} 执行完成", call.function().name());
             } else {
                 log.info("🔧 [异步] 提交工具 {} 到线程池", call.function().name());
                 asyncFutures.put(i, CompletableFuture.supplyAsync(
-                        () -> invoke(call.function().name(), call.function().arguments()), executor));
+                        () -> invokeOutcome(call.function().name(), call.function().arguments()), executor));
             }
         }
 
         // 等待所有异步结果
         asyncFutures.forEach((idx, future) -> results.put(idx, future.join()));
 
-        List<String> ordered = new ArrayList<>(toolCalls.size());
+        List<ToolOutcome> ordered = new ArrayList<>(toolCalls.size());
         for (int i = 0; i < toolCalls.size(); i++) {
-            ordered.add(results.getOrDefault(i, "工具无返回"));
+            ordered.add(results.getOrDefault(i, ToolOutcome.error("工具无返回")));
         }
         return ordered;
     }

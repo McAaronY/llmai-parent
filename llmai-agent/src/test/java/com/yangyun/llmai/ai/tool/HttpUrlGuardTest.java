@@ -9,9 +9,10 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * SSRF 闸门测试：协议、域名黑白名单、内网地址。
+ * SSRF 闸门测试：协议、域名黑白名单、内网地址、解析失败。
  *
- * <p>这些用例都用 IP 字面量或先放行内网，避免测试依赖真实 DNS。</p>
+ * <p>用例都用 IP 字面量或先放行内网，避免测试依赖真实 DNS（唯一例外是 .invalid 域名，
+ * 它按定义不可能解析成功）。</p>
  */
 class HttpUrlGuardTest {
 
@@ -21,24 +22,41 @@ class HttpUrlGuardTest {
         return p;
     }
 
-    @Test
-    @DisplayName("回环、内网、链路本地地址默认全部拦住，并给出放开方式")
-    void blocksPrivateAddressesByDefault() {
-        HttpUrlGuard guard = new HttpUrlGuard(new HttpToolProperties());
+    private static String reason(HttpToolProperties props, String scheme, String host) {
+        return new HttpUrlGuard(props).check(scheme, host).reason();
+    }
 
-        assertThat(guard.check("http", "127.0.0.1")).contains("内网/回环");
-        assertThat(guard.check("http", "10.0.8.9")).contains("内网/回环");
-        assertThat(guard.check("http", "192.168.1.1")).contains("内网/回环");
-        assertThat(guard.check("http", "169.254.169.254")).contains("内网/回环");
-        assertThat(guard.check("http", "0.0.0.0")).contains("内网/回环");
-        assertThat(guard.check("http", "::1")).contains("内网/回环");
-        assertThat(guard.check("http", "127.0.0.1")).contains("allow-private-network");
+    private static HttpToolProperties denyPrivate() {
+        return new HttpToolProperties(); // allowPrivateNetwork 默认 false
+    }
+
+    @Test
+    @DisplayName("回环、内网、链路本地、任意地址默认全部拦住，并说明怎么放开")
+    void blocksPrivateAddressesByDefault() {
+        HttpToolProperties p = denyPrivate();
+
+        assertThat(reason(p, "http", "127.0.0.1")).contains("内网/回环").contains("allow-private-network");
+        assertThat(reason(p, "http", "10.0.8.9")).contains("内网/回环");
+        assertThat(reason(p, "http", "192.168.1.1")).contains("内网/回环");
+        assertThat(reason(p, "http", "169.254.169.254")).contains("内网/回环");
+        assertThat(reason(p, "http", "0.0.0.0")).contains("内网/回环");
+        assertThat(reason(p, "http", "::1")).contains("内网/回环");
+    }
+
+    @Test
+    @DisplayName("域名解析不了要单独成一类，且文案禁止模型绕路重试")
+    void unknownHostIsSeparateFromPrivateBlock() {
+        String why = reason(denyPrivate(), "http", "this-host-should-not-resolve.invalid");
+
+        assertThat(why).contains("解析不到地址").contains("核对网址");
+        assertThat(why).as("旧文案把解析失败写成「换一个公网地址」，模型真去绕了 9 轮")
+                .doesNotContain("换一个公网地址").doesNotContain("内网/回环");
     }
 
     @Test
     @DisplayName("allow-private-network=true 时直接放行（dev 调本机接口）")
     void allowsPrivateAddressesWhenConfigured() {
-        assertThat(new HttpUrlGuard(privateAllowed()).check("http", "127.0.0.1")).isNull();
+        assertThat(new HttpUrlGuard(privateAllowed()).check("http", "127.0.0.1").blocked()).isFalse();
     }
 
     @Test
@@ -47,7 +65,7 @@ class HttpUrlGuardTest {
         HttpToolProperties p = privateAllowed();
         p.setDenyHosts(List.of("169.254.169.254"));
 
-        assertThat(new HttpUrlGuard(p).check("http", "169.254.169.254")).contains("黑名单");
+        assertThat(new HttpUrlGuard(p).check("http", "169.254.169.254").reason()).contains("黑名单");
     }
 
     @Test
@@ -70,8 +88,8 @@ class HttpUrlGuardTest {
         p.setAllowHosts(List.of("api.example.com"));
         HttpUrlGuard guard = new HttpUrlGuard(p);
 
-        assertThat(guard.check("https", "api.example.com")).isNull();
-        assertThat(guard.check("https", "evil.com")).contains("白名单");
+        assertThat(guard.check("https", "api.example.com").blocked()).isFalse();
+        assertThat(guard.check("https", "evil.com").reason()).contains("白名单");
     }
 
     @Test
@@ -79,16 +97,29 @@ class HttpUrlGuardTest {
     void schemeMustBeAllowed() {
         HttpUrlGuard guard = new HttpUrlGuard(privateAllowed());
 
-        assertThat(guard.check("file", "localhost")).contains("协议");
-        assertThat(guard.check("", "localhost")).contains("协议");
-        assertThat(guard.check("HTTPS", "localhost")).isNull();
+        assertThat(guard.check("file", "localhost").reason()).contains("协议");
+        assertThat(guard.check("", "localhost").reason()).contains("协议");
+        assertThat(guard.check("HTTPS", "localhost").blocked()).isFalse();
+
+        HttpToolProperties httpsOnly = privateAllowed();
+        httpsOnly.setAllowedSchemes(List.of("https"));
+        assertThat(new HttpUrlGuard(httpsOnly).check("http", "localhost").reason()).contains("协议");
+    }
+
+    @Test
+    @DisplayName("拦截结论默认都是「不可重试」，只有放行才是 retryable=false 且未拦")
+    void blocksAreNotRetryable() {
+        HttpToolProperties p = denyPrivate();
+        HttpUrlGuard.Block block = new HttpUrlGuard(p).check("http", "127.0.0.1");
+
+        assertThat(block.blocked()).isTrue();
+        assertThat(block.retryable()).isFalse();
     }
 
     @Test
     @DisplayName("请求头黑名单用完全匹配（不受域名式前后缀规则影响）")
     void headerBlacklistIsExactMatch() {
-        assertThat(HttpUrlGuard.containsAny(List.of("content-length"), "Content-Length".toLowerCase()))
-                .isTrue();
+        assertThat(HttpUrlGuard.containsAny(List.of("content-length"), "content-length")).isTrue();
         assertThat(HttpUrlGuard.containsAny(List.of("content-length"), "x-content-length-ish")).isFalse();
     }
 
@@ -101,16 +132,5 @@ class HttpUrlGuardTest {
         assertThat(HttpUrlGuard.matchesAnyPrefix(text, "application/json")).isTrue();
         assertThat(HttpUrlGuard.matchesAnyPrefix(text, "image/png")).isFalse();
         assertThat(HttpUrlGuard.matchesAnyPrefix(text, "application/octet-stream")).isFalse();
-    }
-
-    /** 域名解析失败也必须拒绝（不能当成公网放行） */
-    @Test
-    @DisplayName("域名解析不了 = 不放行")
-    void unknownHostIsBlocked() {
-        HttpToolProperties p = new HttpToolProperties();
-        p.setAllowPrivateNetwork(false);
-        HttpUrlGuard guard = new HttpUrlGuard(p);
-
-        assertThat(guard.check("http", "this-host-should-not-resolve.invalid")).contains("解析失败");
     }
 }

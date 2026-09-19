@@ -233,6 +233,9 @@ class FullPipelineFlowTest {
         // chat 阶段无脚本可用 → 抛异常 → 服务层捕获
         var answer = g.conversationService.ask("在吗");
 
-        assertThat(answer.answer()).startsWith("处理失败");
+        // 新契约：不管底层什么异常，用户拿到的必须是一句人话，
+        // 不能是 "处理失败：timeout" / "处理失败：null" 这种把内部信息甩出来的文案
+        assertThat(answer.answer()).contains("这一轮没能完成回答").contains("换个问法");
+        assertThat(answer.answer()).doesNotContain("处理失败").doesNotContain("=null");
     }
 }

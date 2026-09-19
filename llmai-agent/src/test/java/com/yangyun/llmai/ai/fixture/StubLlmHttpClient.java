@@ -20,7 +20,7 @@ public class StubLlmHttpClient implements LlmHttpClient {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    /** 脚本队列：每次 post 弹出一个预设响应 JSON */
+    /** 脚本队列：每次 post 弹出一个预设响应 JSON；写 __THROW_TIMEOUT__ 表示这次请求抛超时 */
     private final Deque<String> scriptedResponses = new ArrayDeque<>();
 
     /** 捕获的请求体（JSON） */
@@ -46,13 +46,18 @@ public class StubLlmHttpClient implements LlmHttpClient {
         String json = objectMapper.writeValueAsString(body);
         capturedRequests.add(objectMapper.readTree(json));
 
+        String response = scriptedResponses.isEmpty() ? null : scriptedResponses.peek();
+        if ("__THROW_TIMEOUT__".equals(response)) {   // 脚本里写这个标记 = 本次请求模拟网络超时
+            scriptedResponses.poll();
+            throw new java.net.SocketTimeoutException("simulated read timeout");
+        }
         if (scriptedResponses.isEmpty()) {
             if (unexpectedCallHandler != null) {
                 unexpectedCallHandler.accept(capturedRequests.getLast());
             }
             throw new IllegalStateException("StubLlmHttpClient 没有更多脚本响应了, 请求: " + json);
         }
-        String response = scriptedResponses.poll();
+        scriptedResponses.poll();
         JsonNode node;
         try {
             node = objectMapper.readTree(response);

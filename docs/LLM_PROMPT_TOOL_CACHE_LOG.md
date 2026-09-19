@@ -14,6 +14,8 @@ llm:
     max-examples: 6             # few-shot 示例总条数上限（以前 2 条，一半 Agent 根本没示例）
     max-examples-per-agent: 1   # 每个 Agent 最多贡献几条示例
     format-retry: true          # 模型回了正文而不是 JSON 时，催一次格式再降级（见事故复盘）
+    include-tools: true         # 清单每行带上该 Agent 的工具名：判"谁能干什么"比看描述准
+    execute-multi-routes: false # false = 只执行置信度最高的一条路由
     example-query-max-chars: 30
     history-rounds: 3           # 路由历史最多回带几轮（与 memory-max-rounds 无关）
     history-query-max-chars: 40
@@ -37,11 +39,23 @@ llm:
   log:
     max-payload-chars: 0        # 0 = 不截断（dev 必须全量）；prod 建议 2000
 
+  http:                         # 调大模型的 HTTP 客户端超时（原来写死在代码里）
+    connect-timeout-seconds: 15
+    read-timeout-seconds: 120   # 现场出现过卡满 120s 后把「处理失败：timeout」甩给用户
+    write-timeout-seconds: 30
+
   tool:                         # 工具调用循环（functionCall loop）保护
     max-rounds: 8               # 一次提问里工具调用循环的最大轮次（原来写死在代码里）
     block-duplicate-calls: true # 同工具 + 同参数的重复调用不再执行，只回喂提示
     max-calls-per-tool: 3       # 一次提问里同一个工具最多调几次（含换参数的），0=不限制
     max-result-chars: 6000      # 单条工具结果回喂大模型前的长度闸门，0=不限制
+    stop-result-prefixes:       # 结果以此开头 = 成功但本轮必须结束（如让用户回编号选地点）
+      - 【需要用户选择】
+    no-retry-result-prefixes:   # 结果以此开头 = 失败且不许再试（同参数重发必然同一个错）
+      - 【已拦截】
+      - 【参数不合法】
+      - 【工具未启用】
+
 
   skills:
     max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/llmai-skills.md）

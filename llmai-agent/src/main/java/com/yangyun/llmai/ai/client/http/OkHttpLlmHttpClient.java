@@ -28,12 +28,24 @@ public class OkHttpLlmHttpClient implements LlmHttpClient {
     private final OkHttpClient client;
     private final ObjectMapper objectMapper;
 
+    /** 三个超时（秒）：connect / read / write，来自 {@code llm.http.*} */
+    private final long[] timeouts;
+
     public OkHttpLlmHttpClient(ObjectMapper objectMapper) {
+        this(objectMapper, 15, 120, 30);
+    }
+
+    public OkHttpLlmHttpClient(ObjectMapper objectMapper, int connectTimeoutSeconds,
+                               int readTimeoutSeconds, int writeTimeoutSeconds) {
         this.objectMapper = objectMapper;
+        this.timeouts = new long[]{
+                connectTimeoutSeconds > 0 ? connectTimeoutSeconds : 15,
+                readTimeoutSeconds > 0 ? readTimeoutSeconds : 120,
+                writeTimeoutSeconds > 0 ? writeTimeoutSeconds : 30};
         this.client = new OkHttpClient.Builder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .readTimeout(120, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
+                .connectTimeout(Duration.ofSeconds(timeouts[0]))
+                .readTimeout(timeouts[1], TimeUnit.SECONDS)
+                .writeTimeout(timeouts[2], TimeUnit.SECONDS)
                 .build();
     }
 

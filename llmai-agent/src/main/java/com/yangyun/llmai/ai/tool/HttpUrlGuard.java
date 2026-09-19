@@ -44,65 +44,90 @@ public class HttpUrlGuard {
      * 校验一个请求地址。
      *
      * @param request 待发出的请求（用它的 scheme/host 做判断）
-     * @return {@code null} 表示放行；否则返回给大模型看的拦截原因（不带 {@code 【已拦截】} 前缀）
+     * @return {@link #ALLOW} 表示放行；否则是拦截结论（原因 + 是否还值得重试）
      */
-    public String check(Request request) {
+    public Block check(Request request) {
         HttpUrl url = request.url();
         return check(url.scheme(), url.host());
     }
 
     /** 字符串版本，便于「重定向 Location 尚未拼成 Request」时复用同一套判断 */
-    public String check(String scheme, String host) {
+    public Block check(String scheme, String host) {
         if (scheme == null || scheme.isBlank()) {
-            return "缺少协议，只能用 " + joinLower(props.getAllowedSchemes()) + "。";
+            return Block.stopped("缺少协议，只能用 " + joinLower(props.getAllowedSchemes()) + "。");
         }
         String lowerScheme = scheme.toLowerCase(Locale.ROOT);
         if (!containsIgnoreCase(props.getAllowedSchemes(), lowerScheme)) {
-            return "协议 " + lowerScheme + ":// 不在允许列表里，只能用 "
-                    + joinLower(props.getAllowedSchemes()) + "。";
+            return Block.stopped("协议 " + lowerScheme + ":// 不在允许列表里，只能用 "
+                    + joinLower(props.getAllowedSchemes()) + "。");
         }
         if (host == null || host.isBlank()) {
-            return "地址里没有主机名。";
+            return Block.stopped("地址里没有主机名。");
         }
         String lowerHost = host.toLowerCase(Locale.ROOT);
 
         if (matchesAny(props.getDenyHosts(), lowerHost)) {
-            return "主机 " + lowerHost + " 在黑名单（llm.http-tool.deny-hosts）里。";
+            return Block.stopped("主机 " + lowerHost + " 在黑名单（llm.http-tool.deny-hosts）里，"
+                    + "这是运维明确禁止访问的地址，换域名重试也没有用。");
         }
         List<String> allow = props.getAllowHosts();
         if (allow != null && !allow.isEmpty() && !matchesAny(allow, lowerHost)) {
-            return "主机 " + lowerHost + " 不在白名单里，当前只允许访问 " + joinLower(allow) + "。";
+            return Block.stopped("主机 " + lowerHost + " 不在白名单里，当前只允许访问 "
+                    + joinLower(allow) + "。请改用白名单内的地址，或把情况告诉用户。");
         }
         if (props.isAllowPrivateNetwork()) {
-            return null;
+            return ALLOW;
         }
-        String privateAddr = findPrivateAddress(lowerHost);
-        if (privateAddr != null) {
-            return "主机 " + lowerHost + " 解析到内网/回环地址 " + privateAddr
+        Resolution resolution = resolve(lowerHost);
+        if (resolution.unknownHost()) {
+            // 单独一类：以前这里和「内网被拦」共用一句文案，模型照文案去换 bing/google/whois 绕了 9 轮
+            return Block.stopped("域名 " + lowerHost + " 解析不到地址（" + resolution.detail()
+                    + "）。这几乎肯定是网址写错了，不要改用搜索引擎、whois 或 DNS 查询站点绕路，"
+                    + "请直接请用户核对网址后重新提供。");
+        }
+        if (resolution.privateAddress() != null) {
+            return Block.stopped("主机 " + lowerHost + " 解析到内网/回环地址 " + resolution.privateAddress()
                     + "，本工具禁止访问（防 SSRF）。确实要访问本机接口时，"
-                    + "由运维把配置 llm.http-tool.allow-private-network 设为 true。";
+                    + "由运维把配置 llm.http-tool.allow-private-network 设为 true。");
         }
-        return null;
+        return ALLOW;
     }
 
-    // ==================== 内部 ====================
+    /** 拦截结论：原因（null=放行）+ 是否还值得重试 */
+    public record Block(String reason, boolean retryable) {
+        boolean blocked() {
+            return reason != null;
+        }
 
-    /** 返回第一个「内网味」的地址描述；全部是公网地址时返回 null */
-    private String findPrivateAddress(String host) {
+        static Block stopped(String reason) {
+            return new Block(reason, false);
+        }
+    }
+
+    private static final Block ALLOW = new Block(null, false);
+
+    /** DNS 解析结果：解析失败与「解析到内网」要分开处理，见 {@link #check(String, String)} */
+    private record Resolution(String privateAddress, boolean unknownHost, String detail) {
+    }
+
+    /** 解析域名：返回第一个「内网味」的地址；解析失败时 unknownHost=true */
+    private Resolution resolve(String host) {
         try {
             for (InetAddress addr : InetAddress.getAllByName(host)) {
                 if (addr.isLoopbackAddress() || addr.isAnyLocalAddress()
                         || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()
                         || addr.isMulticastAddress()) {
-                    return host + " → " + addr.getHostAddress();
+                    return new Resolution(host + " → " + addr.getHostAddress(), false, null);
                 }
             }
+            return new Resolution(null, false, null);
         } catch (UnknownHostException e) {
-            // 解析失败当作不放行：既防「解析到内网」，也顺手给模型一句能用的原因
-            return host + "（域名解析失败：" + e.getMessage() + "）";
+            return new Resolution(null, true,
+                    e.getMessage() == null ? "域名不存在" : e.getMessage());
         }
-        return null;
     }
+
+    // ==================== 内部 ====================
 
     /**
      * 域名模式匹配：{@code example.com} 命中 example.com 本身和它的所有子域名；

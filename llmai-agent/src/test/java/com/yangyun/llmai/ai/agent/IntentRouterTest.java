@@ -172,6 +172,42 @@ class IntentRouterTest {
     }
 
     @Test
+    @DisplayName("能力清单带上每个 Agent 的工具名（路由靠它判断谁能干什么）")
+    void agentListCarriesToolNames() throws Exception {
+        graph.registry.register(Agent.builder("webAgent")
+                .description("网页助手").tools(List.of("httpGet", "httpRequest")).build());
+        graph.http.script("[{\"intent\":\"chat\",\"confidence\":0.9,\"targetAgent\":\"chatAgent\"}]");
+
+        router.recognize("帮我写一篇博客");
+
+        String withTools = lastSystemPrompt();
+        assertThat(withTools).contains("- webAgent: 网页助手 [工具: httpGet,httpRequest]");
+        // 没有声明工具的 Agent 不会多出空尾巴
+        assertThat(withTools).contains("- newsAgent: 查询新闻资讯" + System.lineSeparator());
+
+        // 关掉开关后清单行里不再带工具名（工具很多的 Agent 可以省 prompt）
+        graph.props.getRouter().setIncludeTools(false);
+        graph.http.script("[{\"intent\":\"chat\",\"confidence\":0.9,\"targetAgent\":\"chatAgent\"}]");
+        router.recognize("帮我写一篇博客");
+        assertThat(lastSystemPrompt()).doesNotContain("- webAgent: 网页助手 [工具:");
+    }
+
+    @Test
+    @DisplayName("模型编出不存在的 toolHint：归成 none，不把假工具名透出去")
+    void inventedToolHintIsNormalized() {
+        graph.registry.register(Agent.builder("newsAgent2")
+                .description("新闻").tools(List.of("dayNews")).build());
+        graph.http.script(
+                "[{\"intent\":\"n\",\"confidence\":0.9,\"targetAgent\":\"newsAgent2\",\"toolHint\":\"fuyao-a-share__get_stock_quote\",\"message\":\"\"}]");
+
+        List<RouteResult> routes = router.recognize("看下新闻");
+
+        assertThat(routes).hasSize(1);
+        assertThat(routes.getFirst().targetAgent()).isEqualTo("newsAgent2");
+        assertThat(routes.getFirst().toolHint()).as("该 Agent 没有这个工具").isEqualTo("none");
+    }
+
+    @Test
     @DisplayName("模型编出清单里没有的 Agent：直接按默认路由处理，不多问一次")
     void unknownTargetAgentIsRejected() {
         graph.http.script(
@@ -313,8 +349,10 @@ class IntentRouterTest {
         router.recognize("你好");
 
         String prompt = lastSystemPrompt();
-        // 23 个 Agent，每个描述只留前 20 字 + 只有 1 条示例，整体仍然可控
-        assertThat(prompt).hasSizeLessThan(1600);
+        // 23 个 Agent，每个描述只留前 20 字 + 只有 1 条示例，整体仍然可控。
+        // 上限从 1600 放宽到 1900：清单多了 [工具: …] 一行依据、规则里多了「不许答题」的硬约束，
+        // 这两样正是治误路由与误降级的，多花的字比一次降级重问便宜。
+        assertThat(prompt).hasSizeLessThan(1900);
         assertThat(prompt)
                 .contains("- extraAgent0: 额外能力：")
                 .doesNotContain("尾部标记");   // 描述被截短，尾巴上的字不应该进 prompt

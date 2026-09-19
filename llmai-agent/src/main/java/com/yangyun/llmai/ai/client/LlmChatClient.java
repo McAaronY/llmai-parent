@@ -19,6 +19,7 @@ import com.yangyun.llmai.ai.skill.SkillService;
 import com.yangyun.llmai.ai.tool.ToolCall;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -264,7 +265,9 @@ public class LlmChatClient {
         int blankRetries = 0;
 
         for (int round = startRound; round < maxRounds; round++) {
-            ChatResponse resp = requestExecutor.chat(config, messages, llmTools);
+            ChatAttempt attempt = requestWithFallback(agent, config, messages, llmTools, round, false);
+            config = attempt.config();
+            ChatResponse resp = attempt.response();
             lastModel = config.model();
             totalUsage = totalUsage.add(LlmRequestExecutor.toUsage(resp.usage()));
             ChatMessage assistantMsg = resp.choices().getFirst().message();
@@ -281,7 +284,9 @@ public class LlmChatClient {
                             agent.getName(), round, assistantMsg.content().toString().trim().length());
                 }
                 messages.add(assistantMsg);
-                List<String> results = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls, callsPerTool, pending);
+                ToolRound toolRound = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls,
+                        callsPerTool, pending);
+                List<String> results = toolRound.results();
 
                 // 如果本轮有需前端执行的工具调用，调用循环必须在此刻停住：
                 //  前端还没回喂结果，不能再送下一轮 LLM。
@@ -314,6 +319,14 @@ public class LlmChatClient {
                             calls.get(i).function().arguments(), abbreviate(results.get(i)));
                     messages.add(new ChatMessage("tool", results.get(i), calls.get(i).id()));
                 }
+
+                // 本轮工具全部是「不可重试」的失败（域名不存在 / 被安全策略拦下 / 参数不合法 / 超次数拦截）：
+                // 继续问模型只会让它换个姿势再试一次（2026-09-16 那次绕了 9 轮），
+                // 所以这里直接掐掉工具循环，强制收尾成一段给用户看的回答。
+                if (toolRound.allTerminal()) {
+                    return wrapUpAfterTerminalTools(agent, turn, config, useMemory, lastModel,
+                            totalUsage, pending, messages);
+                }
                 continue;
             }
 
@@ -341,6 +354,80 @@ public class LlmChatClient {
         }
         return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
                 "工具调用达到最大轮次(" + maxRounds + ")仍未得到最终回答");
+    }
+
+    /** 一次模型请求（可能已经切到了备用模型） */
+    private record ChatAttempt(ResolvedConfig config, ChatResponse response) {
+    }
+
+    /**
+     * 发一次模型请求；失败时按 {@code llm.fallback-models} 换备用模型再试一次。
+     *
+     * <p>以前备用模型配置形同虚设（{@code ModelRouter.nextFallback} 没有任何调用点），
+     * 于是一次网络抖动就把「处理失败」直接甩到用户脸上。</p>
+     *
+     * @param noTools true = 不带 tools 发请求（收尾用，模型不可能再要求调用工具）
+     */
+    private ChatAttempt requestWithFallback(Agent agent, ResolvedConfig config, List<ChatMessage> messages,
+                                           List<Map<String, Object>> tools, int round,
+                                           boolean noTools) throws Exception {
+        try {
+            ChatResponse resp = noTools
+                    ? requestExecutor.chat(config, messages)
+                    : requestExecutor.chat(config, messages, tools);
+            return new ChatAttempt(config, resp);
+        } catch (Exception e) {
+            ResolvedConfig backup = modelRouter.nextFallback(config, e);
+            if (backup == null) {
+                throw e;
+            }
+            log.warn("⚠️ Agent[{}] 第 {} 轮 model={} 请求失败（{}），切备用模型 {} 重试一次",
+                    agent.getName(), round, config.model(), briefError(e), backup.model());
+            ChatResponse resp = noTools
+                    ? requestExecutor.chat(backup, messages)
+                    : requestExecutor.chat(backup, messages, tools);
+            return new ChatAttempt(backup, resp);
+        }
+    }
+
+    /**
+     * 本轮工具全部「不可重试」时的收尾：不带工具再问一次（模型没法再要求调工具），
+     * 让它把已知情况讲清楚；这一步也失败就走 {@link #degradeToAnswer}，绝不把异常甩给用户。
+     */
+    private LlmResult wrapUpAfterTerminalTools(Agent agent, Turn turn, ResolvedConfig config, boolean useMemory,
+                                              String lastModel, TokenUsage totalUsage,
+                                              List<PendingToolCall> pending,
+                                              List<ChatMessage> messages) throws Exception {
+        log.warn("🛑 Agent[{}] 本轮工具全部不可重试，停止工具循环，强制收尾给用户可读回答 (session={})",
+                agent.getName(), turn.sessionId());
+        messages.add(new ChatMessage("user",
+                "（系统提示）上面这些工具结果都明确表示「再试也不会有新信息」。"
+                        + "现在不要再要求调用任何工具，直接用已经拿到的信息回答用户："
+                        + "讲清楚哪一步没成功、原因是什么、用户可以提供什么信息或换个什么做法。用中文，简洁。"));
+        try {
+            ChatAttempt attempt = requestWithFallback(agent, config, messages, List.of(), maxToolRounds(), true);
+            totalUsage = totalUsage.add(LlmRequestExecutor.toUsage(attempt.response().usage()));
+            String content = ModelText.content(attempt.response());
+            if (content.isBlank()) {
+                return degradeToAnswer(agent, turn, attempt.config(), useMemory, attempt.config().model(),
+                        totalUsage, pending, messages, "工具全部不可重试，且收尾请求没回正文");
+            }
+            if (useMemory) {
+                content = saveMemory(agent, turn, attempt.config(), content);
+            }
+            return LlmResult.of(content, attempt.config().model(), totalUsage, pending);
+        } catch (Exception e) {
+            log.error("❌ Agent[{}] 收尾请求也失败了: {}", agent.getName(), briefError(e), e);
+            return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
+                    "工具不可重试，收尾请求也失败了（" + briefError(e) + "）");
+        }
+    }
+
+    /** 异常摘要：压成一行、最多 120 字，供日志与降级文案使用 */
+    private static String briefError(Exception e) {
+        String msg = e.getMessage();
+        String oneLine = msg == null ? "" : msg.replace('\r', ' ').replace('\n', ' ').trim();
+        return e.getClass().getSimpleName() + (oneLine.isEmpty() ? "" : ": " + preview(oneLine, 120));
     }
 
     /**
@@ -400,12 +487,12 @@ public class LlmChatClient {
      * 第二次起不再执行工具，直接把拦截提示回喂给大模型，让它要么结束本轮去问用户，
      * 要么换参数。</p>
      *
-     * @return 与 toolCalls 一一对应的结果文本（重复项为拦截提示）
+     * @return 与 toolCalls 一一对应的结果，外加「本轮是否全部不可重试」
      */
-    private List<String> invokeToolRound(Agent agent, List<ToolCall> toolCalls,
-                                         Set<String> executedCalls, Map<String, Integer> callsPerTool,
-                                         List<PendingToolCall> pending) {
-        List<String> results = new ArrayList<>(toolCalls.size());
+    private ToolRound invokeToolRound(Agent agent, List<ToolCall> toolCalls,
+                                      Set<String> executedCalls, Map<String, Integer> callsPerTool,
+                                      List<PendingToolCall> pending) {
+        List<ToolOutcome> results = new ArrayList<>(toolCalls.size());
         List<ToolCall> fresh = new ArrayList<>();
         List<Integer> freshAt = new ArrayList<>();
         int budget = maxCallsPerTool();
@@ -418,9 +505,10 @@ public class LlmChatClient {
             boolean frontend = toolName != null && isFrontendTool(toolName);
             int used = callsPerTool.getOrDefault(toolName, 0);
             if (!frontend && budget > 0 && used >= budget) {
-                results.add("⚠️ 一次提问里 " + toolName + " 已经调了 " + used + " 次，本次不再执行。"
+                // 超预算 = 再试也不会有新信息，标成不可重试，让上层直接收尾回答
+                results.add(ToolOutcome.terminal("⚠️ 一次提问里 " + toolName + " 已经调了 " + used + " 次，本次不再执行。"
                         + "请直接用已有结果回答用户；信息不够就把已查到的内容和需要用户补充的问题一起说出来，"
-                        + "不要继续试新参数。");
+                        + "不要继续试新参数。"));
                 log.warn("🚫 Agent[{}] 工具 {} 调用次数达上限({})，本次不再执行 (args={})",
                         agent.getName(), toolName, budget, call.function().arguments());
                 continue;
@@ -438,17 +526,31 @@ public class LlmChatClient {
         }
 
         if (!fresh.isEmpty()) {
-            List<String> invoked = toolFactory.invokeAll(fresh, pending);
+            List<ToolOutcome> invoked = toolFactory.invokeAllOutcomes(fresh, pending);
             for (int i = 0; i < freshAt.size(); i++) {
-                results.set(freshAt.get(i), capResult(invoked.get(i)));
+                results.set(freshAt.get(i), invoked.get(i).withText(capResult(invoked.get(i).textOrEmpty())));
             }
         }
-        for (int i = 0; i < results.size(); i++) {
-            if (results.get(i) == null) {
-                results.set(i, "工具无返回");
-            }
+        List<String> texts = new ArrayList<>(results.size());
+        boolean allTerminal = !results.isEmpty();
+        for (ToolOutcome outcome : results) {
+            ToolOutcome used = outcome == null ? ToolOutcome.error("工具无返回") : outcome;
+            texts.add(used.textOrEmpty());
+            allTerminal &= used.terminate();
         }
-        return results;
+        if (allTerminal) {
+            log.warn("🛑 Agent[{}] 本轮 {} 个工具结果全部不可重试，准备直接收尾回答", agent.getName(), texts.size());
+        }
+        return new ToolRound(texts, allTerminal);
+    }
+
+    /**
+     * 一轮工具调用的结果：回喂文本 + 「本轮是否所有结果都不可重试」。
+     *
+     * <p>全部 terminate 才掐循环（照搬 pi agent 的批内规则 shouldTerminateToolBatch）：
+     * 一批里只要有一个工具拿到了数据，就还有继续推理的价值。</p>
+     */
+    private record ToolRound(List<String> results, boolean allTerminal) {
     }
 
     /** 从已有消息里重建「执行过的工具调用签名」（前端回喂恢复重入时也能延续拦截） */
@@ -534,12 +636,13 @@ public class LlmChatClient {
     }
 
     /** 拦截提示：告诉大模型「再调一次也不会有新结果」，并给出正确的下一步 */
-    private static String duplicateHint(ToolCall call) {
-        return "⚠️ 你已经用完全相同的参数调用过 " + call.function().name()
+    private static ToolOutcome duplicateHint(ToolCall call) {
+        // 重复调用 = 再试也不会有新信息，标成不可重试
+        return ToolOutcome.terminal("⚠️ 你已经用完全相同的参数调用过 " + call.function().name()
                 + "，重复调用不会得到新结果。请二选一："
                 + "①如果上次结果以【需要用户选择】开头，请把那些候选用中文列给用户、请他回复编号，然后直接结束本轮回答；"
                 + "②如果上次结果已经够用（如以【查询地点】开头），请据此回答用户；"
-                + "③确实要换地点，请改参数（如换 city 拼写、带上 seq 或 admin1）后再调用。";
+                + "③确实要换地点，请改参数（如换 city 拼写、带上 seq 或 admin1）后再调用。");
     }
 
     /**

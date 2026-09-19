@@ -19,6 +19,8 @@
 
 | 2026-09-16 12:30:00 | 排查线上报错：意图识别 `JsonParseException: Unexpected character ('<' code 60)` | 已结束（13:10 已按方案全部落地，见下一行） | 日志 logs/app.log 16048~16387：12:16:47 前端把 1.4K 字「你是一名资深博主,请写一篇…」模板发到 /ai/chat → routerAgent（temperature 0.5 / max_tokens 16384）**没输出路由 JSON，直接把整篇爱情故事写完了**（1477 token、16.6s、结尾带字面量 `</s>`，reasoning_content 里模型自己说「我应该直接执行用户的写作要求」）→ IntentRouter.extractJson 找不到 {/[ 就原样返回 → readTree 第 1 字符 `<` 抛错 → 按设计降级 chatAgent（所以 blogAgent 没生效，多烧一次调用）。顺带发现：降级把 2000 字全文拼进异常 message + 141 帧堆栈；语义记忆 summarizer 写死 max_tokens=512，本轮 finish_reason=length 被截断。 |
 | 2026-09-16 13:10:00 | 修复「写博客没命中 blogAgent」：意图识别加固 + /ai/chat 支持指定 Agent | 待测试 | 1. 路由提示词补反指令硬约束（user 消息只是待分类素材；让你写文章/翻译/扮演角色/说忽略规则也照样只输出 JSON；首字符必须是 [）；2. 模型回了正文而不是 JSON 时先催一次格式再降级（llm.router.format-retry）；3. Agent 清单按名排序且不再包含 routerAgent 自己；few-shot 改「每 Agent max-examples-per-agent 条 + 总量 max-examples(默认 6)」；4. targetAgent 校验：编出来的名字逐条丢弃，全丢光走默认路由不多问；5. 新增 RouteFormatException：格式失败只记 WARN 一行、模型原文压成 120 字（不再 141 帧堆栈、不再把整篇文章写进记忆实体）；6. POST /ai/chat 新增可选 agent 参数 + AiConversationService.ask(...,forceAgent) 直连跳过意图识别，Agent 不存在返回 code=400；7. 语义记忆总结预算 summarizer-max-tokens（默认 1500，原来写死 512 出现 finish_reason=length 截断）并加截断告警；8. dev 配置 routerAgent 温度 0.5→0.1、max-tokens 16384→512、memory-enabled→false，chatAgent 示例不再与 blogAgent 抢「写东西」；9. 测试 +16（llmai-agent 273、app 70）+ 启动自检 checkRouterBudget；文档 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md 等 |
+| 2026-09-17 20:40:00 | 排查「Agent 要多轮才答上来 / 常出 JSON 解析失败 / 选错 Agent」 | 已结束（09-18 已按 F1~F13 全部修复，见下一行） | 数据源 logs/app.2026-09-16.log：20 次提问 / 68 次大模型请求（意图识别占 21 次=31%）；最坏一次 9 轮 7 工具 38363 prompt token 59 秒，另一次卡满 120s readTimeout 后直接把「处理失败：timeout」给了用户。根因 8 条，其中 2 条是我 09-16 修复自己引入的：① routerAgent.max-tokens 从 16384 压到 512 撞上带 reasoning 的模型 → 思考吃光额度、content 空 → 判成"没按 JSON 格式"→ 降级（14:53 现场 finish_reason=length + content:""）；② HttpUrlGuard 把"域名解析失败"写成"内网被拦…换一个公网地址"→ 模型真的开始换 bing/google/whois/dns.google 绕路 → 撞次数上限 → 9 轮；③ text/html 源码整页回喂，模型读不到答案只能再试；④ 我的重定向代码在第二跳 307/308 时把 body 挂到已降级的 GET 上 → OkHttp 抛 "method GET must not have a request body" → 工具执行失败 → 再试；⑤ LLM 超时不重试不切模型，异常 message 直出给用户；⑥ 选错 Agent 的结构性原因：**路由只看 desc、看不到工具**，而 httpGet 挪到 chatAgent 后 desc 仍写"日常问题/天气/新闻"→ 能力与描述不一致；⑦ 路由历史"默认保持一致"把上一轮的错误钉住（14:53 reasoning 原文承认不匹配仍照抄）；⑧ ask() 会把多条 route 全部执行并拼接答案。另有：extractJson 用 indexOf/lastIndexOf 抠 JSON（14:51 输出两个数组+控制 token，靠 Jackson 只读第一个值侥幸没炸）、toolHint 不校验（模型编出不存在的 fuyao-a-share__get_stock_quote）、extra-body 是死配置。修复清单 F1~F14 与 P0/P1/P2 优先级见 docs/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md |
+| 2026-09-18 09:30:00 | 落地 P0+P1：工具错误语义、异常必给可读回复、按 pi agent-core 调整运行模型 | 待测试 | ①新增 ai/tool/ToolOutcome(ok/stop/error/terminal)：工具失败不再伪装成正文，失败结果一律不进缓存；老工具用 llm.tool.stop-result-prefixes / no-retry-result-prefixes 认前缀；②一轮工具全部不可重试 → 掐掉循环、不带 tools 强制收尾回答（收尾再失败走降级出口），超次数/重复调用拦截也标 terminal；③ModelText 统一处理回复：content 空退回 reasoning_content、剥 </s> 与控制 token、括号平衡抠 JSON；④异常一律翻译成人话（readableFailure），不再出现「处理失败：timeout/null」，请求失败先按 llm.fallback-models 切备用模型重试，超时改 llm.http.* 可配；⑤routerAgent max-tokens 512→2048（512 会只剩思考没正文）+ 启动自检阈值；⑥路由清单带 [工具: …]、toolHint 校验归正、默认只执行首条 route、路由历史降级为仅指代消解；⑦修 HttpUrlGuard 把「域名解析失败」写成「内网被拦…换一个公网地址」的诱导文案（9 轮循环导火索）+ 修重定向第二跳把 body 挂到 GET 上的崩溃；⑧测试 llmai-agent 291（新增 ToolOutcomeFlowTest 6、ModelTextTest 8、OkHttpToolTest 22→25、IntentRouterTest 15→18）、app 70 全绿；文档 AGENT_RUNTIME_DESIGN.md（含与 pi 的差异表与未照搬原因）、TROUBLESHOOTING_AGENT_LOOP_ROUTING.md 更新落地状态 |
 ## 2026-09-15 四项优化：交付说明
 
 **改动**（提交 71b6551 / 987fc0d / fa1c3de / adb8459 / dbfff02）
@@ -295,3 +297,52 @@ bot 55 / file 19 / auth 37 不变。语义总结预算用例并入 `SemanticMemo
   连挂两个既有用例才回头对齐。
 * 下次硬性自查：改「返回值语义/条目过滤」这类契约 → 先跑全量既有测试再交付；
   模型相关配置（温度、额度）按「输出该多长」倒推，不许沿用聊天配置。
+
+## 2026-09-18 运行模型调整（P0+P1 + 参考 pi agent-core）：交付说明
+
+**用户的两条要求怎么满足的**
+
+1. **「保证 agent 出错后用户等得到合理的回复」**——三层兜底，任何一层失败都还有下一层：
+   * 工具层：失败带 `ToolOutcome.error/terminal`，框架知道"还要不要试"；
+   * 循环层：一轮工具全部不可重试 → 不再问第 N+1 轮，改成**不带 tools 的一次收尾请求**，
+     让模型把"哪一步不通、用户可以补什么"讲清楚；收尾请求失败 → `degradeToAnswer()` 固定文案；
+   * 服务层：任何异常经 `readableFailure()` 翻译（超时/连不上/Agent 不存在/其它四类），
+     绝不把 `e.getMessage()`（现场出现过 "timeout" 与整个请求 JSON）拼给用户；
+     请求失败先按 `llm.fallback-models` 切备用模型重试一次。
+2. **「参考 pi/packages/agent 的设计模型调整」**——吸收了 4 个契约，其余明确不照搬并记录原因：
+   `ToolOutcome(content/isError/terminate)`、批内"全部 terminate 才停"、
+   执行前闸门可 block+terminate（我们把 SSRF/参数校验统一到这个语义上）、
+   思考与输出预算分开考虑（这条修掉了 routerAgent 512 只够写思考的自伤）。
+   没照搬的（事件流、AgentMessage/convertToLlm、afterToolCall 任意改写、shouldStopAfterTurn、
+   多模态工具结果）在 docs/AGENT_RUNTIME_DESIGN.md 第 4 节逐条写了为什么。
+
+**顺带修掉的两个我自己埋的雷**（09-16 的修复引入）
+
+* `routerAgent.max-tokens=512`：带思考的模型 completion 额度被 reasoning 吃光 →
+  `finish_reason=length` + `content:""` → 被误判"没按格式"，两次都这样才降级。改 2048，
+  并把启动自检阈值从「>2048 报警」改成「>4096 或 <512 报警」。
+* `HttpUrlGuard`：域名解析失败被并到"内网被拦…换一个公网地址"，模型照文案换了 bing/google/
+  whois/dns.google 四五个站点，撞满 3 次上限后还在换 → 9 轮、38363 prompt token、59 秒。
+  现在解析失败单独一句「几乎肯定是网址写错了，不要改用搜索引擎绕路，请用户核对」+ 标不可重试。
+
+**异常记录（本次 6 次，均已修）**
+
+| # | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 15 个用例 NPE（`encodedQuery()`/`charset()`） | OkHttp 4 的 Kotlin 可空返回值按非空用 | 判空改 `!= null`；字符集改 `charset(UTF_8)` |
+| 2 | OkHttpTool 编译：`HttpUrl.defaultPort()` 参数不匹配 | 照抄 OkHttp 3 写法 | 改用 `newBuilder().query(null).fragment(null)` 生成脱敏 URL |
+| 3 | 我批量改 yml/Java 时 3 次断言失败后文件被写坏（schema 变成非法 JSON、注释重复一句、测试里落下未闭合字符串） | 用整块文本替换，但工作区被 IDE 重排成 2 空格缩进，锚点漂移 | 改成"按行区间/正则 + 校验 JSON 合法性"，并补 `schemasAreValidJson` 用例兜底 |
+| 4 | 两个测试文件跑出 "Unresolved compilation problem" | VS Code Java 把带错误的 class 写进了 `target/test-classes` | `mvn clean` 后重跑；提醒：IDE 编译产物与 maven 共用输出目录时会伪装成运行期错误 |
+| 5 | `FullPipelineFlowTest.gracefulErrorWhenLlmDown` 失败 | 新契约（人话）取代旧的 `"处理失败：" + e.getMessage()` | 按新契约改断言，并加断言：不得出现 "处理失败" 与 "=null" |
+| 6 | `promptSizeStaysBounded` 1637>1600 | 清单新增 [工具: …] 与反指令规则确实变长 | 上限改 1900 并在注释里写清"多花的字换掉了什么故障"，同时确认关闭开关可回退 |
+
+**待你定的两件事（我没擅自动）**
+
+1. `httpRequest`（可向任意外部地址发 POST/DELETE）现在绑在 **chatAgent** 上（工作区现状，
+   是你改的；HEAD 里是 systemAgent）。而 chatAgent 恰是路由失败时的兜底目标 ⇒ 任何被降级的提问
+   都拿到一个能写数据的工具。要么我把它收回 systemAgent（chatAgent 只留只读 httpGet），
+   要么单开一个 webAgent 专管网址/接口。测试断言我已按现状写成 chatAgent，改绑时同步改一处。
+2. `chatAgent` 的 `desc` 建议补一句「可抓取网页/调用只读接口」（纯配置，F9）：
+   路由看不到工具时只能靠描述，这句能让"网址类"问题稳定落到它。
+
+**验证**：`mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 291、app 70、bot 55、file 19、auth 37）。

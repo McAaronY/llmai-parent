@@ -48,7 +48,9 @@ public class AgentConfig {
         }
         Double temperature = router.getTemperature();
         Integer maxTokens = router.getMaxTokens();
-        if ((temperature != null && temperature > 0.2) || (maxTokens != null && maxTokens > 2048)) {
+        // 思考内容也计入 completion：额度给小了会「只思考没正文」，给大了等于允许它答题
+        if ((temperature != null && temperature > 0.2)
+                || (maxTokens != null && (maxTokens > 4096 || maxTokens < 512))) {
             log.warn("⚠️ routerAgent 配置像聊天任务（temperature={} max-tokens={}）：意图识别只该输出"
                     + "几十个字 JSON，建议 temperature<=0.1、max-tokens<=512，"
                     + "否则模型可能自己去回答用户问题而不是做路由分类", temperature, maxTokens);

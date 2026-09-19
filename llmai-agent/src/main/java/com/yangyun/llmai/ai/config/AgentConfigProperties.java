@@ -31,6 +31,8 @@ public class AgentConfigProperties {
 
     /** 意图识别（路由）提示词配置：{@code llm.router.*} */
     private Router router = new Router();
+    /** LLM HTTP 客户端超时配置：{@code llm.http.*} */
+    private Http http = new Http();
     /** 日志输出配置：{@code llm.log.*} */
     private Log log = new Log();
     /** 工具（functionCall）调用循环配置：{@code llm.tool.*} */
@@ -40,6 +42,24 @@ public class AgentConfigProperties {
 
     public AgentInstance resolveAgentConfig(String beanName) {
         return agents.get(beanName);
+    }
+
+    /**
+     * 调用大模型用的 HTTP 客户端超时。
+     *
+     * <p>读超时原来在 {@code OkHttpLlmHttpClient} 里写死 120s：现场有一次模型 120 秒没回，
+     * 线程一直挂着，最后用户拿到一句「处理失败：timeout」。现在可按供应商实际快慢调，
+     * 配合 {@code llm.fallback-models} 的备用模型重试使用。</p>
+     */
+    @Setter
+    @Getter
+    public static class Http {
+        /** 建连超时（秒） */
+        private int connectTimeoutSeconds = 15;
+        /** 读超时（秒）：等模型吐字的最长时间 */
+        private int readTimeoutSeconds = 120;
+        /** 写超时（秒）：发大 prompt 的时间 */
+        private int writeTimeoutSeconds = 30;
     }
 
     @Setter
@@ -63,6 +83,20 @@ public class AgentConfigProperties {
         private int agentDescMaxChars = 60;
         /** 是否把 Agent 关联的知识库名字带给意图识别模型（只带名字，不带说明文本） */
         private boolean includeKnowledgeBases = false;
+        /**
+         * 能力清单里是否带每个 Agent 的工具名（如 {@code [工具: httpGet,queryWeather]}）。
+         *
+         * <p>默认开。2026-09-16「网址问题被丢给 financeAgent」的直接原因就是清单只有中文描述、
+         * 看不出谁能打开网址——工具名是比描述更硬的能力依据。</p>
+         */
+        private boolean includeTools = true;
+        /**
+         * 是否执行意图识别返回的全部 route（false = 只执行置信度最高的一条）。
+         *
+         * <p>旧行为是逐条执行再把答案拼接：模型多回一条就白烧一次大模型调用，
+         * 还会把错 Agent 的答案混进最终回答。</p>
+         */
+        private boolean executeMultiRoutes = false;
         /**
          * few-shot 路由示例的总条数上限。
          *
@@ -106,6 +140,22 @@ public class AgentConfigProperties {
          * 0 或负数 = 不限制。专治「seq 不对就换 admin1，再不行两个都带」这类换个参数但本质同一次的循环。
          */
         private int maxCallsPerTool = 3;
+        /**
+         * 结果以这些前缀开头 = 「本轮到此为止」（成功但要求模型转述给用户并结束，例如让用户回编号）。
+         *
+         * <p>给还没改成返回 {@code ToolOutcome} 的老工具用的等价开关：
+         * 天气消歧清单本来就要求「列候选 + 问用户 + 结束本轮」，靠提示词劝不如框架直接掐掉循环。</p>
+         */
+        private List<String> stopResultPrefixes = new ArrayList<>(List.of("【需要用户选择】"));
+        /**
+         * 结果以这些前缀开头 = 「失败且不要再试」（同参数重发必然还是同一句，直接收尾回答）。
+         *
+         * <p>注意别把「请补全参数」这类**要求模型换个参数再调一次**的文案放进来：
+         * 那是有出路的重试，不是死路。</p>
+         */
+        private List<String> noRetryResultPrefixes = new ArrayList<>(List.of(
+                "【已拦截】", "【参数不合法】", "【工具未启用】"));
+
         /**
          * 回喂给大模型的单条工具结果最多多少字符（超出截断）。
          * 天气接口一次全量 hourly/daily 轻松上万字符，不限长度就会像事故现场那样把 prompt 顶到 2 万 token。

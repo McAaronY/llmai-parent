@@ -99,6 +99,17 @@ public class AgentRegistry {
      * prompt 字面都不一样，路由结果会飘、上游 prompt 缓存也全废。</p>
      */
     public String describeAll(int descMaxChars, boolean includeKnowledgeBases, List<String> excludeNames) {
+        return describeAll(descMaxChars, includeKnowledgeBases, excludeNames, false);
+    }
+
+    /**
+     * 同上，可选择带上每个 Agent 的工具名。
+     *
+     * <p>工具名比中文描述更能说明「谁能干什么」：描述写"通用对话助手"看不出来它能抓网页，
+     * 但 {@code [工具: httpGet]} 一眼就看得出来。</p>
+     */
+    public String describeAll(int descMaxChars, boolean includeKnowledgeBases, List<String> excludeNames,
+                              boolean includeTools) {
         StringBuilder sb = new StringBuilder();
         list().stream()
                 .filter(a -> excludeNames == null || !excludeNames.contains(a.getName()))
@@ -106,6 +117,9 @@ public class AgentRegistry {
                 .forEach(a -> {
                     sb.append("- ").append(a.getName())
                       .append(": ").append(briefDescription(a.getDescription(), descMaxChars));
+                    if (includeTools && !a.getTools().isEmpty()) {
+                        sb.append(" [工具: ").append(String.join(",", a.getTools())).append(']');
+                    }
                     String kbs = includeKnowledgeBases ? knowledgeBases(a) : "";
                     if (!kbs.isEmpty()) {
                         sb.append(" [知识库: ").append(kbs).append(']');

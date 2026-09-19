@@ -65,17 +65,21 @@ class AgentConfigBootstrapTest {
     }
 
     @Test
-    @DisplayName("HTTP functionCall 已注册：httpGet 绑给 systemAgent+blogAgent，httpRequest 不缓存")
+    @DisplayName("HTTP functionCall 已注册：httpGet 绑给 chatAgent+blogAgent，httpRequest 不缓存")
     void httpToolsRegistered() {
         ToolDefinition get = toolFactory.get("httpGet");
         ToolDefinition write = toolFactory.get("httpRequest");
 
         assertThat(get).isNotNull();
         assertThat(write).isNotNull();
-        assertThat(get.meta().allowedAgents()).contains("systemAgent", "blogAgent");
+        // 绑定以工作区配置为准：httpGet 给 chatAgent（能抓网页）+ blogAgent（查资料），
+        // httpRequest 只给 chatAgent；两者都不能给"不知道是谁"的兜底路径以外扩散
+        assertThat(get.meta().allowedAgents()).contains("chatAgent", "blogAgent");
         assertThat(get.isCacheable()).isTrue();
         assertThat(write.isCacheable()).as("写操作绝不能复用上次结果").isFalse();
         assertThat(toolFactory.get("httpPostJson")).as("已合并进 httpRequest，不再单独占 prompt")
+                .isNull();
+        assertThat(toolFactory.get("httpPostForm")).as("已合并进 httpRequest 的 formParams")
                 .isNull();
     }
 
@@ -93,8 +97,8 @@ class AgentConfigBootstrapTest {
                 .as("分类任务不该用聊天的 0.5 温度")
                 .isEqualTo(0.1);
         assertThat(routerAgent.getMaxTokens())
-                .as("额度小到写不下一整篇文章")
-                .isEqualTo(512);
+                .as("额度小到写不下一篇文章、又足够装下思考+几十个字 JSON")
+                .isEqualTo(2048);
         assertThat(routerAgent.getMemoryEnabled()).isFalse();
         assertThat(semanticMemoryProperties.getSummarizerMaxTokens())
                 .as("llm.semantic-memory.summarizer-max-tokens")

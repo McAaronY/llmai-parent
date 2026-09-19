@@ -64,3 +64,14 @@
   4. 模型编出清单外的 targetAgent：逐条丢弃；全丢光直接默认路由，不浪费一次重问
   5. AiConversationService.ask(..., forceAgent) + POST /ai/chat 的 agent 参数：
      场景明确（博客编辑器）时直连指定 Agent，跳过意图识别；Agent 不存在返回 code=400
+12. 工具执行语义与运行模型调整（2026-09-18，参考 pi agent-core，见 docs/AGENT_RUNTIME_DESIGN.md）
+  1. ai/tool/ToolOutcome：content + error + terminate 三态（ok / stop / error / terminal），
+     工具失败不再伪装成正文；失败结果一律不进 functionCall 缓存
+  2. 老工具（仍返回 String）用 llm.tool.stop-result-prefixes / no-retry-result-prefixes 认前缀补标记
+  3. 一轮工具「全部不可重试」时掐掉循环：不带 tools 再问一次做收尾回答，收尾再失败走统一降级出口
+     ——治的是「一个拼错的域名被模型换成 bing/google/whois 绕了 9 轮、38363 prompt token」
+  4. ModelText 统一处理模型回复：content 空时退回 reasoning_content、剥控制 token、
+     括号平衡抠 JSON（旧 indexOf/lastIndexOf 会把两个数组和中间的控制 token 一起圈进来）
+  5. 任何异常都给用户人话（readableFailure），不再出现「处理失败：timeout」/「处理失败：null」；
+     请求失败先按 llm.fallback-models 切备用模型重试一次；超时改 llm.http.* 可配
+  6. 路由：清单带 [工具: …]、toolHint 校验、默认只执行首条 route、路由历史降级为"仅指代消解"

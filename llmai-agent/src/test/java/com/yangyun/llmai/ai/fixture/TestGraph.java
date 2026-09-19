@@ -79,7 +79,7 @@ public class TestGraph {
     public final IntentRouter intentRouter = new IntentRouter(chatClient, registry, memory, props);
     public final ConversationSessionStore sessionStore = new InMemoryConversationSessionStore();
     public final AiConversationService conversationService =
-            new AiConversationService(intentRouter, registry, chatClient, sessionStore, semanticMemory);
+            new AiConversationService(intentRouter, registry, chatClient, sessionStore, semanticMemory, props);
 
     public TestGraph() {
         // 流程测试的脚本是固定条数，关掉异步补写就不会有多余的 LLM 调用

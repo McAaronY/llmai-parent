@@ -21,9 +21,13 @@ public class HttpClientConfig {
     @Primary
     public LlmHttpClient llmHttpClient(AgentConfigProperties props, ObjectMapper objectMapper) {
         String type = props.getHttpClientType() == null ? "jdk" : props.getHttpClientType().toLowerCase();
-        log.info("=== LLM HTTP 客户端模式: {} ===", type);
+        log.info("=== LLM HTTP 客户端模式: {} 超时: 连接{}s 读{}s 写{}s ===", type,
+                props.getHttp().getConnectTimeoutSeconds(), props.getHttp().getReadTimeoutSeconds(),
+                props.getHttp().getWriteTimeoutSeconds());
         return switch (type) {
-            case "okhttp" -> new OkHttpLlmHttpClient(objectMapper);
+            case "okhttp" -> new OkHttpLlmHttpClient(objectMapper,
+                    props.getHttp().getConnectTimeoutSeconds(), props.getHttp().getReadTimeoutSeconds(),
+                    props.getHttp().getWriteTimeoutSeconds());
             case "jdk" -> new JdkLlmHttpClient(objectMapper);
             default -> throw new IllegalArgumentException("不支持的 http client 类型: " + type);
         };

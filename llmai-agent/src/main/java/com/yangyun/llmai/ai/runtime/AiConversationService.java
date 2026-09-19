@@ -6,6 +6,7 @@ import com.yangyun.llmai.ai.agent.IntentRouter;
 import com.yangyun.llmai.ai.client.LlmChatClient;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ContentPart;
+import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
 import com.yangyun.llmai.ai.dto.RouteResult;
@@ -52,17 +53,20 @@ public class AiConversationService {
     private final LlmChatClient chatClient;
     private final ConversationSessionStore sessionStore;
     private final SemanticMemoryService semanticMemoryService;
+    private final AgentConfigProperties props;
 
     public AiConversationService(IntentRouter intentRouter,
                                  AgentRegistry agentRegistry,
                                  LlmChatClient chatClient,
                                  ConversationSessionStore sessionStore,
-                                 SemanticMemoryService semanticMemoryService) {
+                                 SemanticMemoryService semanticMemoryService,
+                                 AgentConfigProperties props) {
         this.intentRouter = intentRouter;
         this.agentRegistry = agentRegistry;
         this.chatClient = chatClient;
         this.sessionStore = sessionStore;
         this.semanticMemoryService = semanticMemoryService;
+        this.props = props;
     }
 
     /**
@@ -142,8 +146,11 @@ public class AiConversationService {
             }
         }
 
-        // 2~4. 按意图逐个调用 Agent（含工具调用循环）
-        for (RouteResult route : routes) {
+        // 2~4. 调用目标 Agent（含工具调用循环）
+        // 默认只执行置信度最高的那一条：以前把模型回带的多条 route 全部执行一遍再拼接答案，
+        // 等于白烧一次大模型调用，还会把「选错的 Agent 的回答」混进最终结果。
+        List<RouteResult> toRun = executableRoutes(routes);
+        for (RouteResult route : toRun) {
             AgentDispatch dispatch = dispatch(userQuery, route, memorySessionId, attachments);
             if (!dispatch.text.isBlank()) {
                 if (!answer.isEmpty()) {
@@ -311,7 +318,9 @@ public class AiConversationService {
             log.error("Agent[{}] 处理失败", target, e);
             // 需求：异常也要进记忆实体（异常记录 + 语义状态推到「异常」）
             semanticMemoryService.markException(memorySessionId, target, "Agent 调用", describe(e));
-            return new AgentDispatch("处理失败：" + e.getMessage(), null);
+            // 无论什么异常，用户都必须拿到一句人话：以前这里是 "处理失败：" + e.getMessage()，
+            // 现场出现过 e.getMessage()="timeout" 与 null，用户只看到「处理失败：timeout」
+            return new AgentDispatch(readableFailure(e), null);
         }
     }
 
@@ -367,8 +376,58 @@ public class AiConversationService {
                 ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId.trim();
     }
 
+    /** 意图识别回带多条 route 时到底执行几条（见 {@code llm.router.execute-multi-routes}） */
+    private List<RouteResult> executableRoutes(List<RouteResult> routes) {
+        if (routes == null || routes.isEmpty()) {
+            return List.of();
+        }
+        boolean multi = props != null && props.getRouter() != null && props.getRouter().isExecuteMultiRoutes();
+        if (multi || routes.size() == 1) {
+            return routes;
+        }
+        if (routes.size() > 1) {
+            log.info("🎯 意图识别回了 {} 条路由，按配置只执行第一条（{}），其余仅作参考：{}",
+                    routes.size(), routes.getFirst().targetAgent(),
+                    routes.stream().skip(1).map(RouteResult::targetAgent).toList());
+        }
+        return List.of(routes.getFirst());
+    }
+
+    /**
+     * 把异常翻译成人话。分类型的建议文案 + 一句「下一步用户可以做什么」，
+     * 绝不把 Java 异常信息直接丢给用户。
+     */
+    private static String readableFailure(Exception e) {
+        String name = e.getClass().getSimpleName();
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        String lower = (name + " " + msg).toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("sockettimeout")) {
+            return "这次大模型迟迟没有回应（请求超时），我没有替你编一个答案。"
+                    + "可以稍等几秒再问一次，或把问题拆小一点（比如只问一个城市、一个网址）。";
+        }
+        if (lower.contains("unknownhost") || lower.contains("connect") || lower.contains("connection")) {
+            return "连不上大模型服务（网络或对端问题）。请确认这台机器能访问模型地址后再试一次。";
+        }
+        if (msg.contains("Agent 不存在")) {
+            return "系统里没有找到你指定的那个智能体（" + shorten(msg) + "）。"
+                    + "请让管理员检查 llm.agents 配置，或去掉 agent 参数改回自动路由。";
+        }
+        // 通用分支只报异常类型，不把内部 message 贴给用户（现场出现过 message 里带整个请求 JSON 的情况）
+        return "这一轮没能完成回答（" + name + "）。"
+                + "麻烦把问题再说具体一点，或换个问法，我会直接重试。";
+    }
+
+    /** 一行、最多 120 字 */
+    private static String shorten(String text) {
+        if (text == null) {
+            return "";
+        }
+        String oneLine = text.replace('\r', ' ').replace('\n', ' ').trim();
+        return oneLine.length() <= 120 ? oneLine : oneLine.substring(0, 120) + "…";
+    }
+
     private static String describe(Exception e) {
-        return e.getClass().getSimpleName() + ": " + (e.getMessage() == null ? "unknown" : e.getMessage());
+        return e.getClass().getSimpleName() + ": " + (e.getMessage() == null ? "unknown" : shorten(e.getMessage()));
     }
 
     /**
