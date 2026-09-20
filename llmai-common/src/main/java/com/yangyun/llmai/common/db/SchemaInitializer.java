@@ -114,6 +114,44 @@ public class SchemaInitializer {
                     INDEX idx_blog_comments_author (author_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
+        // AI 大模型会话表（ai_chat_session）：登录用户的会话与用户绑定，重启不丢
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS ai_chat_session (
+                    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    session_id        VARCHAR(64) NOT NULL,
+                    user_id           BIGINT NOT NULL,
+                    username          VARCHAR(100),
+                    title             VARCHAR(255),
+                    message_count     INT NOT NULL DEFAULT 0,
+                    prompt_tokens     INT NOT NULL DEFAULT 0,
+                    completion_tokens INT NOT NULL DEFAULT 0,
+                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uk_ai_chat_session_user_sid (user_id, session_id),
+                    INDEX idx_ai_chat_session_sid (session_id),
+                    INDEX idx_ai_chat_session_user (user_id, updated_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // AI 大模型消息表（ai_chat_message）：每轮问答各存一条，模型名对外统一「YYL 模型」
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS ai_chat_message (
+                    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    session_id        VARCHAR(64) NOT NULL,
+                    user_id           BIGINT NOT NULL,
+                    role              VARCHAR(16) NOT NULL,
+                    content           MEDIUMTEXT,
+                    attachments       VARCHAR(500),
+                    agent_name        VARCHAR(64),
+                    model_name        VARCHAR(64),
+                    model_real        VARCHAR(128),
+                    prompt_tokens     INT NULL,
+                    completion_tokens INT NULL,
+                    paused            INT NOT NULL DEFAULT 0,
+                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_ai_chat_message_session (session_id, id),
+                    INDEX idx_ai_chat_message_user (user_id, id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
     }
 
     /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */

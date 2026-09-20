@@ -9,6 +9,8 @@
 > - Agent 动态 CRUD
 > - 工具动态 CRUD（含 FRONTEND 模式）
 > - 记忆 & 路由上下文
+> - 会话与登录用户绑定 + 历史入库 + 模型名脱敏（2026-09-20 新增，
+>   见 `docs/frontend/CHAT_HISTORY_USER_BINDING_REQUIREMENT.md`）
 >
 > 适用版本：v1.x（基于 `llmai-agent` 模块 2026-08-29 之后的提交）
 

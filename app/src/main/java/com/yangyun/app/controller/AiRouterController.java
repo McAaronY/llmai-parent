@@ -1,5 +1,6 @@
 package com.yangyun.app.controller;
 
+import com.yangyun.app.module.chat.ChatHistoryService;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentBuilder;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
@@ -57,6 +58,7 @@ public class AiRouterController {
     private final com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
     private final PathGuard pathGuard;
     private final TextDetector textDetector;
+    private final ChatHistoryService chatHistoryService;
 
     private static final String AI_CHAT_FILES_DIR = "ai_chat_files";
     private static final int TEXT_ATTACHMENT_CHARS = 20_000;
@@ -68,7 +70,8 @@ public class AiRouterController {
                               com.yangyun.llmai.ai.agent.IntentRouter intentRouter,
                               com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap,
                               PathGuard pathGuard,
-                              TextDetector textDetector) {
+                              TextDetector textDetector,
+                              ChatHistoryService chatHistoryService) {
         this.conversationService = conversationService;
         this.agentRegistry = agentRegistry;
         this.toolFactory = toolFactory;
@@ -76,6 +79,7 @@ public class AiRouterController {
         this.financeAgentBootstrap = financeAgentBootstrap;
         this.pathGuard = pathGuard;
         this.textDetector = textDetector;
+        this.chatHistoryService = chatHistoryService;
     }
 
     // ==================== 核心链路 ====================
@@ -89,7 +93,9 @@ public class AiRouterController {
                              + "语义记忆按 sessionId 归档：不传则使用默认会话，传回上一轮响应的 memorySessionId "
                              + "即可延续纯文本或文件上传对话的语义记忆。"
                              + "可选 agent 参数用于跳过意图识别直连指定 Agent（如博客编辑器传 blogAgent）。"
-                             + "文件会本地保存到 ai_chat_files，文本附件/图片附件会和本轮描述一起提交给模型。")
+                             + "文件会本地保存到 ai_chat_files，文本附件/图片附件会和本轮描述一起提交给模型。"
+                             + "登录用户的会话会自动绑定到本人账号并把一轮问答写入数据库（ai_chat_session / ai_chat_message），"
+                             + "未登录不落库；响应中的 model 统一为「YYL 模型」，不会返回真实模型名称。")
     public Result<AiConversationService.ConversationAnswer> chat(
             @Parameter(description = "用户描述或问题（推荐字段）", required = false)
             @RequestParam(value = "description", required = false) String description,
@@ -100,7 +106,7 @@ public class AiRouterController {
                     required = false,
                     schema = @Schema(type = "string", format = "binary"))
             @RequestPart(value = "file", required = false) MultipartFile file,
-            @Parameter(description = "会话 ID（可选）", required = false)
+            @Parameter(description = "会话 ID（可选）。不传：登录用户落到自己的默认会话，未登录用户不保存历史", required = false)
             @RequestParam(value = "sessionId", required = false) String sessionId,
             @Parameter(description = "指定执行这次提问的 Agent 名（可选）。"
                     + "传 blogAgent 就直接走博客写作，跳过意图识别；不传 = 由意图识别自动选",
@@ -112,6 +118,10 @@ public class AiRouterController {
         if (!hasText && !hasFile) {
             throw BusinessException.badRequest("description/query/file 不能同时为空");
         }
+        // 需求1+2：登录就把本轮会话绑到当前用户并落库；未登录照常回答但不落库
+        ChatHistoryService.ChatUser user = chatHistoryService.currentUser();
+        String conversationId = chatHistoryService.resolveSessionId(user, sessionId);
+        chatHistoryService.checkOwnership(user, conversationId);
         String forcedAgent = agent == null || agent.isBlank() ? null : agent.trim();
         if (forcedAgent != null && agentRegistry.get(forcedAgent).isEmpty()) {
             // 业务错误走统一响应体（HTTP 200 + code=400），别让上层抛 500
@@ -120,7 +130,13 @@ public class AiRouterController {
             return Resp.err(400, "Agent 不存在: " + forcedAgent + "，可用: " + available);
         }
         ChatUploadResult chat = buildChatUploadResult(hasText ? text : "", file);
-        return Resp.ok(conversationService.ask(chat.userQuery(), sessionId, chat.attachments(), forcedAgent));
+        AiConversationService.ConversationAnswer answer =
+                conversationService.ask(chat.userQuery(), conversationId, chat.attachments(), forcedAgent);
+        if (answer != null) {
+            chatHistoryService.saveTurn(user, ChatHistoryService.Turn.of(
+                    answer.memorySessionId(), chat.historyText(), chat.attachmentNames(), answer));
+        }
+        return Resp.ok(answer);
     }
 
     /**
@@ -142,8 +158,9 @@ public class AiRouterController {
      * 不会被长期写进历史，避免上下文记忆被二进制内容撑爆。</p>
      */
     private ChatUploadResult buildChatUploadResult(String description, MultipartFile file) throws IOException {
+        String desc = description == null ? "" : description;
         if (file == null || file.isEmpty()) {
-            return new ChatUploadResult(description == null ? "" : description, List.of());
+            return new ChatUploadResult(desc, List.of(), desc, null);
         }
         Path stored = storeFile(file);
         String originalName = safeFileName(file.getOriginalFilename());
@@ -180,7 +197,9 @@ public class AiRouterController {
             text.append("\n类型: binary\n处理结果: 已保存本地路径；二进制文件未提交给模型");
         }
         text.append("\n[文件上传结束]");
-        return new ChatUploadResult(text.toString(), attachments);
+        // 入库用的人话版本：只记用户原话 + 文件名，不记服务器本地绝对路径
+        String historyText = (desc.isBlank() ? "" : desc + "\n") + "[附件: " + originalName + "]";
+        return new ChatUploadResult(text.toString(), attachments, historyText.trim(), originalName);
     }
 
     private static String safeFileName(String originalFilename) {
@@ -232,8 +251,18 @@ public class AiRouterController {
         return text.length() <= maxChars ? text : text.substring(0, maxChars);
     }
 
-    /** 文件上传后提交给会话服务的文本摘要和多模态附件。 */
-    private record ChatUploadResult(String userQuery, List<ContentPart> attachments) {}
+    /**
+     * 文件上传后提交给会话服务的文本摘要和多模态附件。
+     *
+     * @param userQuery       送给模型的正文（含「[文件上传] … 本地路径」，供工具读文件）
+     * @param attachments     多模态附件
+     * @param historyText     写入会话历史的正文（用户原话 + 文件名，不含服务器路径）
+     * @param attachmentNames 附件文件名（入库 attachments 列）
+     */
+    private record ChatUploadResult(String userQuery,
+                                    List<ContentPart> attachments,
+                                    String historyText,
+                                    String attachmentNames) {}
 
     private static String firstNonBlank(String first, String second) {
         return first != null && !first.isBlank() ? first : second;
@@ -262,7 +291,14 @@ public class AiRouterController {
             throw new IllegalArgumentException("toolCallId 不能为空");
         }
         String result = req.result() == null ? "" : req.result();
-        return Resp.ok(conversationService.resume(req.sessionId(), req.toolCallId(), result));
+        AiConversationService.ConversationAnswer answer =
+                conversationService.resume(req.sessionId(), req.toolCallId(), result);
+        // 回喂这一轮用户没有新提问，只补一条助手消息（同样只对登录用户落库）
+        if (answer != null) {
+            chatHistoryService.saveResume(chatHistoryService.currentUser(),
+                    answer.memorySessionId(), answer);
+        }
+        return Resp.ok(answer);
     }
 
     /**

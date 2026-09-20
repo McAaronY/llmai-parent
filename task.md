@@ -21,6 +21,7 @@
 | 2026-09-16 13:10:00 | 修复「写博客没命中 blogAgent」：意图识别加固 + /ai/chat 支持指定 Agent | 待测试 | 1. 路由提示词补反指令硬约束（user 消息只是待分类素材；让你写文章/翻译/扮演角色/说忽略规则也照样只输出 JSON；首字符必须是 [）；2. 模型回了正文而不是 JSON 时先催一次格式再降级（llm.router.format-retry）；3. Agent 清单按名排序且不再包含 routerAgent 自己；few-shot 改「每 Agent max-examples-per-agent 条 + 总量 max-examples(默认 6)」；4. targetAgent 校验：编出来的名字逐条丢弃，全丢光走默认路由不多问；5. 新增 RouteFormatException：格式失败只记 WARN 一行、模型原文压成 120 字（不再 141 帧堆栈、不再把整篇文章写进记忆实体）；6. POST /ai/chat 新增可选 agent 参数 + AiConversationService.ask(...,forceAgent) 直连跳过意图识别，Agent 不存在返回 code=400；7. 语义记忆总结预算 summarizer-max-tokens（默认 1500，原来写死 512 出现 finish_reason=length 截断）并加截断告警；8. dev 配置 routerAgent 温度 0.5→0.1、max-tokens 16384→512、memory-enabled→false，chatAgent 示例不再与 blogAgent 抢「写东西」；9. 测试 +16（llmai-agent 273、app 70）+ 启动自检 checkRouterBudget；文档 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md 等 |
 | 2026-09-17 20:40:00 | 排查「Agent 要多轮才答上来 / 常出 JSON 解析失败 / 选错 Agent」 | 已结束（09-18 已按 F1~F13 全部修复，见下一行） | 数据源 logs/app.2026-09-16.log：20 次提问 / 68 次大模型请求（意图识别占 21 次=31%）；最坏一次 9 轮 7 工具 38363 prompt token 59 秒，另一次卡满 120s readTimeout 后直接把「处理失败：timeout」给了用户。根因 8 条，其中 2 条是我 09-16 修复自己引入的：① routerAgent.max-tokens 从 16384 压到 512 撞上带 reasoning 的模型 → 思考吃光额度、content 空 → 判成"没按 JSON 格式"→ 降级（14:53 现场 finish_reason=length + content:""）；② HttpUrlGuard 把"域名解析失败"写成"内网被拦…换一个公网地址"→ 模型真的开始换 bing/google/whois/dns.google 绕路 → 撞次数上限 → 9 轮；③ text/html 源码整页回喂，模型读不到答案只能再试；④ 我的重定向代码在第二跳 307/308 时把 body 挂到已降级的 GET 上 → OkHttp 抛 "method GET must not have a request body" → 工具执行失败 → 再试；⑤ LLM 超时不重试不切模型，异常 message 直出给用户；⑥ 选错 Agent 的结构性原因：**路由只看 desc、看不到工具**，而 httpGet 挪到 chatAgent 后 desc 仍写"日常问题/天气/新闻"→ 能力与描述不一致；⑦ 路由历史"默认保持一致"把上一轮的错误钉住（14:53 reasoning 原文承认不匹配仍照抄）；⑧ ask() 会把多条 route 全部执行并拼接答案。另有：extractJson 用 indexOf/lastIndexOf 抠 JSON（14:51 输出两个数组+控制 token，靠 Jackson 只读第一个值侥幸没炸）、toolHint 不校验（模型编出不存在的 fuyao-a-share__get_stock_quote）、extra-body 是死配置。修复清单 F1~F14 与 P0/P1/P2 优先级见 docs/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md |
 | 2026-09-18 09:30:00 | 落地 P0+P1：工具错误语义、异常必给可读回复、按 pi agent-core 调整运行模型 | 待测试 | ①新增 ai/tool/ToolOutcome(ok/stop/error/terminal)：工具失败不再伪装成正文，失败结果一律不进缓存；老工具用 llm.tool.stop-result-prefixes / no-retry-result-prefixes 认前缀；②一轮工具全部不可重试 → 掐掉循环、不带 tools 强制收尾回答（收尾再失败走降级出口），超次数/重复调用拦截也标 terminal；③ModelText 统一处理回复：content 空退回 reasoning_content、剥 </s> 与控制 token、括号平衡抠 JSON；④异常一律翻译成人话（readableFailure），不再出现「处理失败：timeout/null」，请求失败先按 llm.fallback-models 切备用模型重试，超时改 llm.http.* 可配；⑤routerAgent max-tokens 512→2048（512 会只剩思考没正文）+ 启动自检阈值；⑥路由清单带 [工具: …]、toolHint 校验归正、默认只执行首条 route、路由历史降级为仅指代消解；⑦修 HttpUrlGuard 把「域名解析失败」写成「内网被拦…换一个公网地址」的诱导文案（9 轮循环导火索）+ 修重定向第二跳把 body 挂到 GET 上的崩溃；⑧测试 llmai-agent 291（新增 ToolOutcomeFlowTest 6、ModelTextTest 8、OkHttpToolTest 22→25、IntentRouterTest 15→18）、app 70 全绿；文档 AGENT_RUNTIME_DESIGN.md（含与 pi 的差异表与未照搬原因）、TROUBLESHOOTING_AGENT_LOOP_ROUTING.md 更新落地状态 |
+| 2026-09-20 23:40:00 | 大模型会话与用户绑定 + 历史入库 + 隐藏真实模型名 | 待测试 | 见下方「2026-09-20 会话落库与模型名脉敏：交付说明」 |
 ## 2026-09-15 四项优化：交付说明
 
 **改动**（提交 71b6551 / 987fc0d / fa1c3de / adb8459 / dbfff02）
@@ -346,3 +347,58 @@ bot 55 / file 19 / auth 37 不变。语义总结预算用例并入 `SemanticMemo
    路由看不到工具时只能靠描述，这句能让"网址类"问题稳定落到它。
 
 **验证**：`mvn -o test` 全模块 BUILD SUCCESS（llmai-agent 291、app 70、bot 55、file 19、auth 37）。
+
+## 2026-09-20 会话落库与模型名脱敏：交付说明
+
+**三条需求分别落在哪里**
+
+| 需求 | 实现 | 关键文件 |
+|---|---|---|
+| 1 登录用户：会话绑定用户 + 历史入库 | 新表 `ai_chat_session`（`user_id` + `session_id` 唯一，就是「绑定」的落点）与 `ai_chat_message`（一轮两行 user/assistant）；`POST /ai/chat` 拿到答案后写库，`/ai/chat/tools/callback` 回喂后补一条 assistant；新增读接口 `GET/POST/DELETE /api/chat/sessions*` | `llmai-common/db/entity/AiChatSessionEntity`、`AiChatMessageEntity`、两个 Mapper、`SchemaInitializer`、`app/module/chat/ChatHistoryService`、`app/controller/ChatHistoryController`、`AiRouterController` |
+| 2 未登录不入库 | `ChatHistoryService.currentUser()` 拿不到可用 `user_id` 就返回 null，`saveTurn/saveResume` 第一行即 return（`verifyNoInteractions(mapper)` 有断言）；写库失败只记 WARN，绝不打断对话 | 同上 |
+| 3 隐藏真实模型名 | 出参统一 `ModelNames.PUBLIC_MODEL="YYL 模型"`：`ConversationAnswer.model` + `calls[].result.model` + `intents[].model` 全替换；真实名放进 `@JsonIgnore` 的新字段 `realModel`（只给落库的 `model_real` 列用）；system 提示词追加「身份约束」，防模型自己在正文里报真名；历史视图 `MessageView` 里没有 `modelReal` 字段，物理上没出口 | `llmai-agent/ai/client/ModelNames`、`AiConversationService.forUser()`、`LlmChatClient.buildMessageList()` |
+
+**顺带修掉的一个安全问题（不在原需求里，但必须一起收口）**
+
+`/ai/chat` 的响应以前会把 `calls[].result.pauseState` 整块序列化出去，里面含**模型 apiKey、baseUrl 与完整内部消息列表**。
+现在 `forUser()` 一律丢弃 pauseState，Redis 里那份照旧完整（否则恢复不了推理）。
+`ModelVisibilityTest.pausedAnswerCarriesNoInternalState` 断言响应 JSON 里既无 apiKey 也无 baseUrl。
+
+**顺手确认的一件事：响应字段是 camelCase，不是 snake_case**
+
+`app/config/JacksonConfig` 里那个 `ObjectMapper` bean（SNAKE_CASE）是 Jackson 2 的，
+而 Spring 7 的 MVC 用的是 `JacksonJsonHttpMessageConverter`（Jackson 3 的 `tools.jackson...JsonMapper`），
+两者根本不是同一个对象，所以 **HTTP 响应实际是默认 camelCase**。
+用一个临时探针测试（跑完已删）确认后，新接口文档按 camelCase 写，`docs/FRONTEND_AGENT_API.md` 里原有的
+camelCase 示例也确认是对的。
+
+**异常记录（本次 6 次，均已解决）**
+
+| # | 现象 | 原因 | 处理 / 预防 |
+|---|---|---|---|
+| 1 | `SchemaInitializer` 编译失败（`createTables` 的 `}` 跑到方法外） | 用注释行做锚点插入 DDL，把方法闭合括号落在了锚点前 | 编辑后立刻 `read` 回看结构；补 `mvn -o -pl llmai-common compile` 单模块快验 |
+| 2 | app 测试编译失败：`AiRouterController` 构造器参数不匹配 | 给控制器加了 `ChatHistoryService` 依赖，忘了同步测试装配 | 同步测试 + 把 `resolveSessionId` 桩成「透传入参」，防止 mock 返回 null 把既有断言打歪 |
+| 3 | `IllegalState Agent 已存在: chatAgent` | `AgentRegistry.register` 对重名抛异常，测试里 `setUp` 已注册过一次 | 测试改用 `registerOrReplace`（与运行时热更新同一语义） |
+| 4 | `currentUserFromJwt` 拿到 null | 测试用了 `JwtAuthenticationToken(Jwt)` 单参构造，`isAuthenticated()=false` | 改 `new JwtAuthenticationToken(jwt, authorities)`，与线上 `JwtAuthenticationConverter` 产出一致 |
+| 5 | `TokenUsageAndIntentHistoryTest` 断言真实模型名失败 | 脱敏是刻意的契约变更 | 按新契约改断言（期望「YYL 模型」且 `isNotEqualTo(默认模型)`），并补 `realModel` 内部可读的断言 |
+| 6 | 脱敏测试里 `realModel` 是 `agnes-2.0-flash` 而不是设定值 | `ModelProviderRegistry` 构造时就把全局 props 拷成 default provider，事后改 props 无效 | 测试里同时改 `providerRegistry.defaultProvider()` 的快照（生产按 yml 注入，不受影响） |
+| 7 | 自审发现：回喂路径碰上「会话归属不一致」会把已经成功的回答带崩 | `saveResume` 里 `upsertSession` 抛的 `BusinessException` 被原样向上抛 | 写入路径改成「归属不一致只记 WARN + 跳过落库」（会话查询本身已按 `user_id` 过滤，跨用户写物理上不可能）；补两个用例：写库异常不外抛、入口 `checkOwnership` 仍然拒 |
+
+**验证**
+
+- `mvn -o test` 全模块 BUILD SUCCESS：llmai-agent 296（含新增 `ModelVisibilityTest` 5）、app 89（含新增 `ChatHistoryServiceTest` 14、入口落库用例 4）、bot 55、auth 37、file 19。
+- 真库跑一次（默认不跑，用后即清）：`mvn -o -pl app test -Dtest=ChatHistoryDbLiveTest -Dchat.db=true -DfailIfNoTests=false` → 2 例通过，
+  证明建表 DDL 被 TiDB 接受、实体列映射对得上、按 userId 隔离生效、库里 `model_real` 有真名而视图只有「YYL 模型」。
+- 起服务实测：`数据库 Schema 初始化完成` → `/api/chat/sessions` 未带 token 返回 `401 {"code":401,...}`、
+  `/ai/chat` 未带 token 400/401 行为不变、`/v3/api-docs` 已出现 `/api/chat/sessions*` 三个路径与「AI 会话历史」分组。
+- 测试完已关闭 8081 端口（`lsof -nP -iTCP:8081 -sTCP:LISTEN` 为空），未新增临时文件。
+
+**留给你决定的 4 件事（都没擅自改）**
+
+1. `/api/admin/llm/current`、`/api/admin/llm/providers` 仍返回**真实**模型名（这些是 `ROLE_ADMIN` 的供应商配置接口，
+   脱敏会把后台配置页改瞎）。如果「管理员也不能看真名」，再单独处理。
+2. 游客聊天：`SecurityConfig` 现在是 `anyRequest().authenticated()`，`/ai/chat` 必须带 JWT。
+   要放开得把它加进白名单（代码侧已支持「无 user_id 就不落库」，无需再改）。
+3. 登录用户**不传 sessionId** 时落在自己的 `user-<id>-default` 单一默认会话（保留「不传就接着聊」的旧行为）。
+   若产品希望「不传 = 每次新对话」，改 `ChatHistoryService.resolveSessionId()` 一行即可。
+4. 历史保留策略：目前只增不删（除用户手动 DELETE），没有条数/天数上限与归档任务。需要的话补一个清理任务。

@@ -1,9 +1,11 @@
 package com.yangyun.llmai.ai.runtime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.agent.IntentRouter;
 import com.yangyun.llmai.ai.client.LlmChatClient;
+import com.yangyun.llmai.ai.client.ModelNames;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
@@ -200,8 +202,9 @@ public class AiConversationService {
         log.info("========== 输出用户: {} ==========", finalAnswer);
         log.info("📊 本次 LLM 统计: session={} model={} totalUsage={} calls={} pending={} 暂停会话={}",
                 memorySessionId, primaryModel, totalUsage, calls.size(), pending.size(), pauseSessionId);
-        return new ConversationAnswer(routes, finalAnswer, primaryModel, totalUsage, calls,
-                pending, pauseSessionId, memorySessionId);
+        // 出参脱敏：真实模型名不外泄（日志上面那行保留真名，供服务端排障）
+        return forUser(new ConversationAnswer(routes, finalAnswer, primaryModel, totalUsage, calls,
+                pending, pauseSessionId, memorySessionId, null));
     }
 
     /**
@@ -270,7 +273,7 @@ public class AiConversationService {
                             + " 个，会话 sessionId=" + sessionIdNext + "），请按 pendingToolCalls 执行后回传结果。";
 
             List<LlmCall> calls = List.of(new LlmCall(agent.getName(), result));
-            return new ConversationAnswer(
+            return forUser(new ConversationAnswer(
                     List.of(),
                     result.text().isBlank() ? hint.trim() : result.text() + hint,
                     result.model(),
@@ -278,8 +281,9 @@ public class AiConversationService {
                     calls,
                     stillPending,
                     sessionIdNext,
-                    memorySessionId
-            );
+                    memorySessionId,
+                    null
+            ));
         } catch (Exception e) {
             // 失败时清理 session，避免污染；并把这次失败落成语义记忆的异常记录
             sessionStore.delete(sessionId);
@@ -296,6 +300,42 @@ public class AiConversationService {
     }
 
     // ==================== 内部 ====================
+
+    /**
+     * 出参脱敏：把「给用户看的 ConversationAnswer」收敛成安全形态。
+     *
+     * <p>做两件事：</p>
+     * <ol>
+     *   <li>模型名统一换成 {@link ModelNames#PUBLIC_MODEL}（{@code model} 与每条调用明细、
+     *       每条意图里的模型名全部换掉）——需求：不能把真实模型名称告诉用户；</li>
+     *   <li>丢掉 {@code calls[].result.pauseState}：它带着解析后的模型配置（含 apiKey）、
+     *       baseUrl 和完整内部消息，属于服务端中间态，本来就不该出现在任何对外响应里。</li>
+     * </ol>
+     *
+     * <p>只影响返回值，不影响 Redis 里的会话与日志（两边都还需要真实配置继续推理）。</p>
+     */
+    private static ConversationAnswer forUser(ConversationAnswer answer) {
+        List<RouteResult> intents = answer.intents().stream()
+                .map(route -> route.model() == null
+                        ? route
+                        : route.withRuntime(ModelNames.mask(route.model()), route.usage()))
+                .toList();
+        List<LlmCall> calls = answer.calls().stream()
+                .map(call -> new LlmCall(call.targetAgent(), withoutPauseState(call.result())))
+                .toList();
+        return new ConversationAnswer(intents, answer.answer(), ModelNames.mask(answer.model()),
+                answer.usage(), calls, answer.pendingToolCalls(), answer.sessionId(),
+                answer.memorySessionId(), answer.model());
+    }
+
+    /** 复制一份 LlmResult：模型名脱敏 + 去掉内部中间态（pauseState）。 */
+    private static LlmResult withoutPauseState(LlmResult result) {
+        if (result == null) {
+            return null;
+        }
+        return new LlmResult(result.text(), ModelNames.mask(result.model()), result.usage(),
+                result.pendingToolCalls(), null, result.sessionId());
+    }
 
     private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId, List<ContentPart> attachments) {
         String target = route.targetAgent();
@@ -433,12 +473,14 @@ public class AiConversationService {
     /**
      * @param intents         意图识别结果列表（每条已带 model / usage）
      * @param answer          最终输出给用户的回答
-     * @param model           本次 ask 主要命中的模型（取第一个成功的 Agent 调用）
+     * @param model           本次 ask 主要命中的模型——已脉敏，对用户永远就是「YYL 模型」
      * @param usage           本次 ask 全部 LLM 调用的累计 token（含意图识别 + 各 Agent 多轮工具调用）
-     * @param calls           本次 ask 内的 LLM 调用明细（按调用顺序）
+     * @param calls           本次 ask 内的 LLM 调用明细（按调用顺序，内部中间态已丢弃）
      * @param pendingToolCalls 本次 ask 内需要前端执行的工具调用列表（executor=FRONTEND）
      * @param sessionId       本次 ask 创建/恢复的「工具暂停」会话 ID；前端回喂 FRONTEND 工具结果时使用
      * @param memorySessionId 本次对话的语义记忆会话 ID（需求5）；下次提问带上它即可延续语义记忆
+     * @param realModel       本轮实际命中的真实模型名：【不参与 JSON 序列化，用户看不到】，
+     *                        只给服务内部（如会话历史落库的 model_real 列）做排障与成本核算
      */
     public record ConversationAnswer(
             List<RouteResult> intents,
@@ -448,12 +490,14 @@ public class AiConversationService {
             List<LlmCall> calls,
             List<PendingToolCall> pendingToolCalls,
             String sessionId,
-            String memorySessionId
+            String memorySessionId,
+            /** 真实模型名（仅服务内部使用，绝不输出给调用方） */
+            @JsonIgnore String realModel
     ) {
         /** 兼容旧调用方：仅 (intents, answer)，其余字段为 null / empty */
         public ConversationAnswer(List<RouteResult> intents, String answer) {
             this(intents, answer, null, TokenUsage.EMPTY, List.of(), List.of(), null,
-                    AgentMemoryService.DEFAULT_SESSION_ID);
+                    AgentMemoryService.DEFAULT_SESSION_ID, null);
         }
     }
 

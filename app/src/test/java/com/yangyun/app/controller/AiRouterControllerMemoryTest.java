@@ -1,11 +1,14 @@
 package com.yangyun.app.controller;
 
+import com.yangyun.app.module.chat.ChatHistoryService;
+import com.yangyun.app.module.chat.ChatHistoryService.ChatUser;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.agent.IntentRouter;
 import com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap;
 import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolFactory;
+import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.file.PathGuard;
 import com.yangyun.llmai.file.TextDetector;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -25,6 +28,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
@@ -40,6 +44,7 @@ class AiRouterControllerMemoryTest {
 
     private AiConversationService conversationService;
     private AgentRegistry agentRegistry;
+    private com.yangyun.app.module.chat.ChatHistoryService chatHistoryService;
     private AiRouterController controller;
 
     @BeforeEach
@@ -48,6 +53,10 @@ class AiRouterControllerMemoryTest {
         PathGuard pathGuard = mock(PathGuard.class);
         when(pathGuard.safeFilePath("ai_chat_files")).thenReturn(tempDir);
         agentRegistry = mock(AgentRegistry.class);
+        chatHistoryService = mock(com.yangyun.app.module.chat.ChatHistoryService.class);
+        // 默认会话 ID 透传（真实实现会给登录用户补 user-<id>-default），未登录 = 不落库
+        when(chatHistoryService.resolveSessionId(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> inv.getArgument(1));
         controller = new AiRouterController(
                 conversationService,
                 agentRegistry,
@@ -55,7 +64,8 @@ class AiRouterControllerMemoryTest {
                 mock(IntentRouter.class),
                 mock(FinanceAgentBootstrap.class),
                 pathGuard,
-                new TextDetector());
+                new TextDetector(),
+                chatHistoryService);
     }
 
     @Test
@@ -141,6 +151,78 @@ class AiRouterControllerMemoryTest {
         assertThat(resp.getCode()).isEqualTo(400);
         assertThat(resp.getMessage()).contains("ghost");
         org.mockito.Mockito.verifyNoInteractions(conversationService);
+    }
+
+    @Test
+    @DisplayName("登录用户：一轮问答完成后写入会话历史（绑定 userId）")
+    void loggedInUserTurnIsPersisted() throws Exception {
+        ChatUser user = new ChatUser(7L, "xiaoyang");
+        when(chatHistoryService.currentUser()).thenReturn(user);
+        when(conversationService.ask(any(), any(), any(), isNull())).thenReturn(answer("sess-1"));
+
+        controller.chat("北京今天天气怎么样", null, null, "sess-1", null);
+
+        ArgumentCaptor<ChatHistoryService.Turn> turnCaptor =
+                ArgumentCaptor.forClass(ChatHistoryService.Turn.class);
+        verify(chatHistoryService).saveTurn(org.mockito.ArgumentMatchers.eq(user), turnCaptor.capture());
+        assertThat(turnCaptor.getValue().sessionId()).isEqualTo("sess-1");
+        assertThat(turnCaptor.getValue().userContent()).isEqualTo("北京今天天气怎么样");
+        assertThat(turnCaptor.getValue().assistantContent()).isEqualTo("北京今天晴。");
+        // 真名只进库（model_real），响应用的是脱敏后的 model
+        assertThat(turnCaptor.getValue().realModel()).isEqualTo("real-secret-model");
+    }
+
+    @Test
+    @DisplayName("未登录：以 user=null 交给服务层，服务层自己跳过落库（需求2）")
+    void anonymousUserTurnIsNotPersisted() throws Exception {
+        when(chatHistoryService.currentUser()).thenReturn(null);
+        when(conversationService.ask(any(), any(), any(), isNull())).thenReturn(answer(null));
+
+        var resp = controller.chat("北京天气", null, null, null, null);
+
+        assertThat(resp.getCode()).isEqualTo(200);
+        assertThat(resp.getData().answer()).isEqualTo("北京今天晴。");
+        // 入口只负责把「有没有登录」传下去；真正不写 DB 的行为在 ChatHistoryServiceTest 里断言
+        verify(chatHistoryService).saveTurn(isNull(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("sessionId 属于别人：提问前就拒，不调大模型")
+    void foreignSessionIdIsRejectedBeforeLlm() {
+        when(chatHistoryService.currentUser()).thenReturn(new ChatUser(7L, "xiaoyang"));
+        org.mockito.Mockito.doThrow(new BusinessException(403, "会话不存在或不属于当前用户"))
+                .when(chatHistoryService).checkOwnership(org.mockito.ArgumentMatchers.any(), eq("sess-x"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> controller.chat("接着聊", null, null, "sess-x", null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不属于当前用户");
+        org.mockito.Mockito.verifyNoInteractions(conversationService);
+    }
+
+    @Test
+    @DisplayName("上传文件时：入库的是「用户原话 + 文件名」，不写服务器本地路径")
+    void storedUserTextHasNoServerPath() throws Exception {
+        when(chatHistoryService.currentUser()).thenReturn(new ChatUser(7L, "xiaoyang"));
+        when(conversationService.ask(any(), any(), any(), isNull())).thenReturn(answer("sess-2"));
+        MockMultipartFile file = new MockMultipartFile("file", "note.txt", "text/plain", "正文".getBytes());
+
+        controller.chat("分析这个文件", null, file, "sess-2", null);
+
+        ArgumentCaptor<ChatHistoryService.Turn> turnCaptor =
+                ArgumentCaptor.forClass(ChatHistoryService.Turn.class);
+        verify(chatHistoryService).saveTurn(org.mockito.ArgumentMatchers.any(), turnCaptor.capture());
+        assertThat(turnCaptor.getValue().userContent())
+                .contains("分析这个文件")
+                .contains("note.txt")
+                .doesNotContain("本地路径");
+        assertThat(turnCaptor.getValue().attachments()).isEqualTo("note.txt");
+    }
+
+    private static AiConversationService.ConversationAnswer answer(String memorySessionId) {
+        return new AiConversationService.ConversationAnswer(
+                List.of(), "北京今天晴。", "YYL 模型", new com.yangyun.llmai.ai.dto.TokenUsage(30, 8, 38, 0),
+                List.of(), List.of(), null, memorySessionId, "real-secret-model");
     }
 
     @Test

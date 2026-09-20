@@ -2,6 +2,7 @@ package com.yangyun.llmai.ai.flow;
 
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.IntentRouter;
+import com.yangyun.llmai.ai.client.ModelNames;
 import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.RouteResult;
 import com.yangyun.llmai.ai.dto.TokenUsage;
@@ -125,8 +126,9 @@ class TokenUsageAndIntentHistoryTest {
                 graph.conversationService.ask("北京天气");
 
         assertThat(answer.answer()).isEqualTo("北京今天晴。");
-        // 主模型 = chatAgent 全局默认
-        assertThat(answer.model()).isEqualTo(graph.props.getDefaultModel());
+        // 主模型：出参已脉敏，用户只能看到「YYL 模型」（需求：不能把真实模型名告诉用户）
+        assertThat(answer.model()).isEqualTo(ModelNames.PUBLIC_MODEL);
+        assertThat(answer.model()).isNotEqualTo(graph.props.getDefaultModel());
         // 累计 = 意图(50/20/70/10) + chat(30/8/38/0)
         assertThat(answer.usage().promptTokens()).isEqualTo(80);
         assertThat(answer.usage().completionTokens()).isEqualTo(28);
@@ -135,7 +137,8 @@ class TokenUsageAndIntentHistoryTest {
         // 调用明细：1 意图 + 1 chat
         assertThat(answer.calls()).hasSize(2);
         assertThat(answer.calls().get(0).targetAgent()).isEqualTo("__intent_router__");
-        assertThat(answer.calls().get(0).result().model()).isEqualTo("router-test-model");
+        // 调用明细里的模型名同样是脉敏后的（真实名只在服务端日志与 DB 内部列）
+        assertThat(answer.calls().get(0).result().model()).isEqualTo(ModelNames.PUBLIC_MODEL);
         assertThat(answer.calls().get(1).targetAgent()).isEqualTo("chatAgent");
     }
 

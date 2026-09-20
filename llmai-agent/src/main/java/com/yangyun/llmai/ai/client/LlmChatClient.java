@@ -715,6 +715,8 @@ public class LlmChatClient {
 
         // 1) 只拼一条 system：人设 → 技能目录（官方渐进式披露第 1 层）→ 语义记忆协议指令
         StringBuilder system = new StringBuilder(textOrEmpty(agent.getSystemPrompt()));
+        // 身份约束：不管响应字段怎么脱敏，模型自己在正文里报出真名就前功尽弃，所以写进提示词
+        system.append("\n\n").append(ModelNames.identityGuardPrompt());
         String skillPrompt = skillService.systemPromptBlock(agent.getName());
         if (skillPrompt != null && !skillPrompt.isBlank()) {
             system.append("\n\n").append(skillPrompt);
