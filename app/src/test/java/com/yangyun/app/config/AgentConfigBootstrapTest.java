@@ -65,17 +65,17 @@ class AgentConfigBootstrapTest {
     }
 
     @Test
-    @DisplayName("imageAgent 由配置注册：只持有两个出图工具，出图工具也只绑给它")
+    @DisplayName("imageAgent 由配置注册：只持有两个出图工具，出图工具绑定 imageAgent+blogAgent")
     void imageAgentRegisteredAndOwnsImageTools() {
         Agent image = agentRegistry.require("imageAgent");
         assertThat(image.getDescription()).contains("图片生成");
         assertThat(image.getTools()).containsExactlyInAnyOrder("generateImage", "generateImageFromImage");
 
-        // 出图工具 allowedAgents 只绑 imageAgent，chatAgent 不再白拿出图能力
+        // 出图工具允许 imageAgent（专用出图）与 blogAgent（文章配图），chatAgent 不白拿出图能力
         ToolDefinition generate = toolFactory.get("generateImage");
         ToolDefinition edit = toolFactory.get("generateImageFromImage");
-        assertThat(generate.meta().allowedAgents()).containsExactly("imageAgent");
-        assertThat(edit.meta().allowedAgents()).containsExactly("imageAgent");
+        assertThat(generate.meta().allowedAgents()).containsExactlyInAnyOrder("imageAgent", "blogAgent");
+        assertThat(edit.meta().allowedAgents()).containsExactlyInAnyOrder("imageAgent", "blogAgent");
         assertThat(generate.isCacheable()).as("按张计费，绝不能复用上次结果").isFalse();
         assertThat(edit.isCacheable()).isFalse();
     }
