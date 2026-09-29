@@ -12,8 +12,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("AI 图片生成（真连）：配置的模型能出图、产物落盘、文案只说 YYL 模型")
 class ImageToolsLiveTest {
 
-    private static final Pattern LINK = Pattern.compile("/api/ai/images/(img_[0-9]{8}_[0-9]{9}_[0-9a-f]+\\.(png|jpg|jpeg|webp))");
+    private static final String LINK_PREFIX = "/api/ai/images/";
 
     @Autowired
     private ImageTools imageTools;
@@ -48,14 +46,11 @@ class ImageToolsLiveTest {
         ToolOutcome outcome = imageTools.generateImage("一只柴犬戴宇航员头盔，扁平插画风格", "512x512", 1);
 
         if (outcome.error()) {
-            // 失败也要在报告里给出「谁出的错」，别让真连测试吞掉根因
             org.junit.jupiter.api.Assertions.fail("真连出图失败，工具返回：" + outcome.text());
         }
         assertThat(outcome.text()).contains("YYL 模型").doesNotContain("agnes");
 
-        Matcher matcher = LINK.matcher(outcome.text());
-        assertThat(matcher.find()).as("文案里应带图片链接：%s", outcome.text()).isTrue();
-        String fileName = matcher.group(1);
+        String fileName = extractFileName(outcome.text());
 
         Path file = Paths.get(props.getSaveDir()).toAbsolutePath().normalize().resolve(fileName);
         try {
@@ -64,6 +59,49 @@ class ImageToolsLiveTest {
             System.out.println("[LIVE_IMAGE_OK] 生成文件=" + file + " 大小=" + Files.size(file) + "B");
         } finally {
             Files.deleteIfExists(file);
+        }
+    }
+
+    /** 从文案里抠出图片文件名（不做正则：测试脚手架里的大文本偶发 regex 栈溢出，indexOf 最直白可靠） */
+    private static String extractFileName(String text) {
+        int start = text == null ? -1 : text.indexOf(LINK_PREFIX);
+        if (start < 0) {
+            throw new AssertionError("文案里没有图片链接：" + text);
+        }
+        int nameStart = start + LINK_PREFIX.length();
+        int end = text.indexOf(")", nameStart);
+        if (end < 0) {
+            throw new AssertionError("图片链接没有闭合括号：" + text);
+        }
+        return text.substring(nameStart, end);
+    }
+
+    @Test
+    @DisplayName("图生图真连：先出一张底图，再喂回 generateImageFromImage（默认 JSON image 数组）")
+    void realImageToImage() throws Exception {
+        // 1) 先得一张底图
+        ToolOutcome base = imageTools.generateImage("浅蓝色背景上的白色圆形", "512x512", 1);
+        org.junit.jupiter.api.Assertions.assertFalse(base.error(), "出底图失败：" + base.text());
+        String baseFile = extractFileName(base.text());
+        String resultFile = null;
+
+        try {
+            // 2) 以刚生成的图为参考图再改一笔（走文件路径，验证「图片生成图片」闭环）
+            ToolOutcome changed = imageTools.generateImageFromImage("保留这个圆形，把背景改成日落橙色", null,
+                    baseFile, "512x512");
+            org.junit.jupiter.api.Assertions.assertFalse(changed.error(),
+                    "[LIVE_IMG2IMG_FAIL] " + changed.text());
+            assertThat(changed.text()).contains("YYL 模型").doesNotContain("agnes");
+            resultFile = extractFileName(changed.text());
+            System.out.println("[LIVE_IMG2IMG_OK] " + baseFile + " -> " + resultFile);
+        } finally {
+            // 底图和结果图都要清理，别把真连测试的出图留库
+            for (String name : new String[]{baseFile, resultFile}) {
+                if (name != null) {
+                    Files.deleteIfExists(Paths.get(props.getSaveDir()).toAbsolutePath()
+                            .normalize().resolve(name));
+                }
+            }
         }
     }
 }

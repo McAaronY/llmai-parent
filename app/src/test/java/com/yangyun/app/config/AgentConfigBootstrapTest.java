@@ -65,6 +65,22 @@ class AgentConfigBootstrapTest {
     }
 
     @Test
+    @DisplayName("imageAgent 由配置注册：只持有两个出图工具，出图工具也只绑给它")
+    void imageAgentRegisteredAndOwnsImageTools() {
+        Agent image = agentRegistry.require("imageAgent");
+        assertThat(image.getDescription()).contains("图片生成");
+        assertThat(image.getTools()).containsExactlyInAnyOrder("generateImage", "generateImageFromImage");
+
+        // 出图工具 allowedAgents 只绑 imageAgent，chatAgent 不再白拿出图能力
+        ToolDefinition generate = toolFactory.get("generateImage");
+        ToolDefinition edit = toolFactory.get("generateImageFromImage");
+        assertThat(generate.meta().allowedAgents()).containsExactly("imageAgent");
+        assertThat(edit.meta().allowedAgents()).containsExactly("imageAgent");
+        assertThat(generate.isCacheable()).as("按张计费，绝不能复用上次结果").isFalse();
+        assertThat(edit.isCacheable()).isFalse();
+    }
+
+    @Test
     @DisplayName("HTTP functionCall 已注册：httpGet 绑给 chatAgent+blogAgent，httpRequest 不缓存")
     void httpToolsRegistered() {
         ToolDefinition get = toolFactory.get("httpGet");

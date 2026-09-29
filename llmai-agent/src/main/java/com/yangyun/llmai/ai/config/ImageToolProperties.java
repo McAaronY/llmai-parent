@@ -56,6 +56,23 @@ public class ImageToolProperties {
     /** 参考图字段是否按数组发送（false = 单个字符串），同样是各家平台的差异点 */
     private boolean referenceImageAsArray = true;
 
+    /**
+     * 图生图专用接口路径（OpenAI 官方形态是 {@code /images/edits}，用 multipart 表单）。
+     *
+     * <p>只有 {@link #editsMultipart} 为 true 时才用这个地址；否则图生图沿用
+     * {@code /images/generations} 的 JSON {@code image} 数组。</p>
+     */
+    private String editsEndpoint = "/images/edits";
+
+    /**
+     * 图生图走哪条链路：
+     * <ul>
+     *   <li>{@code true} —— multipart 表单发给 {@code edits-endpoint}（参考图以文件字节提交）；</li>
+     *   <li>{@code false}（默认）—— JSON 发给 {@code endpoint}，参考图放在 {@code reference-image-field}。</li>
+     * </ul>
+     */
+    private boolean editsMultipart = false;
+
     // ==================== 超时与体积上限 ====================
 
     /** 建连超时（秒） */
@@ -118,14 +135,23 @@ public class ImageToolProperties {
 
     /** 完整出图接口地址 */
     public String resolveEndpointUrl(String globalBaseUrl) {
+        return buildUrl(globalBaseUrl, endpoint);
+    }
+
+    /** 图生图 multipart 接口地址（仅 edits-multipart=true 时用） */
+    public String resolveEditsEndpointUrl(String globalBaseUrl) {
+        return buildUrl(globalBaseUrl, editsEndpoint);
+    }
+
+    private String buildUrl(String globalBaseUrl, String path) {
         String base = resolveBaseUrl(globalBaseUrl);
         if (base == null || base.isBlank()) {
             return "";
         }
-        String path = endpoint == null || endpoint.isBlank() ? "/images/generations" : endpoint.trim();
-        if (!path.startsWith("/")) {
-            path = "/" + path;
+        String normalized = path == null || path.isBlank() ? "/images/generations" : path.trim();
+        if (!normalized.startsWith("/")) {
+            normalized = "/" + normalized;
         }
-        return base.endsWith("/") ? base.substring(0, base.length() - 1) + path : base + path;
+        return base.endsWith("/") ? base.substring(0, base.length() - 1) + normalized : base + normalized;
     }
 }

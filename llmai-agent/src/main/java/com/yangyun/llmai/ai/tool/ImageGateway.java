@@ -28,6 +28,16 @@ public interface ImageGateway {
     JsonNode postJson(String url, String apiKey, Object body) throws Exception;
 
     /**
+     * POST multipart/form-data（OpenAI 官方的 {@code /images/edits} 形态）：
+     * 表单里带 {@code model/prompt/n/size/response_format} 等字段，再加一个 {@code image} 文件。
+     *
+     * @param imageFileName 参考图文件名（仅作表单里的元信息，不写盘）
+     * @param imageMime     参考图 Content-Type，如 {@code image/png}
+     */
+    JsonNode postMultipart(String url, String apiKey, java.util.Map<String, Object> fields,
+                           byte[] imageBytes, String imageFileName, String imageMime) throws Exception;
+
+    /**
      * GET 二进制内容（下载外链图片用）。
      *
      * @param maxBytes 超过这个字节数直接放弃，防止拉回一个巨型文件打爆内存

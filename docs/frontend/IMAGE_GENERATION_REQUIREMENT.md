@@ -15,7 +15,10 @@
 | `generateImage` | 文生图：按文字描述生成图片 | 用户明确要求「画一张…」「生成…图片」 |
 | `generateImageFromImage` | 图生图：拿一张参考图 + 描述，改风格/背景重绘 | 用户上传了图 + 说「把它改成…」，或想改上一轮生成的图 |
 
-这两个工具是 **BACKEND 执行**（不走 `pendingToolCalls`/`sessionId` 那套 FRONTEND 回喂流程）。
+这两个工具是 **BACKEND 执行**（不走 `pendingToolCalls`/`sessionId` 那套 FRONTEND 回喂流程），
+并绑定在专门的 **`imageAgent`** 上。「画图/改图」类问题会被意图识别路由到 imageAgent 出图，
+通用聊天仍走 chatAgent（chatAgent 不再持有出图工具，避免路由把画图请求和普通聊天混在一起）。
+
 模型调完工具后，会把它拿到的结果组织进 **`answer` 文本**返回给前端——所以前端**只需照旧调用
 `POST /ai/chat`，然后从 `data.answer` 里渲染 Markdown**。
 
@@ -76,6 +79,11 @@ llm:
     default-size: 1024x1024
     allowed-sizes: [512x512, 1024x1024, 1024x1536, 1536x1024, 768x1024, 1024x768]
     max-images-per-call: 2
+
+    # ==== 图生图的两条链路（换供应商时按需切换）====
+    edits-endpoint: /images/edits     # OpenAI 官方形态
+    edits-multipart: false            # false=走 /images/generations 的 image 数组（当前 agnes 用它，已真连验证）
+                                      # true =走 /images/edits 的 multipart 表单（参考图以文件字节提交）
 ```
 
 **关键点：`model` 留空时，工具不会去调接口**，而是让模型回一句

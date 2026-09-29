@@ -100,7 +100,7 @@ public class ImageTools {
                       "required": ["prompt"]
                     }
                     """,
-            agents = {"chatAgent"},   // 通用助手可直接出图
+            agents = {"imageAgent"},  // 专用图片助手负责出图
             sync = true,              // 出图几十秒，同步跑在当前线程，不占工具线程池
             cacheable = false)        // 按张计费 + 每次结果都不同，绝不能复用上一次的结果
     public ToolOutcome generateImage(String prompt, String size, Integer n) {
@@ -137,11 +137,10 @@ public class ImageTools {
                       "required": ["prompt"]
                     }
                     """,
-            agents = {"chatAgent"},
+            agents = {"imageAgent"},
             sync = true,
             cacheable = false)
     public ToolOutcome generateImageFromImage(String prompt, String imageUrl, String filePath, String size) {
-        List<String> references = new ArrayList<>();
         String url = trimToNull(imageUrl);
         String local = trimToNull(filePath);
 
@@ -150,6 +149,15 @@ public class ImageTools {
                     + "用户如果已经上传过图片，请把上传信息里的「本地路径」填进 filePath；"
                     + "如果是网络图片，把地址填进 imageUrl。两者二选一，不要都不填。");
         }
+
+        // OpenAI 官方形态：参考图以文件字节提交给 /images/edits（multipart）
+        if (props.isEditsMultipart()) {
+            RefResult ref = resolveReferenceForEdits(url, local);
+            return ref.error() != null ? ref.error() : generateImageEdits(prompt, size, ref.reference());
+        }
+
+        // 默认形态：参考图（URL 或 data URL）塞进 /images/generations 的 image 数组
+        List<String> references = new ArrayList<>();
         if (url != null) {
             String reject = rejectRemoteUrl(url);
             if (reject != null) {
@@ -169,43 +177,55 @@ public class ImageTools {
 
     // ==================== 主流程 ====================
 
-    private ToolOutcome generate(String prompt, String size, Integer n, List<String> references) {
-        // 1) 开关与配置：缺配置就明确拒绝，不白烧一次请求
+    /** 前置校验结果：{@code error != null} 表示直接把它返回给模型/用户 */
+    private Prepared prepare(String prompt, String size, Integer n) {
         if (!props.isEnabled()) {
             log.warn("🖼️ 出图被开关拦下（llm.image.enabled=false）");
-            return ToolOutcome.terminal("图片生成功能现在没有开启。请直接告诉用户「当前不能出图」，"
-                    + "可以让他先把想要的画面描述发过来，等开启后再画。不要重复调用本工具。");
+            return new Prepared(ToolOutcome.terminal("图片生成功能现在没有开启。请直接告诉用户「当前不能出图」，"
+                    + "可以让他先把想要的画面描述发过来，等开启后再画。不要重复调用本工具。"), null, null, null, 1);
         }
         String realModel = props.getModel() == null ? "" : props.getModel().trim();
         String url = props.resolveEndpointUrl(agentProps.getBaseUrl());
         if (realModel.isEmpty() || url.isEmpty()) {
             log.warn("🖼️ 出图未配置完整: 模型={} 地址={}", realModel.isEmpty() ? "空" : "已配",
                     url.isEmpty() ? "空" : "已配");
-            return ToolOutcome.terminal("图片生成还没配置好（服务端没有设置出图模型与地址）。"
-                    + "请把「现在还不能出图，需要管理员配置出图模型」这句话告诉用户，不要重复调用本工具。");
+            return new Prepared(ToolOutcome.terminal("图片生成还没配置好（服务端没有设置出图模型与地址）。"
+                    + "请把「现在还不能出图，需要管理员配置出图模型」这句话告诉用户，不要重复调用本工具。"), null, null, null, 1);
         }
-
-        // 2) 参数校验：尺寸/张数/提示词长度都按配置钉死
         String text = prompt == null ? "" : prompt.trim();
         if (text.isEmpty()) {
-            return ToolOutcome.error("【请补全参数】prompt 不能为空，请填写具体画面描述（主体+场景+风格）。");
+            return new Prepared(ToolOutcome.error("【请补全参数】prompt 不能为空，请填写具体画面描述（主体+场景+风格）。"), null, null, null, 1);
         }
         if (text.length() > props.getMaxPromptChars()) {
-            return ToolOutcome.error("提示词太长（" + text.length() + " 字，上限 " + props.getMaxPromptChars()
-                    + " 字）。请把画面描述精简到上限以内再调一次，不要整篇文档原样塞进来。");
+            return new Prepared(ToolOutcome.error("提示词太长（" + text.length() + " 字，上限 " + props.getMaxPromptChars()
+                    + " 字）。请把画面描述精简到上限以内再调一次，不要整篇文档原样塞进来。"), null, null, null, 1);
         }
         String pickedSize = resolveSize(size);
         if (pickedSize == null) {
-            return ToolOutcome.error("尺寸 " + size + " 不支持。请从这些里选一个再调："
-                    + String.join(", ", props.getAllowedSizes()) + "（默认 " + props.getDefaultSize() + "）");
+            return new Prepared(ToolOutcome.error("尺寸 " + size + " 不支持。请从这些里选一个再调："
+                    + String.join(", ", props.getAllowedSizes()) + "（默认 " + props.getDefaultSize() + "）"), null, null, null, 1);
         }
         int count = resolveCount(n);
+        return new Prepared(null, realModel, url, pickedSize, count);
+    }
 
+    private record Prepared(ToolOutcome error, String realModel, String url, String size, int count) {}
+
+    /** 参考图（图生图 multipart 需要的是字节，而不是 URL） */
+    private record Reference(byte[] bytes, String mime, String fileName) {}
+
+    /** 文生图 / 图生图（JSON image 数组）共用这条链路 */
+    private ToolOutcome generate(String prompt, String size, Integer n, List<String> references) {
+        Prepared prep = prepare(prompt, size, n);
+        if (prep.error() != null) {
+            return prep.error();
+        }
+        String text = prompt == null ? "" : prompt.trim();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", realModel);
+        body.put("model", prep.realModel());
         body.put("prompt", text);
-        body.put("n", count);
-        body.put("size", pickedSize);
+        body.put("n", prep.count());
+        body.put("size", prep.size());
         if (props.getResponseFormat() != null && !props.getResponseFormat().isBlank()) {
             body.put("response_format", props.getResponseFormat().trim());
         }
@@ -214,22 +234,51 @@ public class ImageTools {
             body.put(props.getReferenceImageField().trim(),
                     props.isReferenceImageAsArray() ? references : references.get(0));
         }
-
         log.info("🖼️ 出图请求: model={} size={} n={} 参考图={} prompt={}",
-                realModel, pickedSize, count, references.size(),
+                prep.realModel(), prep.size(), prep.count(), references.size(),
                 text.length() <= 80 ? text : text.substring(0, 80) + "…");
+        return postJsonAndFinish(prep.url(), body);
+    }
 
-        // 3) 调供应商
-        JsonNode response;
+    /** 图生图走 multipart /images/edits（OpenAI 官方形态）时的链路 */
+    private ToolOutcome generateImageEdits(String prompt, String size, Reference reference) {
+        Prepared prep = prepare(prompt, size, 1);
+        if (prep.error() != null) {
+            return prep.error();
+        }
+        String url = props.resolveEditsEndpointUrl(agentProps.getBaseUrl());
+        if (url.isEmpty()) {
+            return ToolOutcome.terminal("图片生成还没配置好（缺少出图地址）。请让用户稍后再说，不要重复调用本工具。");
+        }
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("model", prep.realModel());
+        fields.put("prompt", prompt == null ? "" : prompt.trim());
+        fields.put("n", 1);
+        fields.put("size", prep.size());
+        if (props.getResponseFormat() != null && !props.getResponseFormat().isBlank()) {
+            fields.put("response_format", props.getResponseFormat().trim());
+        }
+        log.info("🖼️ 出图请求(edits): model={} size={} 参考图={}字节 mime={}",
+                prep.realModel(), prep.size(), reference.bytes().length, reference.mime());
         try {
-            response = gateway.postJson(url, props.resolveApiKey(agentProps.getApiKey()), body);
+            return finish(gateway.postMultipart(url, props.resolveApiKey(agentProps.getApiKey()),
+                    fields, reference.bytes(), reference.fileName(), reference.mime()));
+        } catch (ImageGateway.ImageGatewayException e) {
+            log.error("🖼️ 出图(edits)服务返回错误: {}", e.getMessage());
+            return classifyGatewayError(e);
+        } catch (Exception e) {
+            log.error("🖼️ 出图(edits)请求异常: {}", e.toString(), e);
+            return ToolOutcome.error("出图这次没成功（" + safeReason(e) + "）。请让用户稍后再试一次，不要立刻换参数重调。");
+        }
+    }
+
+    /** JSON 出图：发请求 + 错误归类 */
+    private ToolOutcome postJsonAndFinish(String url, Map<String, Object> body) {
+        try {
+            return finish(gateway.postJson(url, props.resolveApiKey(agentProps.getApiKey()), body));
         } catch (ImageGateway.ImageGatewayException e) {
             log.error("🖼️ 出图服务返回错误: {}", e.getMessage());
-            return e.retryable()
-                    ? ToolOutcome.error("出图服务这次没响应好（" + safeReason(e) + "）。可以稍等重试一次；"
-                    + "还失败就把原因如实告诉用户，不要换词硬试。")
-                    : ToolOutcome.terminal("出图服务拒绝了这个请求（" + safeReason(e) + "）。"
-                    + "请把原因告诉用户；如果是内容审核类提示，请让用户换一种描述。");
+            return classifyGatewayError(e);
         } catch (IOException | RuntimeException e) {
             log.error("🖼️ 出图请求发不出去: {}", e.toString());
             return ToolOutcome.error("连不上出图服务（" + safeReason(e) + "）。请让用户稍后再试一次，"
@@ -239,8 +288,18 @@ public class ImageTools {
             return ToolOutcome.error("出图这次没成功（" + safeReason(e) + "）。请让用户稍后再试一次，"
                     + "不要立刻换参数重调。");
         }
+    }
 
-        // 4) 落盘 + 组织给用户的文案
+    private ToolOutcome classifyGatewayError(ImageGateway.ImageGatewayException e) {
+        return e.retryable()
+                ? ToolOutcome.error("出图服务这次没响应好（" + safeReason(e) + "）。可以稍等重试一次；"
+                + "还失败就把原因如实告诉用户，不要换词硬试。")
+                : ToolOutcome.terminal("出图服务拒绝了这个请求（" + safeReason(e) + "）。"
+                + "请把原因告诉用户；如果是内容审核类提示，请让用户换一种描述。");
+    }
+
+    /** 解析响应 → 落盘 → 组织给用户的文案（JSON 与 multipart 两条链路共用） */
+    private ToolOutcome finish(JsonNode response) {
         List<String> links = new ArrayList<>();
         List<String> files = new ArrayList<>();
         try {
@@ -385,6 +444,78 @@ public class ImageTools {
 
     // ==================== 参考图 ====================
 
+    /** 参考图解析结果：error != null 表示直接返回；否则 reference 是已经读到内存的字节 */
+    private record RefResult(ToolOutcome error, Reference reference) {}
+
+    /** 图生图(edits)把参考图统一转成字节：filePath 优先，否则 imageUrl（下载） */
+    private RefResult resolveReferenceForEdits(String imageUrl, String filePath) {
+        return filePath != null ? localReferenceForEdits(filePath) : remoteReferenceForEdits(imageUrl);
+    }
+
+    /** 本机参考图：只在两个白名单目录里取，转成字节。 */
+    private RefResult localReferenceForEdits(String filePath) {
+        Path file;
+        try {
+            file = resolveWithinAllowedDirs(filePath);
+        } catch (IllegalArgumentException e) {
+            return new RefResult(ToolOutcome.terminal("图片路径不合法：" + e.getMessage()
+                    + "。只能使用用户上传或本工具生成的图片，请把 /ai/chat 上传返回里的「本地路径」原样填进 filePath。"), null);
+        }
+        return referenceFromFile(file);
+    }
+
+    /** 远程参考图：先过 SSRF 检查再下载到内存。 */
+    private RefResult remoteReferenceForEdits(String imageUrl) {
+        String reject = rejectRemoteUrl(imageUrl);
+        if (reject != null) {
+            return new RefResult(ToolOutcome.terminal(reject), null);
+        }
+        try {
+            byte[] bytes = gateway.getBytes(imageUrl, props.getMaxReferenceImageBytes());
+            String ext = rawExtensionFromUrl(imageUrl);
+            if (!ext.isEmpty() && !IMAGE_EXTENSIONS.contains(ext)) {
+                return new RefResult(ToolOutcome.terminal("参考图只支持 " + String.join("/", IMAGE_EXTENSIONS)
+                        + " 格式，这个地址是 ." + ext + "。请换一个图片地址，或让用户先把图上传再用 filePath。"), null);
+            }
+            String fileExt = ext.isEmpty() ? "png" : ext;
+            return new RefResult(null, new Reference(bytes, mimeOf(fileExt), "reference." + fileExt));
+        } catch (Exception e) {
+            log.error("🖼️ 参考图下载失败: {}", e.toString());
+            return new RefResult(ToolOutcome.error("参考图下载失败（" + safeReason(e) + "）。"
+                    + "请让用户换一个公网图片地址，或把图先通过 /ai/chat 上传再用 filePath。"), null);
+        }
+    }
+
+    /** 校验并读取一个本地图片文件（扩展名/大小都按配置钉死） */
+    private RefResult referenceFromFile(Path file) {
+        String ext = rawExtension(file.getFileName().toString());
+        if (!IMAGE_EXTENSIONS.contains(ext)) {
+            return new RefResult(ToolOutcome.terminal("参考图只能是 " + String.join("/", IMAGE_EXTENSIONS)
+                    + " 格式，现在是 ." + (ext.isEmpty() ? "(无扩展名)" : ext)
+                    + "。请把图片链接里的类型确认给用户，不要重复调用。"), null);
+        }
+        if (!Files.isRegularFile(file)) {
+            return new RefResult(ToolOutcome.error("找不到图片文件：" + file.getFileName()
+                    + "。请确认用户已经上传过图片（或先调 generateImage 生成一张），再调本工具。"), null);
+        }
+        try {
+            long size = Files.size(file);
+            if (size > props.getMaxReferenceImageBytes()) {
+                return new RefResult(ToolOutcome.terminal("参考图太大（" + size / 1024 / 1024 + "MB，上限 "
+                        + props.getMaxReferenceImageBytes() / 1024 / 1024 + "MB）。"
+                        + "请让用户换一张小一点的图，或直接用文字描述（generateImage）。"), null);
+            }
+            byte[] bytes = Files.readAllBytes(file);
+            log.info("🖼️ 参考图已读取: 文件={} 字节={}", file.getFileName(), size);
+            return new RefResult(null, new Reference(bytes, mimeOf(ext), file.getFileName().toString()));
+        } catch (IOException e) {
+            log.error("🖼️ 读参考图失败: {}", file, e);
+            return new RefResult(ToolOutcome.error("读取参考图失败（" + safeReason(e) + "）。请让用户重新上传一次图片再试。"), null);
+        }
+    }
+
+    // ==================== 参考图 ====================
+
     /** 远程地址安全检查：协议 + 域名黑白名单 + 禁内网/元数据地址（复用 HTTP 工具那套规则） */
     private String rejectRemoteUrl(String rawUrl) {
         java.net.URI uri;
@@ -487,6 +618,20 @@ public class ImageTools {
     static String rawExtension(String name) {
         int dot = name == null ? -1 : name.lastIndexOf('.');
         return (dot < 0 || dot == name.length() - 1) ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /** URL 的字面后缀（去掉查询串与路径前缀，不做兜底） */
+    static String rawExtensionFromUrl(String raw) {
+        String path = raw == null ? "" : raw.trim();
+        int cut = path.indexOf('?');
+        if (cut > 0) {
+            path = path.substring(0, cut);
+        }
+        int slash = path.lastIndexOf('/');
+        if (slash >= 0) {
+            path = path.substring(slash + 1);
+        }
+        return rawExtension(path);
     }
 
     /** 从文件名/URL 抠扩展名（去掉查询串），认不出就回 png */

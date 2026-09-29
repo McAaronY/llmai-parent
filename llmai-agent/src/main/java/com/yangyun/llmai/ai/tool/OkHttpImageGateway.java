@@ -6,6 +6,7 @@ import com.yangyun.llmai.ai.config.ImageToolProperties;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
+import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -15,8 +16,6 @@ import okhttp3.ResponseBody;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -39,8 +38,6 @@ public class OkHttpImageGateway implements ImageGateway {
     /** 整条日志里请求体的硬上限（字）：就算脱敏没盖住，也不允许刷出兆级日志 */
     private static final int LOG_BODY_MAX_CHARS = 2000;
 
-    private static final Pattern LONG_STRING = Pattern.compile(
-            "\"((?:[^\"\\\\]|\\\\.){%d,})\"".formatted(LOG_VALUE_MAX_CHARS));
 
     private final OkHttpClient client;
     private final ObjectMapper objectMapper;
@@ -115,6 +112,44 @@ public class OkHttpImageGateway implements ImageGateway {
         }
     }
 
+    @Override
+    public JsonNode postMultipart(String url, String apiKey, java.util.Map<String, Object> fields,
+                                  byte[] imageBytes, String imageFileName, String imageMime) throws Exception {
+        MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
+        if (fields != null) {
+            for (java.util.Map.Entry<String, Object> entry : fields.entrySet()) {
+                if (entry.getValue() != null) {
+                    body.addFormDataPart(entry.getKey(), String.valueOf(entry.getValue()));
+                }
+            }
+        }
+        body.addFormDataPart("image", imageFileName,
+                RequestBody.create(imageBytes, MediaType.parse(imageMime)));
+
+        log.info("📤 [出图请求-multipart] POST {} 字段={} image={} bytes={} mime={}", url,
+                maskForLog(objectMapper.writeValueAsString(fields)), imageFileName,
+                imageBytes.length, imageMime);
+        Request request = new Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer " + (apiKey == null ? "" : apiKey))
+                .post(body.build())
+                .build();
+
+        long start = System.currentTimeMillis();
+        try (Response response = client.newCall(request).execute()) {
+            long cost = System.currentTimeMillis() - start;
+            String text = response.body() == null ? "" : response.body().string();
+            if (!response.isSuccessful()) {
+                log.error("❌ [出图响应-multipart] code={} cost={}ms body={}",
+                        response.code(), cost, preview(text));
+                throw new ImageGatewayException(response.code(), preview(text));
+            }
+            JsonNode node = objectMapper.readTree(text);
+            log.info("📥 [出图响应-multipart] code=200 cost={}ms", cost);
+            return node;
+        }
+    }
+
     /** 容器关闭时释放连接池，别留活线程阻碍优雅停机（与 OkHttpTool 同一处理） */
     @PreDestroy
     void shutdown() {
@@ -133,17 +168,55 @@ public class OkHttpImageGateway implements ImageGateway {
         if (json == null) {
             return "";
         }
-        Matcher matcher = LONG_STRING.matcher(json);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            matcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(
-                    "\"<len=" + matcher.group(1).length() + " 字符已省略>\""));
+        // 不用正则：请求体里带几 MB 的 base64 参考图时，"{min,}" 这种无界量词会在
+        // JDK 正则引擎里按字符递归，实测直接 StackOverflowError。改成一次线性扫描。
+        StringBuilder out = new StringBuilder(Math.min(json.length(), LOG_BODY_MAX_CHARS + 64));
+        int i = 0;
+        int n = json.length();
+        while (i < n) {
+            char c = json.charAt(i);
+            if (c != '"') {
+                out.append(c);
+                i++;
+                continue;
+            }
+            // 遇到字符串起点：找到配对的反引号（跳过 \X 转义）
+            int contentStart = i + 1;
+            int j = contentStart;
+            boolean closed = false;
+            while (j < n) {
+                char ch = json.charAt(j);
+                if (ch == '\\' && j + 1 < n) {
+                    j += 2;
+                    continue;
+                }
+                if (ch == '"') {
+                    closed = true;
+                    break;
+                }
+                j++;
+            }
+            if (!closed) {
+                out.append(json, i, n);
+                break;
+            }
+            int contentLength = j - contentStart;
+            if (contentLength > LOG_VALUE_MAX_CHARS) {
+                // 长字符串（几乎肯定是 base64）整段换成长度占位，密钥与二进制都不进日志
+                out.append("\"<len=").append(contentLength).append(" 字符已省略>\"");
+            } else {
+                out.append(json, i, j + 1);
+            }
+            i = j + 1;
+            if (out.length() >= LOG_BODY_MAX_CHARS) {
+                break;
+            }
         }
-        matcher.appendTail(sb);
-        String masked = sb.toString();
-        return masked.length() > LOG_BODY_MAX_CHARS
-                ? masked.substring(0, LOG_BODY_MAX_CHARS) + "…" : masked;
+        return out.length() > LOG_BODY_MAX_CHARS
+                ? out.substring(0, LOG_BODY_MAX_CHARS) + "…"
+                : out.toString();
     }
+
 
     private static String preview(String text) {
         if (text == null) {

@@ -365,6 +365,84 @@ class ImageToolsTest {
         }
     }
 
+    @Nested
+    @DisplayName("图生图 multipart /images/edits（OpenAI 官方形态）")
+    class EditsMode {
+
+        @org.junit.jupiter.api.BeforeEach
+        void enableEdits() {
+            props.setEditsMultipart(true);
+        }
+
+        @Test
+        @DisplayName("本地参考图：以文件字节走 multipart 到 /images/edits，不走 JSON")
+        void localFileSentAsMultipart() throws Exception {
+            Path uploadDir = Path.of(props.getUploadDir());
+            Files.createDirectories(uploadDir);
+            Files.write(uploadDir.resolve("photo.png"), "raw-image".getBytes());
+
+            gateway.response(json("{\"data\":[{\"b64_json\":\"" + b64("out") + "\"}]}"));
+            ToolOutcome outcome = tools.generateImageFromImage("把背景换成星空", null, "photo.png", "1024x1024");
+
+            assertThat(outcome.error()).isFalse();
+            assertThat(gateway.multipartCalls).hasSize(1);
+            MultipartCall call = gateway.multipartCalls.get(0);
+            assertThat(call.url()).isEqualTo(BASE_URL + "/images/edits");
+            assertThat(call.fields()).containsEntry("model", REAL_MODEL)
+                    .containsEntry("prompt", "把背景换成星空")
+                    .containsEntry("n", 1).containsEntry("size", "1024x1024");
+            assertThat(call.imageFileName()).isEqualTo("photo.png");
+            assertThat(call.imageMime()).isEqualTo("image/png");
+            assertThat(new String(call.imageBytes())).isEqualTo("raw-image");
+            // 没走 JSON 链路
+            assertThat(gateway.bodies).isEmpty();
+            // 需求3：文案只提 YYL 模型
+            assertThat(outcome.text()).doesNotContain(REAL_MODEL).contains("YYL 模型");
+        }
+
+        @Test
+        @DisplayName("远程参考图：下载到内存后走 multipart")
+        void remoteUrlDownloadedThenSent() {
+            gateway.response(json("{\"data\":[{\"b64_json\":\"" + b64("out") + "\"}]}"));
+            gateway.downloads.put("https://8.8.8.8/ref.png", "remote-raw".getBytes());
+
+            ToolOutcome outcome = tools.generateImageFromImage("改成科幻风", "https://8.8.8.8/ref.png", null, null);
+
+            assertThat(outcome.error()).isFalse();
+            assertThat(gateway.multipartCalls).hasSize(1);
+            MultipartCall call = gateway.multipartCalls.get(0);
+            assertThat(new String(call.imageBytes())).isEqualTo("remote-raw");
+            assertThat(call.imageMime()).isEqualTo("image/png");
+            assertThat(call.imageFileName()).isEqualTo("reference.png");
+        }
+
+        @Test
+        @DisplayName("非图片扩展名的本机参考图：拒掉，不发请求")
+        void nonImageExtensionRejectedInEditsMode() throws Exception {
+            Path uploadDir = Path.of(props.getUploadDir());
+            Files.createDirectories(uploadDir);
+            Files.write(uploadDir.resolve("doc.txt"), "not an image".getBytes());
+
+            ToolOutcome outcome = tools.generateImageFromImage("改一下", null, "doc.txt", null);
+
+            assertThat(outcome.error()).isTrue();
+            assertThat(outcome.text()).contains("png");
+            assertThat(gateway.multipartCalls).isEmpty();
+            assertThat(gateway.bodies).isEmpty();
+        }
+
+        @Test
+        @DisplayName("内网参考图 URL：被 SSRF 规则拦下，不发请求")
+        void privateNetworkUrlRejectedInEditsMode() {
+            ToolOutcome outcome = tools.generateImageFromImage("改一下",
+                    "http://169.254.169.254/latest/meta-data/", null, null);
+
+            assertThat(outcome.error()).isTrue();
+            assertThat(gateway.multipartCalls).isEmpty();
+            assertThat(gateway.bodies).isEmpty();
+        }
+    }
+
     // ==================== 辅助 ====================
 
     /** 最近一次发给供应商的请求体 */
@@ -392,11 +470,12 @@ class ImageToolsTest {
         final List<String> urls = new ArrayList<>();
         final List<String> apiKeys = new ArrayList<>();
         final java.util.Map<String, byte[]> downloads = new java.util.HashMap<>();
+        final List<MultipartCall> multipartCalls = new ArrayList<>();
         JsonNode responseJson;
         Exception failure;
         Exception downloadFailure;
 
-        /** 脚本化下一次 postJson 的响应 */
+        /** 脚本化下一次 postJson / postMultipart 的响应 */
         void response(JsonNode node) {
             this.responseJson = node;
         }
@@ -406,6 +485,16 @@ class ImageToolsTest {
             urls.add(url);
             apiKeys.add(apiKey);
             bodies.add(body);
+            if (failure != null) {
+                throw failure;
+            }
+            return responseJson == null ? json("{}") : responseJson;
+        }
+
+        @Override
+        public JsonNode postMultipart(String url, String apiKey, Map<String, Object> fields,
+                                     byte[] imageBytes, String imageFileName, String imageMime) throws Exception {
+            multipartCalls.add(new MultipartCall(url, fields, imageBytes, imageFileName, imageMime));
             if (failure != null) {
                 throw failure;
             }
@@ -427,4 +516,8 @@ class ImageToolsTest {
             return bytes;
         }
     }
+
+    /** multipart 调用记录：验证图生图(edits) 到底把什么字节发给了供应商 */
+    private record MultipartCall(String url, Map<String, Object> fields,
+                                 byte[] imageBytes, String imageFileName, String imageMime) {}
 }

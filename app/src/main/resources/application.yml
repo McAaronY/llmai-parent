@@ -123,6 +123,10 @@ llm:
     public-url-prefix: /api/ai/images
     persist-remote-image: true       # 供应商给外链时下载存本地，避免链接过期后历史图丢失
     default-size: 1024x1024
+    # 图生图链路：edits-multipart=false（默认）走 /images/generations 的 image 数组；
+    # 供应商只支持 OpenAI 官方 /images/edits 时把它设为 true
+    edits-endpoint: /images/edits
+    edits-multipart: false
     # 尺寸白名单是刻意的：出图按像素计费，模型随手写 4096x4096 就是十几倍开销
     allowed-sizes:
       - 512x512
@@ -146,6 +150,22 @@ llm:
       max-tokens: 2048
       memory-enabled: false
 
+    # 图片生成专用 Agent：把「画图/改图」类问题单独收口，别让路由把它和通用聊天混在一起
+    imageAgent:
+      desc: 图片生成助手，负责文生图和图生图：按文字描述生成图片、把上传的图片改风格/改背景重新绘制 |
+        重要规则：你只负责出图。用户问"你是谁"就回答"我是图片生成助手，可以帮你把文字变成图片，也能把你给的图改出新风格"。
+        生成后必须在回答里原样带上返回的 Markdown 图片链接，不要改动地址、不要编造新地址
+      route-example: |
+        帮我画一只戴宇航员头盔的柴犬=>generateImage
+        生成一张赛博朋克风格的城市海报=>generateImage
+        把这张图改成水墨画风格=>generateImageFromImage
+      temperature: 0.7
+      max-tokens: 4096
+      memory-enabled: true
+      # 只给它出图两个工具：路由清单里看到 [工具: generateImage, generateImageFromImage] 就锁定它
+      tools:
+        - generateImage
+        - generateImageFromImage
     blogAgent:
       # 路由用的一句话能力介绍（意图识别只取 | 之前那句，且最多 llm.router.agent-desc-max-chars 字）
       desc: 博客写作助手，专门写博客/技术文章/公众号推文：定选题、起标题、列大纲、写正文、润色改写、出摘要与标签 |

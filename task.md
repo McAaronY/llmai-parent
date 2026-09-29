@@ -453,10 +453,25 @@ camelCase 示例也确认是对的。
 - 真连用例 `ImageToolsLiveTest`（`-Dimage.live=true` 开关，默认不跑）通过：生成 828KB PNG、
   文案只含「YYL 模型」、文件落 `ai_image_files` 后自动清理。
 
-**残留的三句（之前遗留，仍未改动）**
+**1+2 都已完成（2026-09-29 第二轮）**
 
-1. 图生图默认走 `/images/generations` 的 JSON 里带 `image` 数组；若供应商只支持 `/images/edits` multipart，
-   我再补一个适配（配置项已把字段名/数组形态做成可配，先试试够不够）。
-2. 工具当前绑定 `chatAgent`（通用助手）。要不要单独开一个 `imageAgent` 并在宣传词里写明「会出图」，让意图识别更稳？
-3. 你这次没有要求游客聊天 / 历史保留策略 / admin 接口模型名脱敏的调整，那几条仍按之前「待你定」归档。
+1. 图生图两条链路都支持：`llm.image.edits-multipart=false`（默认，JSON image 数组，agnes 已真连验证通过）
+   与 `edits-multipart=true`（multipart /images/edits，OpenAI 官方形态，参考图以文件字节提交）。
+   参考图统一先过 SSRF / 目录白名单 / 扩展名 / 大小校验。
+2. 新增专用 `imageAgent`（纯 yml）：desc + route-example + tools=[generateImage, generateImageFromImage]，
+   出图工具 `@AgentTool(agents={"imageAgent"})`，chatAgent 不再持有出图工具，画图请求稳定落到 imageAgent。
+   配套 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools`（工具只绑 imageAgent + 不缓存）。
+
+**第二轮异常记录（均已解决）**
+
+| # | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 图生图真连 StackOverflowError（1023 帧全是 `Pattern$Loop.match`） | 日志脱敏第一版用 `"{min,}"` 无界量词正则，请求体带 1MB+ base64 参考图时按字符递归崩栈 | `maskForLog` 改成线性扫描，补 `OkHttpImageGatewayTest` 3 例（含 2MB 输入不崩） |
+| 2 | 图生图回「找不到图片文件：20260929_xxx.png」 | 测试脚手架链接解析把 `img_` 前缀吃掉了 | live 测试改 indexOf 提取、保留完整名 |
+| 3 | 真连残留 3 张出图文件 | 早期失败时 finally 用错文件名/漏删结果图 | live 测试 finally 统一清理底图+结果图 |
+
+**真连（第二轮）**：文生图 1.14MB PNG；图生图（默认 JSON image）`[LIVE_IMG2IMG_OK]` 底图→改背景成功。
+结论：agnes 用默认 `edits-multipart=false` 即可，`true` 留给 OpenAI 官方 `(/images/edits)` 形态供应商。
+
+**真正待你定（仍未改）**：游客聊天 / 历史保留策略 / admin 接口模型名脱敏那几条，仍按历史归档。
 
