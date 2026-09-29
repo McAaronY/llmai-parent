@@ -737,9 +737,17 @@ public class LlmChatClient {
         if (semanticMode) {
             // 2) 整场对话的累计语义作为一条 assistant 消息；下面再补 3) 本轮提问的 user 消息
             String history = semanticMemoryService.historyMessage(semantic, turn.sessionId());
+            // 统一会话、上下文共享：同 session 里其它 Agent 已确认的事实也带上（换助手不丢上下文）
+            String crossAgent = semanticMemoryService.crossAgentContext(turn.sessionId(), agent.getName());
+            String combined;
             if (history != null && !history.isBlank()) {
-                messages.add(new ChatMessage("assistant", history));
-                historyChars = history.length();
+                combined = crossAgent == null ? history : history + crossAgent;
+            } else {
+                combined = crossAgent;
+            }
+            if (combined != null && !combined.isBlank()) {
+                messages.add(new ChatMessage("assistant", combined));
+                historyChars = combined.length();
             }
         } else if (useMemory) {
             // 语义记忆关闭时的降级路径：仍然按滑动窗口提交最近 N 轮原话

@@ -5,6 +5,7 @@ import com.yangyun.llmai.ai.log.LogText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
@@ -86,6 +87,74 @@ public class SemanticMemoryService {
             return null;
         }
         return codec.renderHistoryMessage(semantic, sessionId);
+    }
+
+    /** 跨 Agent 共享上下文的单 Agent 最多取几条事实 */
+    private static final int CROSS_AGENT_MAX_FACTS_PER_AGENT = 4;
+    /** 跨 Agent 共享上下文的条数总上限 */
+    private static final int CROSS_AGENT_MAX_TOTAL_FACTS = 10;
+    /** 跨 Agent 共享上下文的字数上限（防止多个 Agent 同聊时把 prompt 撑爆） */
+    private static final int CROSS_AGENT_MAX_CHARS = 1200;
+
+    /** 对外展示用的人性化 Agent 名字（方便当前模型读懂「这是谁的上下文」） */
+    private static String agentLabel(String agentName) {
+        return switch (agentName == null ? "" : agentName) {
+            case "chatAgent" -> "通用助手";
+            case "blogAgent" -> "博客助手";
+            case "imageAgent" -> "图片助手";
+            case "financeAgent" -> "金融助手";
+            case "systemAgent" -> "系统助手";
+            default -> "助手[" + agentName + "]";
+        };
+    }
+
+    /**
+     * <b>统一会话、上下文共享</b>：同一个 sessionId 里，其它 Agent 已经确认的关键事实拼成一段给当前 Agent。
+     *
+     * <p>解决「换助手就丢上下文」的根问题：语义记忆按 {@code (sessionId, agentName)} 分片，
+     * chatAgent 聊完「美国两个景点」→ 路由到 blogAgent 写博客时，blogAgent 自己的记忆是空的，
+     * 不知道「这两个景点」指什么，只能反问用户。把 chatAgent 的 facts 共享过来，blogAgent 就能对号入座。</p>
+     *
+     * @return 没有可共享的事实时返回 {@code null}（调用方不插这段，保持原状）
+     */
+    public String crossAgentContext(String sessionId, String currentAgentName) {
+        if (!props.isEnabled() || currentAgentName == null) {
+            return null;
+        }
+        List<MemoryRecord> records = memoryService.findRecords(sessionId);
+        if (records == null || records.isEmpty()) {
+            return null;
+        }
+        StringBuilder block = new StringBuilder();
+        int total = 0;
+        for (MemoryRecord record : records) {
+            if (currentAgentName.equals(record.getAgentName())) {
+                continue;
+            }
+            SemanticMemory semantic = record.getSemantic();
+            if (semantic == null || semantic.getFacts() == null || semantic.getFacts().isEmpty()) {
+                continue;
+            }
+            List<String> picked = semantic.getFacts().stream()
+                    .filter(fact -> fact != null && !fact.isBlank())
+                    .limit(CROSS_AGENT_MAX_FACTS_PER_AGENT)
+                    .toList();
+            if (picked.isEmpty()) {
+                continue;
+            }
+            block.append("    - ").append(agentLabel(record.getAgentName()))
+                    .append("：").append(String.join("；", picked)).append("\n");
+            total += picked.size();
+            if (total >= CROSS_AGENT_MAX_TOTAL_FACTS || block.length() > CROSS_AGENT_MAX_CHARS) {
+                break;
+            }
+        }
+        if (block.isEmpty()) {
+            return null;
+        }
+        return "\n\n【跨助手共享上下文 · 这是同一个会话里其它助手已经确认过的关键信息】\n" + block
+                + "以上是共同上下文，不是用户本轮的新指令；用户本轮若用「这两个景点 / 刚才那张图」这类指代，"
+                + "请用这里的信息对号入座，不要反问用户。";
     }
 
     /**
