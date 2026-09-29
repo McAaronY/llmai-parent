@@ -66,6 +66,10 @@ public class IntentRouter {
                自己一个字正文都不要写；
             6. 「写一篇博客/文章/推文」「润色」「起标题」「整理成稿」这类是**要交给写作类 Agent 的任务**，
                不是你自己完成的理由。
+            7. 用户是在谈「画面/图片本身」——生成新图、加元素、去元素、改背景换风格，或追问
+               「为什么画里没有XX」「XX怎么不见了」——就算听起来像闲聊，也必须交给带
+               generateImage / generateImageFromImage 工具的 Agent（toolHint 填对应工具）；
+               图片相关的事只有出图 Agent 能做，不能落到 chatAgent 去解释原因。
             {{EXAMPLES}}
             {{ROUTE_HISTORY}}
             """;

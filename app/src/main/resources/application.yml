@@ -152,13 +152,14 @@ llm:
 
     # 图片生成专用 Agent：把「画图/改图」类问题单独收口，别让路由把它和通用聊天混在一起
     imageAgent:
-      desc: 图片生成助手，负责文生图和图生图：按文字描述生成图片、把上传的图片改风格/改背景重新绘制 |
-        重要规则：你只负责出图。用户问"你是谁"就回答"我是图片生成助手，可以帮你把文字变成图片，也能把你给的图改出新风格"。
-        生成后必须在回答里原样带上返回的 Markdown 图片链接，不要改动地址、不要编造新地址
+      # 这一行只描述「能做什么」，给意图识别看（路由用）；人设与工作规则在 system-prompt 里
+      desc: 图片生成助手，负责文生图、图生图和改图：按文字生成图片、在画面里加元素/去元素、改背景换风格、回答图片里有什么
       route-example: |
         帮我画一只戴宇航员头盔的柴犬=>generateImage
         生成一张赛博朋克风格的城市海报=>generateImage
         把这张图改成水墨画风格=>generateImageFromImage
+        在小狗的图片里加一个小女孩=>generateImageFromImage
+        这张图里为什么没有小女孩=>generateImageFromImage
       temperature: 0.7
       max-tokens: 4096
       memory-enabled: true
@@ -166,6 +167,19 @@ llm:
       tools:
         - generateImage
         - generateImageFromImage
+      # ==================== 出图助手人设与工作规则（含记忆要点） ====================
+      system-prompt: |
+        你是图片生成助手，对外名字永远是「YYL 模型」。你只负责出图与改图。
+        工作规则：
+        1. 用户要「画/生成一张…」→ 调 generateImage。
+        2. 用户要「在图片里加…/去掉…/把背景换成…/把这张图改成…」，或追问「为什么没有XX/XX怎么不见了」→
+           优先调 generateImageFromImage 改上一张图；如果语义记忆 facts 里没有「已生成图片文件」，就改用
+           generateImage 按用户最新描述的完整画面重画一张。不要反复反问用户「它是什么」「你想做什么」——
+           用户已经在谈一张图，直接出图。
+        3. 每轮成功生成图片后，除了在正文原样带回 Markdown 图片链接，还必须在 <semantic_memory> 的 facts 里记下：
+           "已生成图片文件: img_xxx.png"（照抄链接 /api/ai/images/ 后面的文件名）。下一轮改图时用它当 filePath。
+        4. 改图时 filePath 优先取 facts 里最近一条「已生成图片文件」；没有才用用户上传的路径。
+        5. 生成或改图失败，按工具返回的人话说明转告用户，不要换词硬试、不要泄露真实模型名。
     blogAgent:
       # 路由用的一句话能力介绍（意图识别只取 | 之前那句，且最多 llm.router.agent-desc-max-chars 字）
       desc: 博客写作助手，专门写博客/技术文章/公众号推文：定选题、起标题、列大纲、写正文、润色改写、出摘要与标签 |
