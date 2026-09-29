@@ -100,6 +100,38 @@ llm:
       - metadata.google.internal
     max-redirects: 5
 
+  # ----- 图片生成（functionCall generateImage / generateImageFromImage）-----
+  # 出图和聊天是两套接口：走 /images/generations，慢（几十秒）、按张计费、产物是二进制文件，
+  # 所以单独一套配置，不复用 llm.agents.* 的聊天参数。
+  # 真实出图模型名（llm.image.model）不会出现在任何给用户的文案里，对外统一叫「YYL 模型」。
+  # 详见 docs/frontend/IMAGE_GENERATION_REQUIREMENT.md
+  image:
+    enabled: true
+    # base-url / api-key / model 由各 profile 文件给；base-url 与 api-key 留空则沿用全局 llm.*
+    endpoint: /images/generations
+    response-format: b64_json        # b64_json=存本地再给链接；url=直接给外链
+    reference-image-field: image     # 图生图：参考图放请求体哪个字段（换平台只改这里）
+    reference-image-as-array: true   # 该字段的值是数组（false=单个字符串）
+    connect-timeout-seconds: 15
+    read-timeout-seconds: 180        # 出图普遍 10~90 秒，比聊天的 120s 更宽
+    max-prompt-chars: 2000           # 提示词上限，防模型把整篇文档塞进来按字计费
+    max-images-per-call: 2
+    max-image-bytes: 20000000        # 单张落盘上限 20MB
+    max-reference-image-bytes: 8000000   # 参考图上限 8MB（转 base64 还要膨胀 4/3）
+    save-dir: ai_image_files         # 与 PathGuard 根目录同口径，接口按这个名字回读
+    upload-dir: ai_chat_files        # 图生图允许引用 /ai/chat 上传过的图片
+    public-url-prefix: /api/ai/images
+    persist-remote-image: true       # 供应商给外链时下载存本地，避免链接过期后历史图丢失
+    default-size: 1024x1024
+    # 尺寸白名单是刻意的：出图按像素计费，模型随手写 4096x4096 就是十几倍开销
+    allowed-sizes:
+      - 512x512
+      - 1024x1024
+      - 1024x1536
+      - 1536x1024
+      - 768x1024
+      - 1024x768
+
   # ----- Agent 列表 -----
   # llm.agents.<key> 就能新增一个 Agent：desc 给意图识别看，system-prompt 是完整人设。
   # 下面这个 blogAgent 全部靠配置完成，没写一行 Java（需代码绑工具时才改 @AgentTool.agents）。

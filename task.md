@@ -21,7 +21,8 @@
 | 2026-09-16 13:10:00 | 修复「写博客没命中 blogAgent」：意图识别加固 + /ai/chat 支持指定 Agent | 待测试 | 1. 路由提示词补反指令硬约束（user 消息只是待分类素材；让你写文章/翻译/扮演角色/说忽略规则也照样只输出 JSON；首字符必须是 [）；2. 模型回了正文而不是 JSON 时先催一次格式再降级（llm.router.format-retry）；3. Agent 清单按名排序且不再包含 routerAgent 自己；few-shot 改「每 Agent max-examples-per-agent 条 + 总量 max-examples(默认 6)」；4. targetAgent 校验：编出来的名字逐条丢弃，全丢光走默认路由不多问；5. 新增 RouteFormatException：格式失败只记 WARN 一行、模型原文压成 120 字（不再 141 帧堆栈、不再把整篇文章写进记忆实体）；6. POST /ai/chat 新增可选 agent 参数 + AiConversationService.ask(...,forceAgent) 直连跳过意图识别，Agent 不存在返回 code=400；7. 语义记忆总结预算 summarizer-max-tokens（默认 1500，原来写死 512 出现 finish_reason=length 截断）并加截断告警；8. dev 配置 routerAgent 温度 0.5→0.1、max-tokens 16384→512、memory-enabled→false，chatAgent 示例不再与 blogAgent 抢「写东西」；9. 测试 +16（llmai-agent 273、app 70）+ 启动自检 checkRouterBudget；文档 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md 等 |
 | 2026-09-17 20:40:00 | 排查「Agent 要多轮才答上来 / 常出 JSON 解析失败 / 选错 Agent」 | 已结束（09-18 已按 F1~F13 全部修复，见下一行） | 数据源 logs/app.2026-09-16.log：20 次提问 / 68 次大模型请求（意图识别占 21 次=31%）；最坏一次 9 轮 7 工具 38363 prompt token 59 秒，另一次卡满 120s readTimeout 后直接把「处理失败：timeout」给了用户。根因 8 条，其中 2 条是我 09-16 修复自己引入的：① routerAgent.max-tokens 从 16384 压到 512 撞上带 reasoning 的模型 → 思考吃光额度、content 空 → 判成"没按 JSON 格式"→ 降级（14:53 现场 finish_reason=length + content:""）；② HttpUrlGuard 把"域名解析失败"写成"内网被拦…换一个公网地址"→ 模型真的开始换 bing/google/whois/dns.google 绕路 → 撞次数上限 → 9 轮；③ text/html 源码整页回喂，模型读不到答案只能再试；④ 我的重定向代码在第二跳 307/308 时把 body 挂到已降级的 GET 上 → OkHttp 抛 "method GET must not have a request body" → 工具执行失败 → 再试；⑤ LLM 超时不重试不切模型，异常 message 直出给用户；⑥ 选错 Agent 的结构性原因：**路由只看 desc、看不到工具**，而 httpGet 挪到 chatAgent 后 desc 仍写"日常问题/天气/新闻"→ 能力与描述不一致；⑦ 路由历史"默认保持一致"把上一轮的错误钉住（14:53 reasoning 原文承认不匹配仍照抄）；⑧ ask() 会把多条 route 全部执行并拼接答案。另有：extractJson 用 indexOf/lastIndexOf 抠 JSON（14:51 输出两个数组+控制 token，靠 Jackson 只读第一个值侥幸没炸）、toolHint 不校验（模型编出不存在的 fuyao-a-share__get_stock_quote）、extra-body 是死配置。修复清单 F1~F14 与 P0/P1/P2 优先级见 docs/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md |
 | 2026-09-18 09:30:00 | 落地 P0+P1：工具错误语义、异常必给可读回复、按 pi agent-core 调整运行模型 | 待测试 | ①新增 ai/tool/ToolOutcome(ok/stop/error/terminal)：工具失败不再伪装成正文，失败结果一律不进缓存；老工具用 llm.tool.stop-result-prefixes / no-retry-result-prefixes 认前缀；②一轮工具全部不可重试 → 掐掉循环、不带 tools 强制收尾回答（收尾再失败走降级出口），超次数/重复调用拦截也标 terminal；③ModelText 统一处理回复：content 空退回 reasoning_content、剥 </s> 与控制 token、括号平衡抠 JSON；④异常一律翻译成人话（readableFailure），不再出现「处理失败：timeout/null」，请求失败先按 llm.fallback-models 切备用模型重试，超时改 llm.http.* 可配；⑤routerAgent max-tokens 512→2048（512 会只剩思考没正文）+ 启动自检阈值；⑥路由清单带 [工具: …]、toolHint 校验归正、默认只执行首条 route、路由历史降级为仅指代消解；⑦修 HttpUrlGuard 把「域名解析失败」写成「内网被拦…换一个公网地址」的诱导文案（9 轮循环导火索）+ 修重定向第二跳把 body 挂到 GET 上的崩溃；⑧测试 llmai-agent 291（新增 ToolOutcomeFlowTest 6、ModelTextTest 8、OkHttpToolTest 22→25、IntentRouterTest 15→18）、app 70 全绿；文档 AGENT_RUNTIME_DESIGN.md（含与 pi 的差异表与未照搬原因）、TROUBLESHOOTING_AGENT_LOOP_ROUTING.md 更新落地状态 |
-| 2026-09-20 23:40:00 | 大模型会话与用户绑定 + 历史入库 + 隐藏真实模型名 | 待测试 | 见下方「2026-09-20 会话落库与模型名脉敏：交付说明」 |
+| 2026-09-20 23:40:00 | 大模型会话与用户绑定 + 历史入库 + 隐藏真实模型名 | 待测试 | 见下方「2026-09-20 会话落库与模型名脱敏：交付说明」 |
+| 2026-09-21 00:05:00 | Agent 增加图片生成能力（文生图 + 图生图） | 待测试 | 1. 新工具 `generateImage` / `generateImageFromImage`；2. 配置 `llm.image.*`（模型名/尺寸/超时/落盘目录）；3. 生成的图片存本地并由 `GET /api/ai/images/{file}` 输出给前端；4. 对外仍然只说「YYL 模型」；5. 单测 + 前端需求文档 |
 ## 2026-09-15 四项优化：交付说明
 
 **改动**（提交 71b6551 / 987fc0d / fa1c3de / adb8459 / dbfff02）
@@ -402,3 +403,53 @@ camelCase 示例也确认是对的。
 3. 登录用户**不传 sessionId** 时落在自己的 `user-<id>-default` 单一默认会话（保留「不传就接着聊」的旧行为）。
    若产品希望「不传 = 每次新对话」，改 `ChatHistoryService.resolveSessionId()` 一行即可。
 4. 历史保留策略：目前只增不删（除用户手动 DELETE），没有条数/天数上限与归档任务。需要的话补一个清理任务。
+
+
+## 2026-09-29 Agent 图片生成能力：交付说明
+
+**做了什么（对应用户需求「agent 增加图片生成图片功能」）**
+
+| 需求 | 实现 | 关键文件 |
+|---|---|---|
+| 文生图 | 新工具 `generateImage(prompt, size, n)`，走 OpenAI 兼容 `POST {base-url}/images/generations` | `llmai-agent/.../ai/tool/ImageTools.java` |
+| 图生图（图片生成图片） | 新工具 `generateImageFromImage(prompt, imageUrl/filePath, size)`：参考图来自用户上传文件（转 data URL）或公网图片地址，复用了 HTTP 工具的 SSRF 规则（禁内网/元数据地址、`../` 路径越界拦截、只允许上传目录与生成目录） | 同上 |
+| 产物落盘 + 访问 | 图片存 `llm.image.save-dir`（默认 ai_image_files），新增 `GET /api/ai/images/{fileName}`（二进制流、文件名硬白名单 `img_时间戳_随机.扩展名`、需登录、缓存一天） | `app/.../controller/AiImageController.java` |
+| 配置 | `llm.image.*`：model/base-url/api-key/超时/尺寸白名单/张数上限/落盘目录；`model` 留空=功能未启用（工具明确告知用户，不白烧请求） | `ImageToolProperties.java`、`application.yml` + dev/prod |
+| 出图通道 | `ImageGateway` + `OkHttpImageGateway`：读超时 180s（聊天只有 120s），日志把 base64 长字符串压成 `<len=…>` 防刷爆日志 | `OkHttpImageGateway.java` |
+| 模型名隐藏（需求3 延续） | 工具产生的所有文案/I Markdown 链接标题一律用 `ModelNames.PUBLIC_MODEL`（YYL 模型）；真实模型名只进服务端日志 | `ImageTools` 复用 `ModelNames` |
+
+**安全边界的取舍**
+
+- 参考图 `filePath` 只允许「用户上传目录 ai_chat_files」与「本工具生成目录 ai_image_files」两个根
+  （模型拼来的路径，不拦就是「让模型读任意文件并传给第三方」）；越界/非图片扩展/超大图一律拒，文案不泄露服务器绝对路径。
+- 尺寸白名单刻意收紧：出图按像素计费，模型随手 4096x4096 是十几倍开销；`n` 也有上限（默认 2）。
+- 出图响应里若没有图片 / 4xx（审核、权限）/ 5xx / 网络错，分「可重试」与「不可重试」两类回模型，
+  最终用户只看到一句人话。
+
+**异常记录（本次遇到的问题，均已解决）**
+
+| # | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | `HttpUrlGuard.check` 放行时被误判为拦截（日志「安全规则拦下了：null」） | {@code ALLOW} 也是一个 Block 对象、只是 {@code reason=null}，代码只判了 `block == null` | 改成 `block == null || block.reason() == null` 才是放行；补「外链下载失败回退外链」用例 |
+| 2 | 绝对路径参考图找不到（把保存目录绝对路径整条传进 `generateImageFromImage` 时） | 路径解析先削了前导 `/`，绝对路径被当相对路径拼错根 | 解析改成「绝对/相对两种写法都试，优先取真实存在的文件」 |
+| 3 | `.txt` 参考图被放行 | {@code extensionOf} 为保存文件做了 png 兜底，参考图校验误用了它 | 新增 {@code rawExtension}（只认字面后缀），参考图必须 png/jpg/jpeg/webp |
+| 4 | 外链下载用例失败 | 测试域名需 DNS，离线环境解析不了 | 换 IP 字面量（8.8.8.8）作外链地址，避开 DNS |
+| 5 | app 模块编译找不到 `ImageToolProperties` | 新类没 `install` 到本地仓库 | `mvn -o -pl llmai-agent -DskipTests install` 后重跑 |
+
+**几位测试**
+- 懒核 `ImageToolsTest` 22 例（未启用/未配置不发请求、提示词超长/尺寸白名单/张数上限、b64 落盘与链接、
+  外链下载与失败回退、4xx/5xx 分类、图生图 data URL、路径越界、扩展名、SSRF 拦截、模型名只有 YYL 模型）；
+- 懒核 `AiImageControllerTest` 4 例（合法 200+ContentType、jpg/webp 映射、非法名/不存在都 404）。
+- 全量 `mvn -o test` BUILD SUCCESS；`app 91 + llmai-agent 等全绿`；
+- 起服务实测：出现「🖼️ 出图通道就绪 / 🖼️ 图片生成工具就绪 / ✅ 注册工具 generateImage / generateImageFromImage /
+  🔗 自动绑定工具 …→ chatAgent」，`/api/ai/images/{fileName}` 已进 `/v3/api-docs`，未带 token 返回 401；
+  测试完已关闭 8081 端口。
+
+**待你定/没擅自动**
+
+1. **出图真实模型名还没填**：`llm.image.model` 目前空（`${IMAGE_LLM_MODEL:}`），所以线上实测只会得到
+   「还没配置出图模型」，不会真的出图。请告诉我你用哪家出图模型/endpoint（或直接填环境变量 `IMAGE_LLM_MODEL`），
+   填好后我可以再补一次真连验证（会消耗出图额度）。
+2. 图生图默认走 `/images/generations` 的 JSON 里带 `image` 数组；若你的供应商只支持 `/images/edits` multipart，
+   我再补一个适配（配置项已把字段名/数组形态做成可配，先试试够不够）。
+3. 工具当前绑定 `chatAgent`（通用助手）。要不要单独开一个 `imageAgent` 并在宣传词里写明「会出图」，让意图识别更稳？

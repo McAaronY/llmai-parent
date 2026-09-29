@@ -42,6 +42,14 @@ llm:
   default-model: ${LLM_MODEL:qwen3.8-max}
   default-temperature: 0.1
   default-max-tokens: 4096
+
+  # ===== 图片生成（真实模型名对外不暴露，统一显示「YYL 模型」）=====
+  # model 留空 = 功能没开：工具会回一句「还没配置出图模型」并让模型转告用户，不会白烧一次请求。
+  # base-url / api-key 留空则沿用上面的 llm.base-url / llm.api-key。
+  image:
+    base-url: ${IMAGE_LLM_BASE_URL:}
+    api-key: ${IMAGE_LLM_API_KEY:${LLM_API_KEY:}}
+    model: ${IMAGE_LLM_MODEL:}
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
