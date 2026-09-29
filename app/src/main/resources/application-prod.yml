@@ -49,7 +49,7 @@ llm:
   image:
     base-url: ${IMAGE_LLM_BASE_URL:}
     api-key: ${IMAGE_LLM_API_KEY:${LLM_API_KEY:}}
-    model: ${IMAGE_LLM_MODEL:}
+    model: ${IMAGE_LLM_MODEL:agnes-image-2.5-flash}
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆

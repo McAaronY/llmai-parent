@@ -445,11 +445,18 @@ camelCase 示例也确认是对的。
   🔗 自动绑定工具 …→ chatAgent」，`/api/ai/images/{fileName}` 已进 `/v3/api-docs`，未带 token 返回 401；
   测试完已关闭 8081 端口。
 
-**待你定/没擅自动**
+**模型名已定 + 真连验证通过（2026-09-29）**
 
-1. **出图真实模型名还没填**：`llm.image.model` 目前空（`${IMAGE_LLM_MODEL:}`），所以线上实测只会得到
-   「还没配置出图模型」，不会真的出图。请告诉我你用哪家出图模型/endpoint（或直接填环境变量 `IMAGE_LLM_MODEL`），
-   填好后我可以再补一次真连验证（会消耗出图额度）。
-2. 图生图默认走 `/images/generations` 的 JSON 里带 `image` 数组；若你的供应商只支持 `/images/edits` multipart，
+- 你提供 `agnes-2.5-flash` → 真连 `/v1/images/generations` 发现它是**对话模型**，供应商回
+  `400 invalid_request: Model agnes-2.5-flash is a chat model. Use /v1/chat/completions`。
+- 查网关 `/v1/models` 拿到出图模型清单，最终用 **`agnes-image-2.5-flash`**（另有 2.0/2.1 两档可换）。
+- 真连用例 `ImageToolsLiveTest`（`-Dimage.live=true` 开关，默认不跑）通过：生成 828KB PNG、
+  文案只含「YYL 模型」、文件落 `ai_image_files` 后自动清理。
+
+**残留的三句（之前遗留，仍未改动）**
+
+1. 图生图默认走 `/images/generations` 的 JSON 里带 `image` 数组；若供应商只支持 `/images/edits` multipart，
    我再补一个适配（配置项已把字段名/数组形态做成可配，先试试够不够）。
-3. 工具当前绑定 `chatAgent`（通用助手）。要不要单独开一个 `imageAgent` 并在宣传词里写明「会出图」，让意图识别更稳？
+2. 工具当前绑定 `chatAgent`（通用助手）。要不要单独开一个 `imageAgent` 并在宣传词里写明「会出图」，让意图识别更稳？
+3. 你这次没有要求游客聊天 / 历史保留策略 / admin 接口模型名脱敏的调整，那几条仍按之前「待你定」归档。
+
