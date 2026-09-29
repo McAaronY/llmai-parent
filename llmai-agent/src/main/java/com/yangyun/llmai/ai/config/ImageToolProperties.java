@@ -89,6 +89,12 @@ public class ImageToolProperties {
     /** 图生图的参考图上限（字节）：转 base64 后还要膨胀 4/3，所以这里比出图更紧 */
     private long maxReferenceImageBytes = 8_000_000L;
 
+    /**
+     * 生成图落盘前的体积目标（字节）：超过就压缩，压不到就按最大压缩比（在
+     * {@code ImageCompressor} 里实现）。默认 500KB = 512000。
+     */
+    private int compressTargetBytes = 512_000;
+
     // ==================== 产物存放 ====================
 
     /** 生成图片的存放目录（相对进程工作目录，与 {@code ai_chat_files} 同一套口径） */

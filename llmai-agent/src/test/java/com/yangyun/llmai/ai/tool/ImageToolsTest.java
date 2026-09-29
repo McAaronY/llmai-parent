@@ -11,6 +11,10 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -164,6 +169,22 @@ class ImageToolsTest {
         List<Path> saved = Files.list(Path.of(props.getSaveDir())).toList();
         assertThat(saved).hasSize(1);
         assertThat(Files.readString(saved.getFirst())).isEqualTo("hello-image");
+    }
+
+    @Test
+    @DisplayName("大 PNG 生成后自动压缩成 ≤500KB 的 jpg")
+    void bigImageCompressedIntoJpg() throws Exception {
+        byte[] bigPng = bigGradientPng(1400);
+        assertThat(bigPng.length).isGreaterThan(512_000);
+        gateway.response(json("{\"data\":[{\"b64_json\":\"" + Base64.getEncoder().encodeToString(bigPng) + "\"}]}"));
+
+        ToolOutcome outcome = tools.generateImage("一张渐变测试图", "1024x1024", 1);
+
+        assertThat(outcome.error()).isFalse();
+        assertThat(outcome.text()).contains(".jpg)").doesNotContain(".png)");
+        List<Path> saved = Files.list(Path.of(props.getSaveDir())).toList();
+        assertThat(saved).hasSize(1);
+        assertThat(Files.size(saved.getFirst())).isLessThanOrEqualTo(props.getCompressTargetBytes());
     }
 
     @Test
@@ -454,6 +475,24 @@ class ImageToolsTest {
 
     private static String b64(String raw) {
         return Base64.getEncoder().encodeToString(raw.getBytes());
+    }
+
+    /** 造一张远大于 512KB 的「平滑底+微噪声」PNG：无损格式被噪声撑大，JPEG 能压进 500KB */
+    private static byte[] bigGradientPng(int size) throws IOException {
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        java.util.Random random = new java.util.Random(7);
+        for (int y = 0; y < size; y++) {
+            float ratio = y / (float) (size - 1);
+            for (int x = 0; x < size; x++) {
+                int r = Math.max(0, Math.min(255, (int) (ratio * 255) + random.nextInt(17) - 8));
+                int g = Math.max(0, Math.min(255, 80 + random.nextInt(17) - 8));
+                int b = Math.max(0, Math.min(255, (int) ((1.0f - ratio) * 255) + random.nextInt(17) - 8));
+                image.setRGB(x, y, (r << 16) | (g << 8) | b);
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 
     private static JsonNode json(String text) {

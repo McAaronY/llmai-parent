@@ -308,8 +308,8 @@ public class ImageTools {
                         item.path("image_url").asText(""));
                 String b64 = item.path("b64_json").asText("");
                 if (!b64.isBlank()) {
-                    String fileName = newFileName("png");
-                    writeImage(Base64.getDecoder().decode(b64.replace("\n", "").replace("\r", "")), fileName);
+                    byte[] bytes = Base64.getDecoder().decode(b64.replace("\n", "").replace("\r", ""));
+                    String fileName = writeImage(bytes, "png");
                     files.add(fileName);
                     links.add(publicUrl(fileName));
                 } else if (!remoteUrl.isBlank()) {
@@ -398,14 +398,30 @@ public class ImageTools {
                 + Integer.toHexString(RANDOM.nextInt(0x10000)) + "." + extension;
     }
 
-    private void writeImage(byte[] bytes, String fileName) throws IOException {
+    /**
+     * 落盘：先过单张上限，再压到 {@code llm.image.compress-target-bytes} 以内（压不到就按最大压缩比）。
+     *
+     * @return 最终文件名（压缩后可能从 png 变成 jpg）
+     */
+    private String writeImage(byte[] bytes, String preferredExtension) throws IOException {
         if (bytes.length > props.getMaxImageBytes()) {
             throw new IOException("图片 " + bytes.length + " 字节，超过单张上限 "
                     + props.getMaxImageBytes() + " 字节");
         }
         Path dir = Paths.get(props.getSaveDir()).toAbsolutePath().normalize();
         Files.createDirectories(dir);
-        Files.write(dir.resolve(fileName), bytes);
+
+        ImageCompressor.Result compressed = ImageCompressor.compress(bytes, props.getCompressTargetBytes());
+        String extension = compressed.extension() != null ? compressed.extension() : preferredExtension;
+        String fileName = newFileName(extension);
+        Files.write(dir.resolve(fileName), compressed.bytes());
+        if (compressed.bytes().length > props.getCompressTargetBytes()) {
+            log.warn("🖼️ 压缩后仍超过目标体积（已按最大压缩比）: {} 原始={}B 压后={}B 目标={}B",
+                    fileName, bytes.length, compressed.bytes().length, props.getCompressTargetBytes());
+        } else {
+            log.info("🖼️ 图片落盘: {} 原始={}B 压后={}B", fileName, bytes.length, compressed.bytes().length);
+        }
+        return fileName;
     }
 
     /** 外链图片按配置下载存本地；下载失败返回 null（调用方退回外链） */
@@ -420,9 +436,7 @@ public class ImageTools {
         }
         try {
             byte[] bytes = gateway.getBytes(remoteUrl, props.getMaxImageBytes());
-            String fileName = newFileName(extensionOf(remoteUrl));
-            writeImage(bytes, fileName);
-            return fileName;
+            return writeImage(bytes, extensionOf(remoteUrl));
         } catch (Exception e) {
             log.warn("🖼️ 外链图片下载失败，退回原始外链: {}", e.toString());
             return null;

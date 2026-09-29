@@ -117,6 +117,7 @@ llm:
     max-prompt-chars: 2000           # 提示词上限，防模型把整篇文档塞进来按字计费
     max-images-per-call: 2
     max-image-bytes: 20000000        # 单张落盘上限 20MB
+    compress-target-bytes: 512000    # 生成图落盘前的目标体积（500KB），压不到就按最大压缩比
     max-reference-image-bytes: 8000000   # 参考图上限 8MB（转 base64 还要膨胀 4/3）
     save-dir: ai_image_files         # 与 PathGuard 根目录同口径，接口按这个名字回读
     upload-dir: ai_chat_files        # 图生图允许引用 /ai/chat 上传过的图片
