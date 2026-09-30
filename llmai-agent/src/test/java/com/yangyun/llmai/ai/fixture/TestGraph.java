@@ -74,7 +74,7 @@ public class TestGraph {
 
     public final LlmChatClient chatClient =
             new LlmChatClient(requestExecutor, modelRouter, memory, semanticMemory,
-                    toolFactory, skillService, objectMapper, props);
+                    toolFactory, skillService, objectMapper, props, null);
     public final AgentRegistry registry = new AgentRegistry();
     public final IntentRouter intentRouter = new IntentRouter(chatClient, registry, memory, props);
     public final ConversationSessionStore sessionStore = new InMemoryConversationSessionStore();

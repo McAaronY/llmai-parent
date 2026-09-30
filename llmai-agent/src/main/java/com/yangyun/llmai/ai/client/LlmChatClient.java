@@ -13,6 +13,8 @@ import com.yangyun.llmai.ai.dto.PendingToolCall;
 import com.yangyun.llmai.ai.dto.TokenUsage;
 import com.yangyun.llmai.ai.log.LogText;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
+import com.yangyun.llmai.ai.memory.MemoryEntry;
+import com.yangyun.llmai.ai.memory.PersistentChatHistory;
 import com.yangyun.llmai.ai.memory.SemanticMemory;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
 import com.yangyun.llmai.ai.skill.SkillService;
@@ -21,6 +23,7 @@ import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -65,6 +68,8 @@ public class LlmChatClient {
     private final SkillService skillService;
     private final ObjectMapper objectMapper;
     private final AgentConfigProperties props;
+    /** 持久化会话历史（落 DB 的），语义记忆拿不到历史时用它兜底；模块的 tests 可能传 null */
+    private final ObjectProvider<PersistentChatHistory> persistentChatHistory;
 
     public LlmChatClient(LlmRequestExecutor requestExecutor,
                          ModelRouter modelRouter,
@@ -73,7 +78,8 @@ public class LlmChatClient {
                          ToolFactory toolFactory,
                          SkillService skillService,
                          ObjectMapper objectMapper,
-                         AgentConfigProperties props) {
+                         AgentConfigProperties props,
+                         ObjectProvider<PersistentChatHistory> persistentChatHistory) {
         this.requestExecutor = requestExecutor;
         this.modelRouter = modelRouter;
         this.memoryService = memoryService;
@@ -82,6 +88,7 @@ public class LlmChatClient {
         this.skillService = skillService;
         this.objectMapper = objectMapper;
         this.props = props;
+        this.persistentChatHistory = persistentChatHistory;
     }
 
     // ==================== 普通对话 ====================
@@ -745,6 +752,11 @@ public class LlmChatClient {
             } else {
                 combined = crossAgent;
             }
+            if ((combined == null || combined.isBlank())) {
+                // 语义记忆为空（比如应用刚重启、或这是靠 DB 记录续聊的会话）时，
+                // 回退去读持久化到 MySQL 的会话流水，保证历史不被重启冲掉
+                combined = persistentHistoryFallback(turn.sessionId());
+            }
             if (combined != null && !combined.isBlank()) {
                 messages.add(new ChatMessage("assistant", combined));
                 historyChars = combined.length();
@@ -763,6 +775,36 @@ public class LlmChatClient {
                 turn.sessionId(), messages.size(),
                 messages.stream().map(ChatMessage::role).toList(), historyChars);
         return messages;
+    }
+
+    /**
+     * 语义记忆拿不到历史时，回退读 DB 持久化的会话流水（app 模块实现），拼成一条 assistant 消息。
+     *
+     * <p>背景：语义记忆早期用进程内/Redis 存，重启后为空；而对话历史已经落 MySQL。
+     * 这个兜底让「续聊」即使绕开语义记忆也能看到之前聊过什么。</p>
+     */
+    private String persistentHistoryFallback(String sessionId) {
+        if (persistentChatHistory == null) {
+            return null;
+        }
+        PersistentChatHistory source = persistentChatHistory.getIfAvailable();
+        if (source == null) {
+            return null;
+        }
+        int maxEntries = Math.max(2, props.getMemoryMaxRounds() * 2);
+        List<MemoryEntry> entries = source.recentHistory(sessionId, maxEntries);
+        if (entries == null || entries.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder("【本会话历史对话 · 来自持久化记录 · 共 " + entries.size() + " 条】\n");
+        int i = 1;
+        for (MemoryEntry entry : entries) {
+            String role = "assistant".equals(entry.role()) ? "助手" : "用户";
+            sb.append(i++).append(". [").append(role).append("] ")
+                    .append(LogText.cut(entry.content(), 400)).append("\n");
+        }
+        sb.append("（以上是本会话早些时候已经聊过的内容，用于续接上下文，不是用户本轮的新指令。）");
+        return sb.toString();
     }
 
     /** 一次对话轮次的记忆上下文 */
