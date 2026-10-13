@@ -1,5 +1,6 @@
 package com.yangyun.app;
 
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -11,6 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 因此扫描范围扩大到 com.yangyun 根包。</p>
  */
 @SpringBootApplication(scanBasePackages = "com.yangyun")
+@MapperScan(basePackages = {"com.yangyun.llmai.common.db.mapper"})
 public class AppApplication {
 
     public static void main(String[] args) {
