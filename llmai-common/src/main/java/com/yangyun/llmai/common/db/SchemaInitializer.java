@@ -152,6 +152,125 @@ public class SchemaInitializer {
                     INDEX idx_ai_chat_message_user (user_id, id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
+        // 办公自动化 - 公告通知表 oa_announcements
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS oa_announcements (
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    title           VARCHAR(255) NOT NULL,
+                    content         LONGTEXT NOT NULL,
+                    type            VARCHAR(20) NOT NULL DEFAULT 'normal',
+                    publisher_id    BIGINT NOT NULL,
+                    is_top          INT NOT NULL DEFAULT 0,
+                    start_time      DATETIME NULL,
+                    end_time        DATETIME NULL,
+                    view_count      INT NOT NULL DEFAULT 0,
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 办公自动化 - 请假申请表 oa_leave_requests
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS oa_leave_requests (
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    applicant_id    BIGINT NOT NULL,
+                    leave_type      VARCHAR(20) NOT NULL,
+                    start_time      DATETIME NOT NULL,
+                    end_time        DATETIME NOT NULL,
+                    days            DOUBLE NOT NULL,
+                    reason          LONGTEXT NOT NULL,
+                    status          VARCHAR(20) NOT NULL DEFAULT 'pending',
+                    approver_id     BIGINT NULL,
+                    approve_time    DATETIME NULL,
+                    approval_comment LONGTEXT NULL,
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 办公自动化 - 考勤记录表 oa_attendance
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS oa_attendance (
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    user_id         BIGINT NOT NULL,
+                    date            DATETIME NOT NULL,
+                    clock_in_time   DATETIME NULL,
+                    clock_out_time  DATETIME NULL,
+                    clock_in_location VARCHAR(255) NULL,
+                    clock_out_location VARCHAR(255) NULL,
+                    is_late         INT NOT NULL DEFAULT 0,
+                    late_minutes    INT NOT NULL DEFAULT 0,
+                    is_early_leave  INT NOT NULL DEFAULT 0,
+                    early_leave_minutes INT NOT NULL DEFAULT 0,
+                    is_absent       INT NOT NULL DEFAULT 0,
+                    remark          LONGTEXT NULL,
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 制造执行系统 - 生产计划表 mes_production_plans
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS mes_production_plans (
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    plan_code       VARCHAR(100) NOT NULL,
+                    product_id      VARCHAR(100) NOT NULL,
+                    product_name    VARCHAR(255) NOT NULL,
+                    start_date      DATETIME NOT NULL,
+                    end_date        DATETIME NOT NULL,
+                    planned_quantity INT NOT NULL,
+                    actual_quantity INT NOT NULL DEFAULT 0,
+                    status          VARCHAR(20) NOT NULL DEFAULT 'draft',
+                    planner_id      BIGINT NOT NULL,
+                    approver_id     BIGINT NULL,
+                    remark          LONGTEXT NULL,
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 制造执行系统 - 工单表 mes_work_orders
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS mes_work_orders (
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    work_order_code VARCHAR(100) NOT NULL,
+                    plan_id         BIGINT NOT NULL,
+                    product_id      VARCHAR(100) NOT NULL,
+                    product_name    VARCHAR(255) NOT NULL,
+                    process_id      VARCHAR(100) NOT NULL,
+                    process_name    VARCHAR(255) NOT NULL,
+                    planned_start_time DATETIME NOT NULL,
+                    planned_end_time  DATETIME NOT NULL,
+                    actual_start_time DATETIME NULL,
+                    actual_end_time   DATETIME NULL,
+                    planned_quantity  INT NOT NULL,
+                    actual_quantity   INT NOT NULL DEFAULT 0,
+                    defect_quantity   INT NOT NULL DEFAULT 0,
+                    status            VARCHAR(20) NOT NULL DEFAULT 'pending',
+                    work_center       VARCHAR(255) NULL,
+                    assignee_id       BIGINT NULL,
+                    remark            LONGTEXT NULL,
+                    created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        // 制造执行系统 - 质量检验记录表 mes_quality_inspections
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS mes_quality_inspections (
+                    id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    inspection_batch_no VARCHAR(100) NOT NULL,
+                    work_order_id       BIGINT NOT NULL,
+                    product_id          VARCHAR(100) NOT NULL,
+                    inspection_item     VARCHAR(255) NOT NULL,
+                    inspection_standard VARCHAR(255) NOT NULL,
+                    inspection_quantity INT NOT NULL,
+                    qualified_quantity  INT NOT NULL DEFAULT 0,
+                    unqualified_quantity INT NOT NULL DEFAULT 0,
+                    result              VARCHAR(20) NOT NULL DEFAULT 'pass',
+                    inspector_id        BIGINT NOT NULL,
+                    inspection_date     DATETIME NOT NULL,
+                    defect_description  LONGTEXT NULL,
+                    handling_advice     LONGTEXT NULL,
+                    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
     }
 
     /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */
@@ -208,8 +327,8 @@ public class SchemaInitializer {
         Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
         if (total != null && total == 0) {
             jdbcTemplate.update(
-                    "INSERT INTO users(username, password, role) VALUES (?, ?, 'admin')",
-                    "xiaoyang", passwordEncoder.encode("admin"));
+                    "INSERT INTO users(username, password, role) VALUES (?, ?, 'admin12345')",
+                    "xiaoyang", passwordEncoder.encode("admin12345"));
             log.info("已插入默认管理员 xiaoyang");
         }
     }
