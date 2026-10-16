@@ -1,0 +1,52 @@
+package com.yangyun.llmai.flowable.config;
+
+import javax.sql.DataSource;
+
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.ProcessEngineConfiguration;
+import org.flowable.spring.SpringProcessEngineConfiguration;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+
+import com.yangyun.llmai.flowable.service.FlowableService;
+
+/**
+ * Flowable 配置类，用于显式创建 FlowableService Bean 和 ProcessEngine.
+ * 这样可以确保在需要时正确注入 Flowable 引擎服务。
+ */
+@Configuration
+public class FlowableConfig {
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired(required = false)
+    private DataSourceTransactionManager transactionManager;
+
+    @Bean
+    public SpringProcessEngineConfiguration processEngineConfiguration() {
+        SpringProcessEngineConfiguration conf = new SpringProcessEngineConfiguration();
+        conf.setDataSource(dataSource);
+        if (transactionManager != null) {
+            conf.setTransactionManager(transactionManager);
+        }
+        // 自动更新数据库 schema 以匹配 Flowable 引擎版本
+        conf.setDatabaseSchemaUpdate(ProcessEngineConfiguration.DB_SCHEMA_UPDATE_TRUE);
+        return conf;
+    }
+
+    @Bean
+    public ProcessEngine processEngine(SpringProcessEngineConfiguration processEngineConfiguration) {
+        return processEngineConfiguration.buildProcessEngine();
+    }
+
+    @Bean
+    public FlowableService flowableService(ProcessEngine processEngine) {
+        return new FlowableService(
+                processEngine.getRepositoryService(),
+                processEngine.getRuntimeService(),
+                processEngine.getTaskService());
+    }
+}

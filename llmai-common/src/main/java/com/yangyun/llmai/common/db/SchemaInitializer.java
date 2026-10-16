@@ -39,237 +39,237 @@ public class SchemaInitializer {
     private void createTables() {
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS t_users (
-                    user_id       BIGINT PRIMARY KEY,
-                    username      VARCHAR(100),
-                    chat_id       BIGINT,
-                    token         TEXT,
-                    first_message DATETIME NULL
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    user_id       BIGINT PRIMARY KEY COMMENT '用户唯一标识',
+                    username      VARCHAR(100) COMMENT '用户名',
+                    chat_id       BIGINT COMMENT '聊天ID（Telegram/微信等）',
+                    token         TEXT COMMENT '访问令牌',
+                    first_message DATETIME NULL COMMENT '首次发送消息时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表（旧版）'
                 """);
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS users (
-                    id       BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    username VARCHAR(100),
-                    password VARCHAR(100),
-                    role     VARCHAR(20) NOT NULL DEFAULT 'user'
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id       BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    username VARCHAR(100) COMMENT '用户名',
+                    password VARCHAR(100) COMMENT '密码（BCrypt加密）',
+                    role     VARCHAR(20) NOT NULL DEFAULT 'user' COMMENT '角色：user/admin'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表'
                 """);
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS bots (
-                    id     BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    token  TEXT,
-                    active INT NOT NULL DEFAULT 1
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id     BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    token  TEXT COMMENT 'Bot令牌（Telegram Bot API Token）',
+                    active INT NOT NULL DEFAULT 1 COMMENT '是否启用：1启用 0禁用'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Bot配置表'
                 """);
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS user_message (
-                    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    token        TEXT,
-                    user_id      BIGINT NOT NULL,
-                    message_id   BIGINT NOT NULL,
-                    video_id     BIGINT NULL,
-                    file_name    TEXT,
-                    message_type VARCHAR(32),
-                    content      TEXT,
-                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id           BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    token        TEXT COMMENT 'Bot令牌',
+                    user_id      BIGINT NOT NULL COMMENT '用户ID',
+                    message_id   BIGINT NOT NULL COMMENT '消息ID（Telegram消息ID）',
+                    video_id     BIGINT NULL COMMENT '关联视频ID',
+                    file_name    TEXT COMMENT '文件名',
+                    message_type VARCHAR(32) COMMENT '消息类型：text/image/video/file',
+                    content      TEXT COMMENT '消息内容',
+                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户消息记录表'
                 """);
         // 日志预留表（当前仅建表未使用，保留占位）
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS logs (
-                    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    bot_token  TEXT,
-                    type       VARCHAR(50),
-                    content    TEXT,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    bot_token  TEXT COMMENT 'Bot令牌',
+                    type       VARCHAR(50) COMMENT '日志类型',
+                    content    TEXT COMMENT '日志内容',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统日志表（预留）'
                 """);
         // 博客文章表（blogs）：用户可发布、编辑、删除自己的文章
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS blogs (
-                    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    author_id    BIGINT NOT NULL,
-                    title        VARCHAR(255) NOT NULL,
-                    summary      TEXT,
-                    content_md   MEDIUMTEXT NOT NULL,
-                    status       VARCHAR(20) NOT NULL DEFAULT 'draft',
-                    view_count   INT NOT NULL DEFAULT 0,
-                    tags         VARCHAR(500),
-                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    published_at DATETIME NULL,
+                    id           BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    author_id    BIGINT NOT NULL COMMENT '作者用户ID',
+                    title        VARCHAR(255) NOT NULL COMMENT '文章标题',
+                    summary      TEXT COMMENT '文章摘要',
+                    content_md   MEDIUMTEXT NOT NULL COMMENT '文章内容（Markdown格式）',
+                    status       VARCHAR(20) NOT NULL DEFAULT 'draft' COMMENT '状态：draft/published',
+                    view_count   INT NOT NULL DEFAULT 0 COMMENT '阅读量',
+                    tags         VARCHAR(500) COMMENT '标签（逗号分隔）',
+                    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    published_at DATETIME NULL COMMENT '发布时间',
                     INDEX idx_blogs_author (author_id),
                     INDEX idx_blogs_status_published (status, published_at)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='博客文章表'
                 """);
         // 博客评论表（blog_comments）：任意登录用户可对博客发表评论
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS blog_comments (
-                    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    blog_id    BIGINT NOT NULL,
-                    author_id  BIGINT NOT NULL,
-                    content    TEXT NOT NULL,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    blog_id    BIGINT NOT NULL COMMENT '关联博客文章ID',
+                    author_id  BIGINT NOT NULL COMMENT '评论者用户ID',
+                    content    TEXT NOT NULL COMMENT '评论内容',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                     INDEX idx_blog_comments_blog (blog_id),
                     INDEX idx_blog_comments_author (author_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='博客评论表'
                 """);
         // AI 大模型会话表（ai_chat_session）：登录用户的会话与用户绑定，重启不丢
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS ai_chat_session (
-                    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    session_id        VARCHAR(64) NOT NULL,
-                    user_id           BIGINT NOT NULL,
-                    username          VARCHAR(100),
-                    title             VARCHAR(255),
-                    message_count     INT NOT NULL DEFAULT 0,
-                    prompt_tokens     INT NOT NULL DEFAULT 0,
-                    completion_tokens INT NOT NULL DEFAULT 0,
-                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    session_id        VARCHAR(64) NOT NULL COMMENT '会话唯一标识',
+                    user_id           BIGINT NOT NULL COMMENT '用户ID',
+                    username          VARCHAR(100) COMMENT '用户名快照',
+                    title             VARCHAR(255) COMMENT '会话标题',
+                    message_count     INT NOT NULL DEFAULT 0 COMMENT '消息数量',
+                    prompt_tokens     INT NOT NULL DEFAULT 0 COMMENT 'Prompt消耗Token数',
+                    completion_tokens INT NOT NULL DEFAULT 0 COMMENT 'Completion消耗Token数',
+                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
                     UNIQUE KEY uk_ai_chat_session_user_sid (user_id, session_id),
                     INDEX idx_ai_chat_session_sid (session_id),
                     INDEX idx_ai_chat_session_user (user_id, updated_at)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI会话表'
                 """);
         // AI 大模型消息表（ai_chat_message）：每轮问答各存一条，模型名对外统一「YYL 模型」
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS ai_chat_message (
-                    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    session_id        VARCHAR(64) NOT NULL,
-                    user_id           BIGINT NOT NULL,
-                    role              VARCHAR(16) NOT NULL,
-                    content           MEDIUMTEXT,
-                    attachments       VARCHAR(500),
-                    agent_name        VARCHAR(64),
-                    model_name        VARCHAR(64),
-                    model_real        VARCHAR(128),
-                    prompt_tokens     INT NULL,
-                    completion_tokens INT NULL,
-                    paused            INT NOT NULL DEFAULT 0,
-                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    session_id        VARCHAR(64) NOT NULL COMMENT '关联会话ID',
+                    user_id           BIGINT NOT NULL COMMENT '用户ID',
+                    role              VARCHAR(16) NOT NULL COMMENT '角色：system/user/assistant',
+                    content           MEDIUMTEXT COMMENT '消息内容',
+                    attachments       VARCHAR(500) COMMENT '附件URL（逗号分隔）',
+                    agent_name        VARCHAR(64) COMMENT 'Agent名称',
+                    model_name        VARCHAR(64) COMMENT '模型名称（对外展示）',
+                    model_real        VARCHAR(128) COMMENT '实际模型标识',
+                    prompt_tokens     INT NULL COMMENT 'Prompt消耗Token数',
+                    completion_tokens INT NULL COMMENT 'Completion消耗Token数',
+                    paused            INT NOT NULL DEFAULT 0 COMMENT '是否已暂停：1是 0否',
+                    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                     INDEX idx_ai_chat_message_session (session_id, id),
                     INDEX idx_ai_chat_message_user (user_id, id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI消息表'
                 """);
         // 办公自动化 - 公告通知表 oa_announcements
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS oa_announcements (
-                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    title           VARCHAR(255) NOT NULL,
-                    content         LONGTEXT NOT NULL,
-                    type            VARCHAR(20) NOT NULL DEFAULT 'normal',
-                    publisher_id    BIGINT NOT NULL,
-                    is_top          INT NOT NULL DEFAULT 0,
-                    start_time      DATETIME NULL,
-                    end_time        DATETIME NULL,
-                    view_count      INT NOT NULL DEFAULT 0,
-                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    title           VARCHAR(255) NOT NULL COMMENT '公告标题',
+                    content         LONGTEXT NOT NULL COMMENT '公告内容',
+                    type            VARCHAR(20) NOT NULL DEFAULT 'normal' COMMENT '类型：normal/urgent',
+                    publisher_id    BIGINT NOT NULL COMMENT '发布人用户ID',
+                    is_top          INT NOT NULL DEFAULT 0 COMMENT '是否置顶：1是 0否',
+                    start_time      DATETIME NULL COMMENT '生效开始时间',
+                    end_time        DATETIME NULL COMMENT '生效结束时间',
+                    view_count      INT NOT NULL DEFAULT 0 COMMENT '浏览次数',
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA公告通知表'
                 """);
         // 办公自动化 - 请假申请表 oa_leave_requests
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS oa_leave_requests (
-                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    applicant_id    BIGINT NOT NULL,
-                    leave_type      VARCHAR(20) NOT NULL,
-                    start_time      DATETIME NOT NULL,
-                    end_time        DATETIME NOT NULL,
-                    days            DOUBLE NOT NULL,
-                    reason          LONGTEXT NOT NULL,
-                    status          VARCHAR(20) NOT NULL DEFAULT 'pending',
-                    approver_id     BIGINT NULL,
-                    approve_time    DATETIME NULL,
-                    approval_comment LONGTEXT NULL,
-                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    applicant_id    BIGINT NOT NULL COMMENT '申请人用户ID',
+                    leave_type      VARCHAR(20) NOT NULL COMMENT '请假类型：sick/personal/vacation',
+                    start_time      DATETIME NOT NULL COMMENT '开始时间',
+                    end_time        DATETIME NOT NULL COMMENT '结束时间',
+                    days            DOUBLE NOT NULL COMMENT '请假天数',
+                    reason          LONGTEXT NOT NULL COMMENT '请假原因',
+                    status          VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/approved/rejected',
+                    approver_id     BIGINT NULL COMMENT '审批人用户ID',
+                    approve_time    DATETIME NULL COMMENT '审批时间',
+                    approval_comment LONGTEXT NULL COMMENT '审批意见',
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA请假申请表'
                 """);
         // 办公自动化 - 考勤记录表 oa_attendance
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS oa_attendance (
-                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    user_id         BIGINT NOT NULL,
-                    date            DATETIME NOT NULL,
-                    clock_in_time   DATETIME NULL,
-                    clock_out_time  DATETIME NULL,
-                    clock_in_location VARCHAR(255) NULL,
-                    clock_out_location VARCHAR(255) NULL,
-                    is_late         INT NOT NULL DEFAULT 0,
-                    late_minutes    INT NOT NULL DEFAULT 0,
-                    is_early_leave  INT NOT NULL DEFAULT 0,
-                    early_leave_minutes INT NOT NULL DEFAULT 0,
-                    is_absent       INT NOT NULL DEFAULT 0,
-                    remark          LONGTEXT NULL,
-                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    user_id         BIGINT NOT NULL COMMENT '员工用户ID',
+                    date            DATETIME NOT NULL COMMENT '考勤日期',
+                    clock_in_time   DATETIME NULL COMMENT '签到时间',
+                    clock_out_time  DATETIME NULL COMMENT '签退时间',
+                    clock_in_location VARCHAR(255) NULL COMMENT '签到地点',
+                    clock_out_location VARCHAR(255) NULL COMMENT '签退地点',
+                    is_late         INT NOT NULL DEFAULT 0 COMMENT '是否迟到：1是 0否',
+                    late_minutes    INT NOT NULL DEFAULT 0 COMMENT '迟到分钟数',
+                    is_early_leave  INT NOT NULL DEFAULT 0 COMMENT '是否早退：1是 0否',
+                    early_leave_minutes INT NOT NULL DEFAULT 0 COMMENT '早退分钟数',
+                    is_absent       INT NOT NULL DEFAULT 0 COMMENT '是否缺勤：1是 0否',
+                    remark          LONGTEXT NULL COMMENT '备注',
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA考勤记录表'
                 """);
         // 制造执行系统 - 生产计划表 mes_production_plans
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS mes_production_plans (
-                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    plan_code       VARCHAR(100) NOT NULL,
-                    product_id      VARCHAR(100) NOT NULL,
-                    product_name    VARCHAR(255) NOT NULL,
-                    start_date      DATETIME NOT NULL,
-                    end_date        DATETIME NOT NULL,
-                    planned_quantity INT NOT NULL,
-                    actual_quantity INT NOT NULL DEFAULT 0,
-                    status          VARCHAR(20) NOT NULL DEFAULT 'draft',
-                    planner_id      BIGINT NOT NULL,
-                    approver_id     BIGINT NULL,
-                    remark          LONGTEXT NULL,
-                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    plan_code       VARCHAR(100) NOT NULL COMMENT '计划编号',
+                    product_id      VARCHAR(100) NOT NULL COMMENT '产品ID',
+                    product_name    VARCHAR(255) NOT NULL COMMENT '产品名称',
+                    start_date      DATETIME NOT NULL COMMENT '计划开始日期',
+                    end_date        DATETIME NOT NULL COMMENT '计划结束日期',
+                    planned_quantity INT NOT NULL COMMENT '计划产量',
+                    actual_quantity INT NOT NULL DEFAULT 0 COMMENT '实际产量',
+                    status          VARCHAR(20) NOT NULL DEFAULT 'draft' COMMENT '状态：draft/approved/completed',
+                    planner_id      BIGINT NOT NULL COMMENT '计划员用户ID',
+                    approver_id     BIGINT NULL COMMENT '审批人用户ID',
+                    remark          LONGTEXT NULL COMMENT '备注',
+                    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES生产计划表'
                 """);
         // 制造执行系统 - 工单表 mes_work_orders
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS mes_work_orders (
-                    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    work_order_code VARCHAR(100) NOT NULL,
-                    plan_id         BIGINT NOT NULL,
-                    product_id      VARCHAR(100) NOT NULL,
-                    product_name    VARCHAR(255) NOT NULL,
-                    process_id      VARCHAR(100) NOT NULL,
-                    process_name    VARCHAR(255) NOT NULL,
-                    planned_start_time DATETIME NOT NULL,
-                    planned_end_time  DATETIME NOT NULL,
-                    actual_start_time DATETIME NULL,
-                    actual_end_time   DATETIME NULL,
-                    planned_quantity  INT NOT NULL,
-                    actual_quantity   INT NOT NULL DEFAULT 0,
-                    defect_quantity   INT NOT NULL DEFAULT 0,
-                    status            VARCHAR(20) NOT NULL DEFAULT 'pending',
-                    work_center       VARCHAR(255) NULL,
-                    assignee_id       BIGINT NULL,
-                    remark            LONGTEXT NULL,
-                    created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    work_order_code VARCHAR(100) NOT NULL COMMENT '工单编号',
+                    plan_id         BIGINT NOT NULL COMMENT '关联生产计划ID',
+                    product_id      VARCHAR(100) NOT NULL COMMENT '产品ID',
+                    product_name    VARCHAR(255) NOT NULL COMMENT '产品名称',
+                    process_id      VARCHAR(100) NOT NULL COMMENT '工序ID',
+                    process_name    VARCHAR(255) NOT NULL COMMENT '工序名称',
+                    planned_start_time DATETIME NOT NULL COMMENT '计划开始时间',
+                    planned_end_time  DATETIME NOT NULL COMMENT '计划结束时间',
+                    actual_start_time DATETIME NULL COMMENT '实际开始时间',
+                    actual_end_time   DATETIME NULL COMMENT '实际结束时间',
+                    planned_quantity  INT NOT NULL COMMENT '计划数量',
+                    actual_quantity   INT NOT NULL DEFAULT 0 COMMENT '实际数量',
+                    defect_quantity   INT NOT NULL DEFAULT 0 COMMENT '不良品数量',
+                    status            VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/running/completed',
+                    work_center       VARCHAR(255) NULL COMMENT '工作中心',
+                    assignee_id       BIGINT NULL COMMENT '负责人用户ID',
+                    remark            LONGTEXT NULL COMMENT '备注',
+                    created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单表'
                 """);
         // 制造执行系统 - 质量检验记录表 mes_quality_inspections
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS mes_quality_inspections (
-                    id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    inspection_batch_no VARCHAR(100) NOT NULL,
-                    work_order_id       BIGINT NOT NULL,
-                    product_id          VARCHAR(100) NOT NULL,
-                    inspection_item     VARCHAR(255) NOT NULL,
-                    inspection_standard VARCHAR(255) NOT NULL,
-                    inspection_quantity INT NOT NULL,
-                    qualified_quantity  INT NOT NULL DEFAULT 0,
-                    unqualified_quantity INT NOT NULL DEFAULT 0,
-                    result              VARCHAR(20) NOT NULL DEFAULT 'pass',
-                    inspector_id        BIGINT NOT NULL,
-                    inspection_date     DATETIME NOT NULL,
-                    defect_description  LONGTEXT NULL,
-                    handling_advice     LONGTEXT NULL,
-                    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    id                  BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    inspection_batch_no VARCHAR(100) NOT NULL COMMENT '检验批次号',
+                    work_order_id       BIGINT NOT NULL COMMENT '关联工单ID',
+                    product_id          VARCHAR(100) NOT NULL COMMENT '产品ID',
+                    inspection_item     VARCHAR(255) NOT NULL COMMENT '检验项目',
+                    inspection_standard VARCHAR(255) NOT NULL COMMENT '检验标准',
+                    inspection_quantity INT NOT NULL COMMENT '检验数量',
+                    qualified_quantity  INT NOT NULL DEFAULT 0 COMMENT '合格数量',
+                    unqualified_quantity INT NOT NULL DEFAULT 0 COMMENT '不合格数量',
+                    result              VARCHAR(20) NOT NULL DEFAULT 'pass' COMMENT '检验结果：pass/fail',
+                    inspector_id        BIGINT NOT NULL COMMENT '检验员用户ID',
+                    inspection_date     DATETIME NOT NULL COMMENT '检验日期',
+                    defect_description  LONGTEXT NULL COMMENT '缺陷描述',
+                    handling_advice     LONGTEXT NULL COMMENT '处理建议',
+                    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES质量检验记录表'
                 """);
     }
 

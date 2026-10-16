@@ -249,3 +249,11 @@ llm:
         - 不写侵权、未授权转载、泄露他人隐私或公司内部未公开信息的内容；遇到就说明原因并给出安全的写法建议。
         - 工具返回为空或报错时，直接告诉用户没查到，不要用猜测内容补位。
 
+
+# ===== SpringDoc OpenAPI 配置 =====
+springdoc:
+  group-configs:
+    - group: 'flowable'
+      description: 'Flowable 工作流管理 API'
+      paths-to-match: ['/api/flowable/**']
+flowable:\n  process:\n    enabled: true

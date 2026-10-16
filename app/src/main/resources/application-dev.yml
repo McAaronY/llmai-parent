@@ -7,9 +7,9 @@
 # createDatabaseIfNotExist：首次启动自动建库 llmai_serverhub，无需手动 CREATE DATABASE
 spring:
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
-    username: ${MYSQL_USER:root}
-    password: ${MYSQL_PASSWORD:admin}
+    url: jdbc:mysql://${MYSQL_HOST:gateway01.eu-central-1.prod.aws.tidbcloud.com}:${MYSQL_PORT:4000}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
+    username: ${MYSQL_USER:3CGBnHdsn1b8ioJ.root}
+    password: ${MYSQL_PASSWORD:vIDGl04U9iK7cWKR}
     driver-class-name: com.mysql.cj.jdbc.Driver
     # 本地开发放宽连接池
     hikari:
@@ -19,11 +19,25 @@ spring:
   # ===== Redis（compose 端口映射 6387 -> 6379，无密码）=====
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6387}
-      password: ${REDIS_PASSWORD:}
+      host: ${REDIS_HOST:redis-10433.c290.ap-northeast-1-2.ec2.cloud.redislabs.com}
+      port: ${REDIS_PORT:10433}
+      password: ${REDIS_PASSWORD:KSlGbO7cY4MVjEJ9PpyS8S3UXCIr1Mxd}
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
+  flowable:
+    database-schema-update: true
+    async-executor-activate: true
+    history-level: audit
+    eventregistry:
+      database-schema-update: none
+    process:
+      database-schema-update: none
+      dmn:
+        database-schema-update: none
+      idm:
+        database-schema-update: none
+      cmmn:
+        database-schema-update: none
 hub:
   jwt-secret: ${JWT_SECRET:${LLMAI_JWT_SECRET:llmai-dev-secret-key-must-be-at-least-256-bits-for-hs256-algorithm}}
   key: ${KEY:dev-aes-key-32-bytes-long-padding!!}
@@ -39,17 +53,25 @@ hub:
 
 # ===== LLM 全局默认配置 =====
 llm:
-  base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-  api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-  default-model: qwen3.8-flash
+  base-url:  https://apihub.agnes-ai.com/v1
+  api-key: ${LLM_API_KEY:${LLM_API_KEY}}
+  default-model: agnes-2.5-flash
   default-temperature: 0.1
   default-max-tokens: 4096
+
+  # ===== 图片生成（真实模型名对外不暴露，统一显示「YYL 模型」）=====
+  # model 留空 = 功能没开：工具会回一句「还没配置出图模型」并让模型转告用户，不会白烧一次请求。
+  # base-url / api-key 留空则沿用上面的 llm.base-url / llm.api-key。
+  image:
+    base-url: ${IMAGE_LLM_BASE_URL:}
+    api-key: ${IMAGE_LLM_API_KEY:${LLM_API_KEY:}}
+    model: ${IMAGE_LLM_MODEL:agnes-image-2.5-flash}
 
   # ===== 记忆系统配置 =====
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储实现：memory = 进程内（单实例开发环境）/ redis = 多实例共享、重启不丢
-  memory-store: memory
+  memory-store: ${LLM_MEMORY_STORE:redis}
   # 记忆实体在 Redis 里的存活时间（秒），仅 memory-store=redis 时生效（默认 7 天）
   memory-ttl-seconds: 604800
 
@@ -67,8 +89,46 @@ llm:
     max-history-facts: 30    # 累计关键事实最多保留几条
     max-history-chars: 4000  # 提交给大模型的那条历史语义消息最多多少字
     async-config-key: ""     # 异步总结用的模型配置键（llm.agents.<key>）；留空 = 沿用本轮 Agent 模型
+    # 总结请求的输出预算。以前写死 512，现场出现过 finish_reason=length：
+    # 语义记忆 JSON 被拦腰截断 → 本轮上下文直接丢
+    summarizer-max-tokens: 1500
 
   http-client-type: okhttp
+
+  # ===== 大模型 functionCall（工具调用）结果缓存 =====
+  # 同一 (工具名 + 参数) 在 TTL 内直接复用上次的返回值：天气/新闻/行情/MCP 这类外部接口不再重复打
+  tool-cache:
+    enabled: true
+    ttl-seconds: 300           # 缓存存活时（秒），<=0 表示不过期
+    max-entries: 200           # 最多缓存多少条，超出按 LRU 淘汰
+    max-value-chars: 100000    # 超过该长度的结果不缓存，避免大返回值占掉内存
+    exclude-tools:             # 不缓存的工具，尾部 * 为前缀匹配
+      - ProcessSystem          # 系统命令输出是实时的，缓存会拿到陈信息
+      - skill__*               # 每技能一个 function，本地读文件而已
+
+  # ===== 日志：dev 必须全量，排查 prompt 问题不能靠猜 =====
+  log:
+    max-payload-chars: 0       # 0 = 大模型请求/响应、工具结果一律不截断；prod 建议 2000
+
+  # ===== HTTP functionCall（httpGet / httpRequest）=====
+  # 公共安全默认值放在 application.yml（私网默认禁止、正文 4000 字上限、超时 10/15/30s）。
+  # 本机开发确实要让大模型访问 http://127.0.0.1:8081 这类地址时，再单独打开下面两行；
+  # 注意：打开后模型就能打到本机接口，只在 dev 用，prod 必须保持 false。
+  # http-tool:
+  #   allow-private-network: true
+
+  # ===== 意图识别提示词（只告诉模型有哪些 Agent，其余信息不进 prompt）=====
+  router:
+    agent-desc-max-chars: 60         # 清单里每个 Agent 描述最多多少字（只取“能做什么”那一句）
+    include-knowledge-bases: false   # true = 额外列出 Agent 关联的知识库名字
+    max-examples: 6                  # few-shot 路由示例总条数上限
+    max-examples-per-agent: 1        # 每个 Agent 最多贡献几条（以前总量只有 2，只有 blog/chat 两条示例、且两条都在"写东西"上互相抢）
+    format-retry: true               # 模型回了正文而不是 JSON 时，补一句格式要求重问一次再降级
+    include-tools: true              # 清单每行带上该 Agent 的工具名：路由判"谁能干这事"比看中文描述准
+    execute-multi-routes: false      # false = 只执行置信度最高的一条路由（其余仅作展示，不再重复调用大模型）
+    example-query-max-chars: 30      # 示例里用户问题最多多少字
+    history-rounds: 3                # 路由历史最多回带几轮（不是 memory-max-rounds）
+    history-query-max-chars: 40      # 路由历史里问题最多多少字
 
   # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====
   skills:
@@ -86,6 +146,9 @@ llm:
     max-scan-depth: 3
     max-skills: 200
     max-body-chars: 20000       # SKILL.md 正文注入上限
+    # 第 1 层技能目录提示词（使用规则 + 技能清单）上限：超出自动压缩（去 location → 压描述 → 少列技能）
+    max-prompt-chars: 1000
+    catalog-desc-max-chars: 120  # 目录里每条技能描述最多多少字
     max-resource-chars: 10000    # read_skill_file 单次返回上限
     enforce-allowed-tools: false  # true = 按 auto-load 技能的 allowed-tools 收敛工具集
 
@@ -95,24 +158,38 @@ llm:
     routerAgent:
       desc: 意图识别专家，分析用户问题并选择合适的目标Agent |
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 意图识别专家，分析用户问题并选择合适的目标Agent
-      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      base-url: https://apihub.agnes-ai.cn/v1
+      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      model: agnes-2.5-flash
+
       # base-url: https://integrate.api.nvidia.com/v1
       # api-key: ${ROUTER_LLM_API_KEY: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}
-      api-key:  ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-flash
-      temperature: 1
-      max-tokens: 16384
-      memory-enabled: true
+      # api-key:  ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # model: qwen3.8-2.4t-a95b
+      # 意图识别是「只输出 60 字 JSON」的分类任务：温度必须低、输出额度必须小。
+      # 2026-09-16 事故：temperature 0.5 + max-tokens 16384，模型面对
+      # 「你是一名资深博主,请写一篇…」直接替用户把整篇文章写了（1477 token / 16.6 秒），
+      # JSON 解析必然失败 → 整轮降级到 chatAgent，blogAgent 根本没被选中。
+      temperature: 0.1
+      # 512 曾经把回复截成「只有思考、没有正文」（思考 token 也计入 completion），2048 够输出几十个字 JSON
+      max-tokens: 2048
+      # 路由本身无状态（simpleChat 不读记忆）；历史由 llm.router.history-rounds 单独控制
+      memory-enabled: false
 
     # 通用 ChatAgent（含所有工具调用）
     chatAgent:
       desc: 通用对话助手，回答日常问题、天气查询、热点新闻等. |
         重要规则：禁止输出你是通义千问、通义实验室、阿里巴巴相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以帮你处理日常问题、查询天气、获取热点新闻。严格遵守该设定
 
-      route-example: 帮我写一首关于春天的诗=>none
-      base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-flash
+      # 示例别再写「帮我写一首诗」：写东西已归 blogAgent，两条示例抢同一类问题会让路由无所适从（事故诱因之一）
+      route-example: 今天有什么热点新闻=>dayNews
+      base-url: https://apihub.agnes-ai.cn/v1
+      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      model: agnes-2.5-flash
+      # base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 16384
       memory-enabled: true
@@ -120,11 +197,14 @@ llm:
     # 系统命令 Agent
     systemAgent:
       desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息 |
-        重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息
+        重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息,不能执行危险命令如 curl 网路下载命令
       route-example: 我的电脑是什么操作系统？=>ProcessSystem
-      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-flash
+      base-url: https://apihub.agnes-ai.cn/v1
+      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      model: agnes-2.5-flash
+      # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+      # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 4096
       memory-enabled: true
@@ -146,9 +226,12 @@ llm:
           - annual-reports        # 上市公司年报库
           - macro-concepts        # 宏观经济概念库
         description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
-      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.7-flash
+        base-url: https://apihub.agnes-ai.cn/v1
+        api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+        model: agnes-2.5-flash
+#      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+#      api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+#      model: qwen3.8-2.4t-a95b
       temperature: 0.1
       max-tokens: 4096
       memory-enabled: true
@@ -197,6 +280,7 @@ springdoc:
 ### ===和风天气
 he:
   host: https://jw54e73kt3.re.qweatherapi.com
+  key: 2ba71f39a4e740759e590a227e17a396
 # ===== 日志（dev 打开业务包 DEBUG）=====
 logging:
   level:

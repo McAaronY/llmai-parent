@@ -1,0 +1,141 @@
+# 任务记录: 添加 OA 和 MES 模块
+
+## 时间: 2026-09-30
+## 事件: 添加 OA (Office Automation) 和 MES (Manufacturing Execution System) 模块到项目中，确保它们可以被现有的 agent 子系统访问。解决了阻止应用程序成功构建的编译问题。
+
+### 完成的工作:
+- [x] 创建了 llmai-oa 和 llmai-mes 模块在父项目下
+- [x] 将这些模块添加到父 pom.xml
+- [x] 更新了 app/pom.xml 以依赖新模块
+- [x] 在 llmai-common 中为 OA 创建了实体类:
+    - AnnouncementEntity
+    - LeaveRequestEntity
+    - AttendanceEntity
+- [x] 在 llmai-common 中为 MES 创建了实体类:
+    - ProductionPlanEntity
+    - WorkOrderEntity
+    - QualityInspectionEntity
+- [x] 在 llmai-common 中为所有实体创建了 mapper 接口
+- [x] 在 llmai-oa 中创建了服务类:
+    - AnnouncementService
+    - LeaveRequestService
+    - AttendanceService
+- [x] 在 llmai-mes 中创建了服务类:
+    - ProductionPlanService
+    - WorkOrderService
+    - QualityInspectionService
+- [x] 在两个模块中创建了 DTO 类
+- [x] 在 app 模块中为 OA 创建了控制器:
+    - AnnouncementController
+    - LeaveRequestController
+    - AttendanceController
+- [x] 在 app 模块中为 MES 创建了控制器:
+    - ProductionPlanController
+    - WorkOrderController
+    - QualityInspectionController
+- [x] 修复了 ProductionPlanController.java 中的 Javadoc 注释语法错误，通过正确用 */ 结束注释
+- [x] 将缺失的 llmai-oa 和 llmai-mes 依赖添加到 app/pom.xml 的内部模块部分
+- [x] 通过正确的依赖声明和版本管理解决了编译错误
+- [x] 修复了 AttendanceDtos、AnnouncementDtos 和 LeaveRequestDtos 中的 PageResult 类，添加了缺失的 getter 方法 (getRecords, getTotal, getCurrent, getSize, getPages)
+- [x] 修复了 ProductionPlanDtos、WorkOrderDtos 和 QualityInspectionDtos 中的 PageResult 类，添加了缺失的 getter 方法
+- [x] 修复了 AttendanceController.java 中的 getToday 方法，移除了对 PageResult 对象不存在的 getData() 方法的错误调用
+- [x] **识别出数据库表未自动创建的根本原因：项目使用 MyBatis-Plus，不像 Spring Data JPA 那样自动创建表**
+- [x] **发现项目通过 SchemaInitializer 类手动创建表**
+- [x] **在 SchemaInitializer.createTables() 方法中添加了所有六个新表的 CREATE TABLE 语句:**
+- [x]     - oa_announcements
+- [x]     - oa_leave_requests
+- [x]     - oa_attendance
+- [x]     - mes_production_plans
+- [x]     - mes_work_orders
+- [x]     - mes_quality_inspections
+- [x] 更新了 task.md 以记录完成的工作
+- [x] 验证了整个项目通过 mvn compile 成功编译
+- [x] 验证了整个项目通过 mvn package 成功打包（跳过测试）
+
+### 进行中的工作:
+- [ ] 运行全面测试以验证所有功能
+- [ ] 确保模块可以被 agent 子系统正确访问
+- [ ] 执行最终集成验证
+
+### 阻塞的工作:
+- (无)
+
+### 关键决策:
+- **模块结构**: 遵循现有模块的模式（如 llmai-file, llmai-bot）以保持一致性
+- **实体放置**: 将实体类放置在 llmai-common 中以允许跨模块共享
+- **控制器放置**: 将控制器放置在 app 模块中，如要求中所述
+- **服务实现**: 在各模块内的服务类中实现业务逻辑
+- **DTO 使用**: 使用 DTO 进行请求/响应数据传输，遵循现有模式
+- **REST API 设计**: 遵循 REST 约定，使用适当的 HTTP 方法和端点结构
+- **响应格式**: 使用项目的标准 Resp.ok()/Resp.okMsg()/Resp.err() 以保持响应一致性
+- **依赖管理**: 在 pom.xml 中正确声明了模块间依赖，不为内部模块指定版本以实现正确的解析
+- **语法修正**: 修复了 Javadoc 注释终止以解析析错误
+
+### 下一步:
+1. 运行全面测试（单元和集成）以验证所有 CRUD 操作正确工作
+2. 测试代理集成以确保新模块可以被代理子系统访问
+3. 执行所有 REST 端点的最终验证
+4. 如有需要，更新文档
+5. 准备发布
+
+### 关键上下文:
+- 父 POM: /Users/yangyunli/IdeaProjects/llmai-parent/pom.xml
+- App 模块: /Users/yangyunli/IdeaProjects/llmai-parent/app
+- OA 模块: /Users/yangyunli/IdeaProjects/llmai-parent/llmai-oa
+- MES 模块: /Users/yangyunli/IdeaProjects/llmai-parent/llmai-mes
+- 公共实体: /Users/yangyunli/IdeaProjects/llmai-parent/llmai-common/src/main/java/com/yangyun/llmai/common/db/entity/
+- 数据库初始化机制: /Users/yangyunli/IdeaProjects/llmai-parent/llmai-common/src/main/java/com/yangyun/llmai/common/db/SchemaInitializer.java
+- Java 版本: 21
+- Spring Boot 版本: 4.1.0
+- MyBatis-Plus 版本: 3.5.17
+- MySQL 连接器版本: 9.3.0
+- 最后修复的文件: 多个 DTO 类（添加了缺失的 getter）、AttendanceController.java（修复了错误的方法调用）和 SchemaInitializer.java（添加了 OA 和 MES 表的 CREATE TABLE 语句）
+
+
+# 任务记录: 集成 Flowable 工作流模块
+
+## 时间: 2026-10-02
+## 事件: 集成 Flowable 工作流引擎作为库模块 llmai-flowable，提供流程定义、执行、监控等功能（由 app 模块启动使用。）
+
+### 完成的工作:
+- [x] 在父 pom.xml 中添加 flowable.version 属性
+- [x] 在父 pom.xml 的 dependencyManagement 中添加 flowable-engine 和 flowable-spring-boot-starter-process 依赖版本管理
+- [x] 创建 llmai-flowable 模块，包含基本的 Spring Boot 和 MyBatis-Plus 依赖（仅为库，不包含 web 启动器）
+- [x] 在 llmai-flowable 模块中添加 flowable-engine 和 flowable-spring-boot-starter-process 依赖
+- [x] 将 llmai-flowable 模块添加到父 pom.xml 的 modules 列表
+- [x] 在 app 模块中添加对 llmai-flowable 的依赖
+- [x] 验证模块结构正确，能够通过 mvn compile 编译
+- [x] 移除了 FlowableApplication 主类，将模块设计为纯库（jar），仅提供 Flowable 自动配置
+
+### 进行中的工作:
+- [ ] 开发流程定义、执行、监控的服务类和接口
+- [ ] 在 app 模块中创建工作流控制器，提供 REST API
+- [ ] 编写单元测试验证核心功能
+- [ ] 集成到 OA 模块中的请假流程等业务场景
+
+### 阻塞的工作:
+- (无)
+
+### 关键决策:
+- **模块结构**: 遵循现有模块的模式（如 llmai-common, llmai-bot）创建独立的工作流模块
+- **依赖管理**: 在父 pom.xml 中统一管理 Flowable 版本，子模块直接引用无需指定版本
+- **模块依赖**: llmai-flowable 依赖 llmai-common 以获得基础设施支持（如 Lombok、MyBatis-Plus 等）
+- **后续计划**: 将工作流模块用于 OA 系统的请假、审批等业务流程
+- **启动入口**: 仅在 app 模块保留 Spring Boot 应用入口，llmai-flowable 作为纯库提供 Flowable 自动配置，避免多个启动入口
+
+### 下一步:
+1. 完成工作流服务层的实现（流程定义、启动、查询、任务处理等）
+2. 在 app 模块中创建工作流控制器，提供 REST API
+3. 编写单元和集成测试
+4. 集成到具体业务场景（如 OA 请假流程）
+5. 更新文档和 Swagger 描述
+
+### 关键上下文:
+- 父 POM: /Users/yangyunli/IdeaProjects/llmai-parent/pom.xml
+- Flowable 模块: /Users/yangyunli/IdeaProjects/llmai-parent/llmai-flowable
+- 公共依赖: llmai-common 提供基础设施
+- Java 版本: 21
+- Spring Boot 版本: 4.1.0
+- Flowable 版本: 6.8.0 (由父 pom.xml 中的 flowable.version 属性管理)
+- MyBatis-Plus 版本: 3.5.17
+- MySQL 连接器版本: 9.3.0

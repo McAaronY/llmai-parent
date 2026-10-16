@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="Encoding">
+    <file url="file://$PROJECT_DIR$/app/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/app/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-agent/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-agent/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-annotation/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-annotation/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-auth/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-auth/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-bot/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-bot/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-common/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-common/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-file/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-file/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-flowable/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-flowable/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-git/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-git/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-mes/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-mes/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-oa/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/llmai-oa/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/src/main/resources" charset="UTF-8" />
+  </component>
+</project>

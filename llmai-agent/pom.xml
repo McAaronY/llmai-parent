@@ -57,13 +57,6 @@
             <artifactId>snakeyaml</artifactId>
         </dependency>
 
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <version>1.18.42</version>
-            <scope>provided</scope>
-        </dependency>
-
         <!-- okhttp 模式的 LLM HTTP 客户端实现（版本由父 POM 管理） -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
@@ -97,6 +90,14 @@
             <artifactId>reactor-core</artifactId>
         </dependency>
 
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        
+
         <!-- 测试：JUnit5 / AssertJ / Mockito（完整流程测试用） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -111,16 +112,14 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <configuration>
-                    <annotationProcessorPaths>
-                        <path>
-                            <groupId>org.projectlombok</groupId>
-                            <artifactId>lombok</artifactId>
-                            <version>1.18.42</version>
-                        </path>
-                    </annotationProcessorPaths>
-                </configuration>
+                  <configuration>
+                    <source>21</source>
+                    <target>21</target>
+                    <encoding>UTF-8</encoding>
+                    <parameters>true</parameters>
+               </configuration> 
             </plugin>
+            
         </plugins>
     </build>
 </project>

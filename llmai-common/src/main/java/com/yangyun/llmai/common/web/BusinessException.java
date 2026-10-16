@@ -19,6 +19,10 @@ public class BusinessException extends RuntimeException {
         return new BusinessException(400, message);
     }
 
+    public static BusinessException notFound(String message) {
+        return new BusinessException(404, message);
+    }
+
     public static BusinessException serverError(String message) {
         return new BusinessException(500, message);
     }

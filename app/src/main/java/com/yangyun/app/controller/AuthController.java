@@ -1,5 +1,17 @@
 package com.yangyun.app.controller;
 
+import java.time.Instant;
+import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.yangyun.app.security.SecurityUtils;
+import com.yangyun.llmai.auth.UserService;
 import com.yangyun.llmai.auth.dto.CurrentUserResponse;
 import com.yangyun.llmai.auth.oauth.OAuthService;
 import com.yangyun.llmai.common.db.entity.UserEntity;
@@ -7,18 +19,13 @@ import com.yangyun.llmai.common.security.JwtService;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
-import com.yangyun.llmai.auth.UserService;
-import com.yangyun.app.security.SecurityUtils;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.*;
-
-import java.time.Instant;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/auth")
@@ -42,16 +49,13 @@ public class AuthController {
     }
 
     public record RegisterRequest(
-            @NotBlank(message = "username 必填")
-            @Size(min = 3, message = "username 长度不能少于 3 位") String username,
-            @NotBlank(message = "password 必填")
-            @Size(min = 8, message = "password 长度不能少于 8 位") String password) {
+            @NotBlank(message = "username 必填") @Size(min = 3, message = "username 长度不能少于 3 位") String username,
+            @NotBlank(message = "password 必填") @Size(min = 8, message = "password 长度不能少于 8 位") String password) {
     }
 
     public record ChangePasswordRequest(
             @NotBlank(message = "oldPassword 必填") String oldPassword,
-            @NotBlank(message = "newPassword 必填")
-            @Size(min = 8, message = "newPassword 长度不能少于 8 位") String newPassword) {
+            @NotBlank(message = "newPassword 必填") @Size(min = 8, message = "newPassword 长度不能少于 8 位") String newPassword) {
     }
 
     @PostMapping("/login")
@@ -78,8 +82,10 @@ public class AuthController {
 
     /**
      * 修改密码。
-     * <p>需要登录态：用户名从 SecurityContext 拿，不接受请求体里传 username（防越权改他人密码）。
-     * 修改成功后该用户所有未过期的 JWT 都会失效，前端应引导其用新密码重新登录。</p>
+     * <p>
+     * 需要登录态：用户名从 SecurityContext 拿，不接受请求体里传 username（防越权改他人密码）。
+     * 修改成功后该用户所有未过期的 JWT 都会失效，前端应引导其用新密码重新登录。
+     * </p>
      */
     @PutMapping("/password")
     @Operation(summary = "修改当前登录用户密码（成功后旧 JWT 失效）")
@@ -94,10 +100,14 @@ public class AuthController {
 
     /**
      * 获取当前登录用户信息（来自 JWT + DB）。
-     * <p>需要 Bearer Token：
+     * <p>
+     * 需要 Bearer Token：
      * {@code userId/username/role/issuedAt/expiresAt} 直接来自 JWT claims，
-     * {@code passwordVersion} 实时查 DB —— 让前端在改密后能通过本接口确认新 token 已生效。</p>
-     * <p>返回体结构（统一 {@link Result} 格式）：
+     * {@code passwordVersion} 实时查 DB —— 让前端在改密后能通过本接口确认新 token 已生效。
+     * </p>
+     * <p>
+     * 返回体结构（统一 {@link Result} 格式）：
+     * 
      * <pre>
      * { "code": 200,
      *   "message": "ok",
@@ -107,8 +117,10 @@ public class AuthController {
      *   }
      * }
      * </pre>
+     * 
      * 后续追加字段（avatar、email 等）只动 {@link CurrentUserResponse}，
-     * 外层 {@code data} 包装路径不变，前端解析路径稳定。</p>
+     * 外层 {@code data} 包装路径不变，前端解析路径稳定。
+     * </p>
      */
     @GetMapping("/me")
     @Operation(summary = "获取当前登录用户信息")
@@ -132,7 +144,5 @@ public class AuthController {
                 claims.get("exp"));
         return Resp.ok(data);
     }
-
-
 
 }
