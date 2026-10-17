@@ -1,9 +1,0 @@
-spring:
-  application:
-    name: llmai-flowable
-
-# Flowable configuration (optional, can be overridden by external config)
-flowable:
-  database-schema-update: true  # Automatically update DB schema
-  async-executor-activate: true
-  history-level: audit
