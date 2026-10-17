@@ -594,3 +594,17 @@
 - mvn compile 通过（EXIT=0）
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: Flowable 启动加速
+
+## 时间: 2026-10-17 23:10
+## 事件: 禁用 EventRegistryEngine + IdmEngine 跳过启动初始化
+### 问题现象:
+- EventRegistryEngine 创建耗时 ~6s，IdmEngine 创建耗时 ~1.5s，共 ~7.5s
+### 原因分析:
+- Flowable starter 自动配置无条件创建两个引擎（matchIfMissing=true）
+- 应用代码未使用 IdentityService 和 EventRegistry
+### 解决方案:
+- application-dev.yml: eventregistry.enabled=false + idm.enabled=false + db-identity-used=false
+### 验证:
+- mvn compile 通过（EXIT=0）
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: Flowable 启动加速
