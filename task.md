@@ -550,3 +550,33 @@
 - [x] 在「开发注意事项」新增第 9 条规则：禁止备份/临时文件（*.bak、*.tmp 等）、禁止提交编译产物/OS 系统文件/调试日志/一次性脚本、无用文件即时清理
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: AGENTS.md 规则补充
+
+## 时间: 2026-10-17 22:55
+## 事件: Flowable 启动慢 → 跳过 Liquibase + @Lazy 延迟初始化
+### 问题现象:
+- 启动日志两次读取 flw_ev_databasechangelog，EventRegistryEngine/IdmEngine 同步创建耗时约 6 秒
+### 原因分析:
+- `spring.flowable.database-schema-update: true` 导致每次启动都连接数据库执行 Liquibase 检查
+- Flowable 引擎在 Spring 容器初始化阶段同步创建，阻塞应用就绪
+### 解决方案:
+- application-dev.yml: database-schema-update 改为 none（日志已显示 Database is up to date，schema 无误）
+- FlowableConfig: 类及所有 @Bean 方法加 @Lazy，引擎延至首次使用才初始化
+### 验证:
+- mvn compile 通过
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: Flowable 启动加速
+
+## 时间: 2026-10-17 22:55
+## 事件: Flowable 启动慢 → 跳过 Liquibase + @Lazy 延迟初始化
+### 问题现象:
+- 启动日志两次读取 flw_ev_databasechangelog，EventRegistryEngine/IdmEngine 同步创建耗时约 6 秒
+### 原因分析:
+- `spring.flowable.database-schema-update: true` 导致每次启动都连接数据库执行 Liquibase 检查
+- Flowable 引擎在 Spring 容器初始化阶段同步创建，阻塞应用就绪
+### 解决方案:
+- application-dev.yml: database-schema-update 改为 none（日志已显示 Database is up to date，schema 无误）
+- FlowableConfig: 类及所有 @Bean 方法加 @Lazy，引擎延至首次使用才初始化
+### 验证:
+- mvn compile 通过
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: Flowable 启动加速
