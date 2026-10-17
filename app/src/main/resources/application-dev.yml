@@ -28,13 +28,16 @@ spring:
     database-schema-update: none
     async-executor-activate: true
     history-level: audit
+    db-identity-used: false
     eventregistry:
+      enabled: false
       database-schema-update: none
     process:
       database-schema-update: none
       dmn:
         database-schema-update: none
       idm:
+        enabled: false
         database-schema-update: none
       cmmn:
         database-schema-update: none
