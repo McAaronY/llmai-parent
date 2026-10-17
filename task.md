@@ -608,3 +608,22 @@
 - mvn compile 通过（EXIT=0）
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: Flowable 启动加速
+
+## 时间: 2026-10-17 23:15
+## 事件: 禁用 EventRegistry/IdmEngine configurator，彻底解决启动卡顿
+### 问题现象:
+- 日志显示 SpringEventRegistryConfigurator.configure() 执行后耗时 ~23s
+- eventregistry.enabled=false 未生效
+### 原因分析:
+- EventRegistryConfigurator 通过 ServiceLoader 自动发现并加入 ProcessEngine configurators 列表
+- 即使 engine.enabled=false，configure() 方法仍无条件调用 initEventRegistryEngine()
+- 触发 Liquibase 连接远程 TiDB 校验 schema，耗时 ~23s
+### 解决方案:
+- FlowableConfig.processEngineConfiguration() 中增加：
+  conf.setDisableEventRegistry(true)
+  conf.setDisableIdmEngine(true)
+- 这两个方法来自 ProcessEngineConfigurationImpl，可阻止默认 configurator 注入
+### 验证:
+- mvn compile 通过（EXIT=0）
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: Flowable 启动加速

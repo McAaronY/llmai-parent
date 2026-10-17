@@ -86,8 +86,8 @@ public class ToolFactory {
         if (old != null) {
             log.warn("⚠️ 工具 {} 已存在，执行覆盖注册", definition.name());
         } else {
-            log.info("✅ 注册工具: {} (sync={}, executor={}, cache={})", definition.name(),
-                    definition.isSync(), definition.executor(), toolCache.cacheable(definition));
+//            log.info("✅ 注册工具: {} (sync={}, executor={}, cache={})", definition.name(),
+//                    definition.isSync(), definition.executor(), toolCache.cacheable(definition));
         }
     }
 
