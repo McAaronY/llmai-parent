@@ -530,3 +530,16 @@
 - 多模块改动后运行前先执行全量 install，避免 .m2 快照过期
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: 修复 announcementController 依赖注入失败
+
+## 时间: 2026-10-17 21:50
+## 事件: 清理项目无用文件并提交未提交代码
+### 完成的工作:
+- [x] 提交误提交的编译产物 outer_part（OAuthProperties.class 二进制文件，3KB）的删除（commit 3d09220）
+- [x] 删除并移除 5 个被 git 跟踪的 .bak 备份文件：pom.xml.bak2、task.md.bak、llmai-flowable/pom.xml.bak、FlowableConfig.java.bak、application.yml.bak（commit e537c4f）
+- [x] 清理本地 gitignore 产物：6 个 .DS_Store、app.log、logs/（5.4M 旧日志）、app/HELP.md（Initializr 模板残留）、空目录 ai_chat_files/、12 个模块的 target/ 构建产物
+### 未处理（需用户确认）:
+- ai_image_files/ 下有 25 张被 git 跟踪的 AI 生成图片（应用运行时 save-dir，application.yml 第 122 行），可能仍被业务数据引用，未删除；如需从仓库移除请用户确认
+### 验证:
+- mvn -DskipTests compile 全量编译通过（EXIT=0）
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: 项目文件清理
