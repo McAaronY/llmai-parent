@@ -25,7 +25,7 @@ spring:
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
   flowable:
-    database-schema-update: true
+    database-schema-update: none
     async-executor-activate: true
     history-level: audit
     eventregistry:

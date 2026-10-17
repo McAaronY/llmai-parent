@@ -8,6 +8,7 @@ import org.flowable.spring.SpringProcessEngineConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import com.yangyun.llmai.flowable.service.FlowableService;
@@ -17,6 +18,7 @@ import com.yangyun.llmai.flowable.service.FlowableService;
  * 这样可以确保在需要时正确注入 Flowable 引擎服务。
  */
 @Configuration
+@Lazy
 public class FlowableConfig {
 
     @Autowired
@@ -26,6 +28,7 @@ public class FlowableConfig {
     private DataSourceTransactionManager transactionManager;
 
     @Bean
+    @Lazy
     public SpringProcessEngineConfiguration processEngineConfiguration() {
         SpringProcessEngineConfiguration conf = new SpringProcessEngineConfiguration();
         conf.setDataSource(dataSource);
@@ -38,11 +41,13 @@ public class FlowableConfig {
     }
 
     @Bean
+    @Lazy
     public ProcessEngine processEngine(SpringProcessEngineConfiguration processEngineConfiguration) {
         return processEngineConfiguration.buildProcessEngine();
     }
 
     @Bean
+    @Lazy
     public FlowableService flowableService(ProcessEngine processEngine) {
         return new FlowableService(
                 processEngine.getRepositoryService(),
