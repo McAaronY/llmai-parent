@@ -37,6 +37,9 @@ public class FlowableConfig {
         }
         // 自动更新数据库 schema 以匹配 Flowable 引擎版本
         conf.setDatabaseSchemaUpdate(ProcessEngineConfiguration.DB_SCHEMA_UPDATE_TRUE);
+        // 禁用 EventRegistry / IdmEngine 默认 configurator（ServiceLoader 会无条件加载它们，导致启动时连接数据库做 Liquibase 校验）
+        conf.setDisableEventRegistry(true);
+        conf.setDisableIdmEngine(true);
         return conf;
     }
 
