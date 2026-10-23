@@ -167,8 +167,8 @@ llm:
       model: agnes-2.5-flash
 
       # base-url: https://integrate.api.nvidia.com/v1
-      # api-key: ${ROUTER_LLM_API_KEY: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}
-      # api-key:  ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # api-key: ${ROUTER_LLM_API_KEY}
+      # api-key: ${LLM_API_KEY}
       # model: qwen3.8-2.4t-a95b
       # 意图识别是「只输出 60 字 JSON」的分类任务：温度必须低、输出额度必须小。
       # 2026-09-16 事故：temperature 0.5 + max-tokens 16384，模型面对
@@ -191,7 +191,7 @@ llm:
       api-key: ${ROUTER_LLM_API_KEY}
       model: agnes-2.5-flash
       # base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # api-key: ${CHAT_LLM_API_KEY}
       # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 16384
@@ -206,7 +206,7 @@ llm:
       api-key: ${ROUTER_LLM_API_KEY}
       model: agnes-2.5-flash
       # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+      # api-key: ${CHAT_LLM_API_KEY}
       # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 4096
