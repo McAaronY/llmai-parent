@@ -7,8 +7,8 @@
 # createDatabaseIfNotExist：首次启动自动建库 llmai_serverhub，无需手动 CREATE DATABASE
 spring:
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:gateway01.eu-central-1.prod.aws.tidbcloud.com}:${MYSQL_PORT:4000}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
-    username: ${MYSQL_USER:3CGBnHdsn1b8ioJ.root}
+    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DB}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
+    username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
     # 本地开发放宽连接池
@@ -19,8 +19,8 @@ spring:
   # ===== Redis（compose 端口映射 6387 -> 6379，无密码）=====
   data:
     redis:
-      host: ${REDIS_HOST:redis-10433.c290.ap-northeast-1-2.ec2.cloud.redislabs.com}
-      port: ${REDIS_PORT:10433}
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
       password: ${REDIS_PASSWORD}
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
@@ -44,13 +44,13 @@ spring:
 hub:
   jwt-secret: ${JWT_SECRET}
   key: ${KEY}
-  webhook-url: ${webhookURL:${WEBHOOK_URL:https://example.com/serverApi/public/hook/}}
-  repo-name: ${REPO_NAME:my-cognition}
-  github-owner: ${GITHUB_OWNER:${GITHUB_USERNAME:your-github-user}}
-  github-token: ${GITHUB_TOKEN:}
-  stock-http-url: ${STOCK_HTTP_URL:}
-  file-root: ${FILE_ROOT:./}
-  allowed-ws-origin: ${ALLOWED_WS_ORIGIN:http://localhost:8081,http://127.0.0.1:8081}
+  webhook-url: ${WEBHOOK_URL}
+  repo-name: ${REPO_NAME}
+  github-owner: ${GITHUB_OWNER}
+  github-token: ${GITHUB_TOKEN}
+  stock-http-url: ${STOCK_HTTP_URL}
+  file-root: ${FILE_ROOT}
+  allowed-ws-origin: ${ALLOWED_WS_ORIGIN}
   oauth:
     enabled: false   # dev 默认关闭 OAuth
 
@@ -66,15 +66,15 @@ llm:
   # model 留空 = 功能没开：工具会回一句「还没配置出图模型」并让模型转告用户，不会白烧一次请求。
   # base-url / api-key 留空则沿用上面的 llm.base-url / llm.api-key。
   image:
-    base-url: ${IMAGE_LLM_BASE_URL:}
-    api-key: ${IMAGE_LLM_API_KEY:${LLM_API_KEY:}}
-    model: ${IMAGE_LLM_MODEL:agnes-image-2.5-flash}
+    base-url: ${IMAGE_LLM_BASE_URL}
+    api-key: ${IMAGE_LLM_API_KEY}
+    model: ${IMAGE_LLM_MODEL}
 
   # ===== 记忆系统配置 =====
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储实现：memory = 进程内（单实例开发环境）/ redis = 多实例共享、重启不丢
-  memory-store: ${LLM_MEMORY_STORE:redis}
+  memory-store: ${LLM_MEMORY_STORE}
   # 记忆实体在 Redis 里的存活时间（秒），仅 memory-store=redis 时生效（默认 7 天）
   memory-ttl-seconds: 604800
 
