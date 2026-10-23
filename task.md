@@ -609,8 +609,39 @@
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: Flowable 启动加速
 
+## 时间: 2026-10-17 23:30
+## 事件: 将配置环境的值迁移到 .env 环境变量
+
+### 完成的工作:
+- [x] 创建 `.env` 文件（本地开发环境配置）
+- [x] 更新 `.env.example` 模板（补充缺失的环境变量说明）
+- [x] 验证 `.env` 已在 `.gitignore` 中，不会被提交到仓库
+- [x] 验证 mvn compile 编译通过
+
+### 迁移的环境变量清单:
+| 类别 | 变量名 |
+|------|--------|
+| 数据库 | MYSQL_HOST, MYSQL_PORT, MYSQL_DB, MYSQL_USER, MYSQL_PASSWORD |
+| Redis | REDIS_HOST, REDIS_PORT, REDIS_PASSWORD |
+| 安全密钥 | JWT_SECRET, KEY |
+| Telegram | webhookURL |
+| GitHub | REPO_NAME, GITHUB_OWNER, GITHUB_TOKEN |
+| LLM通用 | LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_MEMORY_STORE |
+| LLM路由 | ROUTER_LLM_API_KEY |
+| LLM聊天 | CHAT_LLM_API_KEY |
+| 图片生成 | IMAGE_LLM_BASE_URL, IMAGE_LLM_API_KEY, IMAGE_LLM_MODEL |
+| MCP工具 | HE_KEY, FUYAO_API_KEY |
+| 其他 | PORT, SPRING_PROFILES_ACTIVE, STOCK_HTTP_URL, FILE_ROOT, ALLOWED_WS_ORIGIN |
+
+### 验证:
+- mvn compile 通过（EXIT=0）
+- .gitignore 已包含 .env 规则
+
+### 完成状态: 已测试（等待用户确认后置为已结束）
+### 对应任务: 配置环境值迁移到 .env
+
 ## 时间: 2026-10-17 23:15
-## 事件: 禁用 EventRegistry/IdmEngine configurator，彻底解决启动卡顿
+## 事件: 禁用 EventRegistryEngine + IdmEngine 跳过启动初始化
 ### 问题现象:
 - 日志显示 SpringEventRegistryConfigurator.configure() 执行后耗时 ~23s
 - eventregistry.enabled=false 未生效
