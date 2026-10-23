@@ -125,12 +125,12 @@ llm:
     agent-desc-max-chars: 60         # 清单里每个 Agent 描述最多多少字（只取“能做什么”那一句）
     include-knowledge-bases: false   # true = 额外列出 Agent 关联的知识库名字
     max-examples: 6                  # few-shot 路由示例总条数上限
-    max-examples-per-agent: 1        # 每个 Agent 最多贡献几条（以前总量只有 2，只有 blog/chat 两条示例、且两条都在"写东西"上互相抢）
+    max-examples-per-agent: 1        # 每个 Agent 最多贡献几条
     format-retry: true               # 模型回了正文而不是 JSON 时，补一句格式要求重问一次再降级
-    include-tools: true              # 清单每行带上该 Agent 的工具名：路由判"谁能干这事"比看中文描述准
-    execute-multi-routes: false      # false = 只执行置信度最高的一条路由（其余仅作展示，不再重复调用大模型）
+    include-tools: false             # false = 只给 Agent 名字和描述，不带工具列表（减少 token、避免干扰）
+    execute-multi-routes: false      # false = 只执行置信度最高的一条路由
     example-query-max-chars: 30      # 示例里用户问题最多多少字
-    history-rounds: 3                # 路由历史最多回带几轮（不是 memory-max-rounds）
+    history-rounds: 3                # 路由历史最多回带几轮
     history-query-max-chars: 40      # 路由历史里问题最多多少字
 
   # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====

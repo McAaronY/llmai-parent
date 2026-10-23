@@ -86,6 +86,7 @@ llm:
     agent-desc-max-chars: 60
     include-knowledge-bases: false
     max-examples: 2
+    include-tools: false             # false = 只给 Agent 名字和描述，不带工具列表
     example-query-max-chars: 30
     history-rounds: 3
     history-query-max-chars: 40
