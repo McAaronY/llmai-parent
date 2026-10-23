@@ -9,7 +9,7 @@ spring:
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:gateway01.eu-central-1.prod.aws.tidbcloud.com}:${MYSQL_PORT:4000}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
     username: ${MYSQL_USER:3CGBnHdsn1b8ioJ.root}
-    password: ${MYSQL_PASSWORD:vIDGl04U9iK7cWKR}
+    password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
     # 本地开发放宽连接池
     hikari:
@@ -21,7 +21,7 @@ spring:
     redis:
       host: ${REDIS_HOST:redis-10433.c290.ap-northeast-1-2.ec2.cloud.redislabs.com}
       port: ${REDIS_PORT:10433}
-      password: ${REDIS_PASSWORD:KSlGbO7cY4MVjEJ9PpyS8S3UXCIr1Mxd}
+      password: ${REDIS_PASSWORD}
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
   flowable:
@@ -42,8 +42,8 @@ spring:
       cmmn:
         database-schema-update: none
 hub:
-  jwt-secret: ${JWT_SECRET:${LLMAI_JWT_SECRET:llmai-dev-secret-key-must-be-at-least-256-bits-for-hs256-algorithm}}
-  key: ${KEY:dev-aes-key-32-bytes-long-padding!!}
+  jwt-secret: ${JWT_SECRET}
+  key: ${KEY}
   webhook-url: ${webhookURL:${WEBHOOK_URL:https://example.com/serverApi/public/hook/}}
   repo-name: ${REPO_NAME:my-cognition}
   github-owner: ${GITHUB_OWNER:${GITHUB_USERNAME:your-github-user}}
@@ -57,7 +57,7 @@ hub:
 # ===== LLM 全局默认配置 =====
 llm:
   base-url:  https://apihub.agnes-ai.com/v1
-  api-key: ${LLM_API_KEY:${LLM_API_KEY}}
+  api-key: ${LLM_API_KEY}
   default-model: agnes-2.5-flash
   default-temperature: 0.1
   default-max-tokens: 4096
@@ -163,7 +163,7 @@ llm:
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 意图识别专家，分析用户问题并选择合适的目标Agent
       # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      api-key: ${ROUTER_LLM_API_KEY}
       model: agnes-2.5-flash
 
       # base-url: https://integrate.api.nvidia.com/v1
@@ -188,7 +188,7 @@ llm:
       # 示例别再写「帮我写一首诗」：写东西已归 blogAgent，两条示例抢同一类问题会让路由无所适从（事故诱因之一）
       route-example: 今天有什么热点新闻=>dayNews
       base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      api-key: ${ROUTER_LLM_API_KEY}
       model: agnes-2.5-flash
       # base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
@@ -203,7 +203,7 @@ llm:
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息,不能执行危险命令如 curl 网路下载命令
       route-example: 我的电脑是什么操作系统？=>ProcessSystem
       base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+      api-key: ${ROUTER_LLM_API_KEY}
       model: agnes-2.5-flash
       # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       # api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
@@ -230,7 +230,7 @@ llm:
           - macro-concepts        # 宏观经济概念库
         description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
         base-url: https://apihub.agnes-ai.cn/v1
-        api-key: ${ROUTER_LLM_API_KEY:${LLM_API_KEY}}
+        api-key: ${ROUTER_LLM_API_KEY}
         model: agnes-2.5-flash
 #      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
 #      api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
@@ -247,7 +247,7 @@ llm:
 
   # ===== MCP Servers（Streamable HTTP 传输，认证走 X-api-key）=====
   mcp:
-    api-key: ${FUYAO_API_KEY:sk-fuyao-e-XvFJylfG2hkUlu_WIGWH7EaojZ5Ub2}            # 4 个 server 共用
+    api-key: ${FUYAO_API_KEY}            # 4 个 server 共用
     auth-header: X-api-key               # 不用 Bearer，直接放原始 key
     auth-prefix: ""
   mcp-servers:
@@ -283,7 +283,7 @@ springdoc:
 ### ===和风天气
 he:
   host: https://jw54e73kt3.re.qweatherapi.com
-  key: 2ba71f39a4e740759e590a227e17a396
+  key: ${HE_KEY}
 # ===== 日志（dev 打开业务包 DEBUG）=====
 logging:
   level:

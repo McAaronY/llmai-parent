@@ -7,7 +7,7 @@
 # ===== MySQL 数据源 =====
 spring:
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:3306}/${MYSQL_DB:llmai_serverhub}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
+    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DB}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -20,26 +20,26 @@ spring:
   data:
     redis:
       host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:}
+      port: ${REDIS_PORT}
+      password: ${REDIS_PASSWORD}
 
 # ===== 服务中枢环境变量（迁移规格 §3）=====
 hub:
-  jwt-secret: ${JWT_SECRET:${LLMAI_JWT_SECRET}}
+  jwt-secret: ${JWT_SECRET}
   key: ${KEY}
-  webhook-url: ${webhookURL:${WEBHOOK_URL}}
+  webhook-url: ${WEBHOOK_URL}
   repo-name: ${REPO_NAME}
-  github-owner: ${GITHUB_OWNER:${GITHUB_USERNAME}}
+  github-owner: ${GITHUB_OWNER}
   github-token: ${GITHUB_TOKEN}
-  stock-http-url: ${STOCK_HTTP_URL:}
-  file-root: ${FILE_ROOT:./}
-  allowed-ws-origin: ${ALLOWED_WS_ORIGIN:}
+  stock-http-url: ${STOCK_HTTP_URL}
+  file-root: ${FILE_ROOT}
+  allowed-ws-origin: ${ALLOWED_WS_ORIGIN}
 
 # ===== LLM 配置（密钥一律走环境变量）=====
 llm:
-  base-url: ${LLM_BASE_URL:https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1}
+  base-url: ${LLM_BASE_URL}
   api-key: ${LLM_API_KEY}
-  default-model: ${LLM_MODEL:qwen3.8-max}
+  default-model: ${LLM_MODEL}
   default-temperature: 0.1
   default-max-tokens: 4096
 
@@ -47,30 +47,30 @@ llm:
   # model 留空 = 功能没开：工具会回一句「还没配置出图模型」并让模型转告用户，不会白烧一次请求。
   # base-url / api-key 留空则沿用上面的 llm.base-url / llm.api-key。
   image:
-    base-url: ${IMAGE_LLM_BASE_URL:}
-    api-key: ${IMAGE_LLM_API_KEY:${LLM_API_KEY:}}
-    model: ${IMAGE_LLM_MODEL:agnes-image-2.5-flash}
+    base-url: ${IMAGE_LLM_BASE_URL}
+    api-key: ${IMAGE_LLM_API_KEY}
+    model: ${IMAGE_LLM_MODEL}
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
-  memory-store: ${LLM_MEMORY_STORE:redis}
-  memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS:604800}
+  memory-store: ${LLM_MEMORY_STORE}
+  memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS}
   # 语义记忆（docs/LLM_Memory.md）：整场对话的累计语义 + 逐轮问答要点 + 异步提炼
   semantic-memory:
-    enabled: ${LLM_SEMANTIC_MEMORY_ENABLED:true}
-    async-enabled: ${LLM_SEMANTIC_MEMORY_ASYNC:true}
+    enabled: ${LLM_SEMANTIC_MEMORY_ENABLED}
+    async-enabled: ${LLM_SEMANTIC_MEMORY_ASYNC}
     max-facts: 8
     max-chars: 400
     max-summary-chars: 2000    # 累计总结（整场对话）最多多少字
     max-turns: 20              # 逐轮问答要点最多累计几轮
     max-history-facts: 30      # 累计关键事实最多保留几条
     max-history-chars: 4000    # 提交给大模型的历史语义消息最多多少字
-    async-config-key: ${LLM_SEMANTIC_MEMORY_KEY:}
+    async-config-key: ${LLM_SEMANTIC_MEMORY_KEY}
 
   # ===== 大模型 functionCall（工具调用）结果缓存 =====
   tool-cache:
-    enabled: ${LLM_TOOL_CACHE_ENABLED:true}
-    ttl-seconds: ${LLM_TOOL_CACHE_TTL:300}
+    enabled: ${LLM_TOOL_CACHE_ENABLED}
+    ttl-seconds: ${LLM_TOOL_CACHE_TTL}
     max-entries: 500
     max-value-chars: 100000
     exclude-tools:
@@ -79,7 +79,7 @@ llm:
 
   # ===== 日志：生产按字符数截断，避免大模型响应刷磁盘（排障时调到 0 重启即全量）=====
   log:
-    max-payload-chars: ${LLM_LOG_MAX_PAYLOAD_CHARS:2000}
+    max-payload-chars: ${LLM_LOG_MAX_PAYLOAD_CHARS}
 
   # ===== 意图识别提示词：只送 Agent 清单 =====
   router:
@@ -92,15 +92,15 @@ llm:
 
   # ===== Skills（技能，详见 docs/llmai-skills.md）=====
   skills:
-    enabled: ${LLM_SKILLS_ENABLED:true}
+    enabled: ${LLM_SKILLS_ENABLED}
     # 生产环境把技能目录放在部署包外，改文档只需 reload，不用重新发版
     roots:
-      - ${LLM_SKILLS_ROOT:./skills}
+      - ${LLM_SKILLS_ROOT}
     classpath-location: skills
     agents: []
     exclude-skills: []
     auto-load: []
-    expose-mode: ${LLM_SKILLS_EXPOSE_MODE:catalog}
+    expose-mode: ${LLM_SKILLS_EXPOSE_MODE}
     include-location: false      # 生产不外泄服务器文件路径
     max-scan-depth: 3
     max-skills: 100
@@ -113,17 +113,17 @@ llm:
   # ===== Agent 列表 =====
   agents:
     routerAgent:
-      base-url: ${ROUTER_LLM_BASE_URL:https://integrate.api.nvidia.com/v1}
+      base-url: ${ROUTER_LLM_BASE_URL}
       api-key: ${ROUTER_LLM_API_KEY}
-      model: ${ROUTER_LLM_MODEL:nvidia/nemotron-3-super-120b-a12b}
+      model: ${ROUTER_LLM_MODEL}
       temperature: 1
       max-tokens: 16384
       memory-enabled: true
 
     chatAgent:
-      base-url: ${CHAT_LLM_BASE_URL:${LLM_BASE_URL:https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1}}
+      base-url: ${CHAT_LLM_BASE_URL}
       api-key: ${CHAT_LLM_API_KEY}
-      model: ${CHAT_LLM_MODEL:qwen3.8-max}
+      model: ${CHAT_LLM_MODEL}
       temperature: 0.3
       max-tokens: 4096
       memory-enabled: true
@@ -131,9 +131,9 @@ llm:
     # 系统命令 Agent
     systemAgent:
       desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息
-      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      api-key: ${CHAT_LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
-      model: qwen3.8-max
+      base-url: ${CHAT_LLM_BASE_URL}
+      api-key: ${CHAT_LLM_API_KEY}
+      model: ${CHAT_LLM_MODEL}
       temperature: 0.3
       max-tokens: 4096
       memory-enabled: true
