@@ -233,7 +233,7 @@ llm:
         api-key: ${ROUTER_LLM_API_KEY}
         model: agnes-2.5-flash
 #      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-#      api-key: ${LLM_API_KEY:sk-ws-H.ERRHIID.u5LB.MEYCIQDURKKwTmGW0LPd_xOWLWpYrVJrjAS-Xb0deLjopmhi8gIhAN68oLobSZKIaged5tfwBY9rCC4JcSG1FMCGNXGGuUYM}
+#      api-key: ${LLM_API_KEY}
 #      model: qwen3.8-2.4t-a95b
       temperature: 0.1
       max-tokens: 4096
