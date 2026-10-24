@@ -704,3 +704,21 @@
 - mvn clean compile -pl llmai-agent -DskipTests ✅ BUILD SUCCESS
 ### 完成状态: 进行中
 ### 对应任务: learn-claude-code 17章机制分析与实现
+
+## 时间: 2026-10-24 15:51
+## 事件: P0 Harness 机制集成到 LlmChatClient 主循环
+### 问题现象:
+- Permission/Hook/Todo/ContextCompact 模块已创建但未接入主循环
+### 解决方案:
+- [x] 构造函数注入 PermissionService, HookRegistry, TodoManager, ContextCompactService
+- [x] Agent 启动: fireOnAgentStart，异常时 fireOnError，结束时 fireOnAgentEnd
+- [x] LLM 调用: firePreLlmCall (可修改 messages/tools)，firePostLlmCall
+- [x] 上下文压缩: compactIfNeeded() 在每次发送前检查 token 预算
+- [x] Todo 进度: appendTodoContext() 每轮附加任务状态
+- [x] 权限检查: permissionService.check() 在工具执行前拦截
+- [x] 工具调用钩子: firePreToolUse / firePostToolUse
+- [x] invokeToolRound 重构支持 session 参数
+### 验证:
+- mvn clean compile -pl llmai-agent -DskipTests ✅ BUILD SUCCESS
+### 完成状态: 进行中
+### 对应任务: learn-claude-code 17章机制分析与实现

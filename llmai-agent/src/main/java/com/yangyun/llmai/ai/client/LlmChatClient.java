@@ -12,16 +12,23 @@ import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
 import com.yangyun.llmai.ai.dto.TokenUsage;
 import com.yangyun.llmai.ai.log.LogText;
+import com.yangyun.llmai.ai.context.ContextCompactService;
+import com.yangyun.llmai.ai.hook.HookContext;
+import com.yangyun.llmai.ai.hook.HookRegistry;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.MemoryEntry;
 import com.yangyun.llmai.ai.memory.PersistentChatHistory;
 import com.yangyun.llmai.ai.memory.SemanticMemory;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
+import com.yangyun.llmai.ai.permission.PermissionDecision;
+import com.yangyun.llmai.ai.permission.PermissionService;
 import com.yangyun.llmai.ai.skill.SkillService;
 import com.yangyun.llmai.ai.tool.ToolCall;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
+import com.yangyun.llmai.ai.todo.TodoItem;
+import com.yangyun.llmai.ai.todo.TodoManager;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -67,6 +74,10 @@ public class LlmChatClient {
     private final SemanticMemoryService semanticMemoryService;
     private final ToolFactory toolFactory;
     private final SkillService skillService;
+    private final PermissionService permissionService;
+    private final HookRegistry hookRegistry;
+    private final TodoManager todoManager;
+    private final ContextCompactService contextCompactService;
     private final ObjectMapper objectMapper;
     private final AgentConfigProperties props;
     /** 持久化会话历史（落 DB 的），语义记忆拿不到历史时用它兜底；模块的 tests 可能传 null */
@@ -78,6 +89,10 @@ public class LlmChatClient {
                          SemanticMemoryService semanticMemoryService,
                          ToolFactory toolFactory,
                          SkillService skillService,
+                         PermissionService permissionService,
+                         HookRegistry hookRegistry,
+                         TodoManager todoManager,
+                         ContextCompactService contextCompactService,
                          ObjectMapper objectMapper,
                          AgentConfigProperties props,
                          ObjectProvider<PersistentChatHistory> persistentChatHistory) {
@@ -87,6 +102,10 @@ public class LlmChatClient {
         this.semanticMemoryService = semanticMemoryService;
         this.toolFactory = toolFactory;
         this.skillService = skillService;
+        this.permissionService = permissionService;
+        this.hookRegistry = hookRegistry;
+        this.todoManager = todoManager;
+        this.contextCompactService = contextCompactService;
         this.objectMapper = objectMapper;
         this.props = props;
         this.persistentChatHistory = persistentChatHistory;
@@ -196,8 +215,23 @@ public class LlmChatClient {
                 metas.stream().map(ToolMeta::funcName).toList(), turn.sessionId(), useMemory,
                 semanticMemoryService.isEnabled());
 
-        return runToolLoop(agent, turn, config, messages, llmTools, new ArrayList<>(usedTools),
-                TokenUsage.EMPTY, config.model(), 0, useMemory);
+        // P0 Harness: 触发 Agent 启动钩子
+        HookContext startCtx = new HookContext(agent, turn.sessionId(), 0);
+        hookRegistry.fireOnAgentStart(startCtx);
+
+        try {
+            return runToolLoop(agent, turn, config, messages, llmTools, new ArrayList<>(usedTools),
+                    TokenUsage.EMPTY, config.model(), 0, useMemory);
+        } catch (Exception e) {
+            // P0 Harness: 触发错误钩子
+            HookContext errCtx = new HookContext(agent, turn.sessionId(), 0);
+            hookRegistry.fireOnError(errCtx, e);
+            throw e;
+        } finally {
+            // P0 Harness: 触发 Agent 结束钩子
+            HookContext endCtx = new HookContext(agent, turn.sessionId(), 0);
+            hookRegistry.fireOnAgentEnd(endCtx);
+        }
     }
 
     /**
@@ -273,6 +307,21 @@ public class LlmChatClient {
         int blankRetries = 0;
 
         for (int round = startRound; round < maxRounds; round++) {
+            // P0 Harness: 触发 PRE_LLM_CALL
+            HookContext preLlmCtx = new HookContext(agent, turn.sessionId(), round);
+            preLlmCtx.setMessages(messages);
+            preLlmCtx.setLlmConfig(config);
+            preLlmCtx.setLlmTools(llmTools);
+            hookRegistry.firePreLlmCall(preLlmCtx);
+            messages = preLlmCtx.getMessages();
+            llmTools = preLlmCtx.getLlmTools();
+
+            // P0 Harness: 上下文压缩（在发送前检查）
+            messages = contextCompactService.compactIfNeeded(messages, config);
+
+            // P0 Harness: 附加 Todo 状态到 user 消息（如果有待办）
+            messages = appendTodoContext(messages, turn.sessionId());
+
             ChatAttempt attempt = requestWithFallback(agent, config, messages, llmTools, round, false);
             config = attempt.config();
             ChatResponse resp = attempt.response();
@@ -284,6 +333,11 @@ public class LlmChatClient {
             boolean hasText = assistantMsg.content() != null && !assistantMsg.content().toString().isBlank();
             boolean hasToolCalls = assistantMsg.toolCalls() != null && !assistantMsg.toolCalls().isEmpty();
 
+            // P0 Harness: 触发 POST_LLM_CALL
+            HookContext postLlmCtx = new HookContext(agent, turn.sessionId(), round);
+            postLlmCtx.setLlmResponse(resp);
+            hookRegistry.firePostLlmCall(postLlmCtx);
+
             // 情况1：要求调用工具 → 先执行工具（模型同一条回答里既写正文又要求调用工具时，
             // 正文不当终答：它会跟着 assistant 消息一起留在上下文里，之前这样会被静默丢掉整轮工具结果）
             if (hasToolCalls) {
@@ -293,7 +347,7 @@ public class LlmChatClient {
                 }
                 messages.add(assistantMsg);
                 ToolRound toolRound = invokeToolRound(agent, assistantMsg.toolCalls(), executedCalls,
-                        callsPerTool, pending);
+                        callsPerTool, pending, turn.sessionId());
                 List<String> results = toolRound.results();
 
                 // 如果本轮有需前端执行的工具调用，调用循环必须在此刻停住：
@@ -325,6 +379,13 @@ public class LlmChatClient {
                 for (int i = 0; i < calls.size(); i++) {
                     log.info("🔧 工具 {}({}) => {}", calls.get(i).function().name(),
                             calls.get(i).function().arguments(), abbreviate(results.get(i)));
+                    // P0 Harness: 触发 POST_TOOL_USE
+                    if (i < calls.size()) {
+                        HookContext postToolCtx = new HookContext(agent, turn.sessionId(), round);
+                        postToolCtx.setToolCall(calls.get(i));
+                        postToolCtx.setToolOutcome(ToolOutcome.ok(results.get(i)));
+                        hookRegistry.firePostToolUse(postToolCtx);
+                    }
                     messages.add(new ChatMessage("tool", results.get(i), calls.get(i).id()));
                 }
 
@@ -497,9 +558,24 @@ public class LlmChatClient {
      *
      * @return 与 toolCalls 一一对应的结果，外加「本轮是否全部不可重试」
      */
+    /**
+     * P0 Harness: 带 session 的工具调用入口，用于权限检查和钩子触发
+     */
+    private ToolRound invokeToolRound(Agent agent, List<ToolCall> toolCalls,
+                                      Set<String> executedCalls, Map<String, Integer> callsPerTool,
+                                      List<PendingToolCall> pending, String sessionId) {
+        return invokeToolRoundInternal(agent, toolCalls, executedCalls, callsPerTool, pending, sessionId, 0);
+    }
+
     private ToolRound invokeToolRound(Agent agent, List<ToolCall> toolCalls,
                                       Set<String> executedCalls, Map<String, Integer> callsPerTool,
                                       List<PendingToolCall> pending) {
+        return invokeToolRoundInternal(agent, toolCalls, executedCalls, callsPerTool, pending, null, 0);
+    }
+
+    private ToolRound invokeToolRoundInternal(Agent agent, List<ToolCall> toolCalls,
+                                               Set<String> executedCalls, Map<String, Integer> callsPerTool,
+                                               List<PendingToolCall> pending, String sessionId, int baseRound) {
         List<ToolOutcome> results = new ArrayList<>(toolCalls.size());
         List<ToolCall> fresh = new ArrayList<>();
         List<Integer> freshAt = new ArrayList<>();
@@ -522,6 +598,24 @@ public class LlmChatClient {
                 continue;
             }
             if (!duplicateCallBlocked() || frontend || executedCalls.add(signature)) {
+                // P0 Harness: 权限检查 + PRE_TOOL_USE 钩子
+                if (sessionId != null) {
+                    PermissionDecision decision = permissionService.check(agent.getName(), toolName, null);
+                    if (decision == PermissionDecision.DENY) {
+                        results.add(ToolOutcome.terminal("🚫 权限拒绝: 工具 '" + toolName + "' 被权限策略拦截"));
+                        log.warn("🚫 Agent[{}] 工具 {} 被权限拒绝", agent.getName(), toolName);
+                        continue;
+                    }
+                    if (decision == PermissionDecision.ASK_USER) {
+                        results.add(ToolOutcome.terminal("⏸️ 需要用户确认: 工具 '" + toolName + "' 需要人工授权"));
+                        log.info("⏸️ Agent[{}] 工具 {} 需要用户确认", agent.getName(), toolName);
+                        continue;
+                    }
+                    // PRE_TOOL_USE 钩子
+                    HookContext preToolCtx = new HookContext(agent, sessionId, baseRound + i);
+                    preToolCtx.setToolCall(call);
+                    hookRegistry.firePreToolUse(preToolCtx);
+                }
                 results.add(null);
                 fresh.add(call);
                 freshAt.add(i);
@@ -573,6 +667,20 @@ public class LlmChatClient {
             }
         }
         return signatures;
+    }
+
+    /**
+     * P0 Harness: 将 Todo 状态附加到 user 消息中（如果有待办事项）
+     */
+    private List<ChatMessage> appendTodoContext(List<ChatMessage> messages, String sessionId) {
+        if (sessionId == null || todoManager == null) return messages;
+        List<TodoItem> todos = todoManager.getTodos(sessionId);
+        if (todos.isEmpty()) return messages;
+        String todoStr = todoManager.render(sessionId);
+        // 在 user 消息前插入一个 system 提示，让模型知道当前任务状态
+        List<ChatMessage> enriched = new ArrayList<>(messages);
+        enriched.add(new ChatMessage("system", "【当前任务进度】\n" + todoStr + "\n请根据当前进度继续完成任务。"));
+        return enriched;
     }
 
     /** 从已有消息里重建「每个工具被调了几次」（前端回喂恢复重入时也能延续限制） */
