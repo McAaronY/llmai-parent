@@ -17,7 +17,7 @@ import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
 import com.yangyun.llmai.ai.session.ConversationSession;
 import com.yangyun.llmai.ai.session.ConversationSessionStore;
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -47,9 +47,10 @@ import java.util.UUID;
  * </ul>
  */
 @Service
-@Slf4j
+
 public class AiConversationService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AiConversationService.class);
     private final IntentRouter intentRouter;
     private final AgentRegistry agentRegistry;
     private final LlmChatClient chatClient;

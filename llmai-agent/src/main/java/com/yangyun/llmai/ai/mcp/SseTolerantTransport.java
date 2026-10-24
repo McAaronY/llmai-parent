@@ -28,7 +28,7 @@ import java.util.function.Function;
  *
  * <p>其余方法（connect / sendMessage / close / unmarshalFrom / protocolVersions）全部直接委派。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class SseTolerantTransport implements McpClientTransport {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SseTolerantTransport.class);
 

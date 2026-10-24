@@ -20,7 +20,7 @@ import java.util.Optional;
  * <p>失败时按全局 fallbackModels 列表顺序切换备用模型。</p>
  */
 @Component("networkRouter")
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class DefaultModelRouter implements ModelRouter {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DefaultModelRouter.class);
 

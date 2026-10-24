@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.memory;
 
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -18,7 +18,7 @@ import java.util.function.Consumer;
  * 只依赖 JDK 并发容器，开发环境零外部依赖；生产要跨实例共享记忆时把
  * {@code llm.memory-store} 配成 {@code redis} 换成 {@link RedisMemoryStore}。</p>
  */
-@Slf4j
+
 @Component
 @ConditionalOnProperty(prefix = "llm", name = "memory-store",
         havingValue = "memory", matchIfMissing = true)

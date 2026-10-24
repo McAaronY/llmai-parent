@@ -17,31 +17,41 @@ import java.util.List;
  * <p><b>{@code model} 必须留空即禁用</b>：不知道具体出图模型名时不要瞎填，
  * 工具会直接回一句「没配置」并明确让模型转告用户，不会白烧一次请求。</p>
  */
-@Getter
-@Setter
 @ConfigurationProperties(prefix = "llm.image")
 public class ImageToolProperties {
 
     /** 总开关：false 时两个工具仍在（占提示词位置），但拒绝执行任何出图请求 */
     private boolean enabled = true;
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
 
     /**
      * 出图服务地址（如 {@code https://xxx/v1}）。留空 = 沿用全局 {@code llm.base-url}。
      * 很多平台的出图与对话不在同一个网关，所以留了单独配的空间。
      */
     private String baseUrl = "";
+    public String getBaseUrl() { return baseUrl; }
+    public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
 
     /** 出图服务密钥。留空 = 沿用全局 {@code llm.api-key} */
     private String apiKey = "";
+    public String getApiKey() { return apiKey; }
+    public void setApiKey(String apiKey) { this.apiKey = apiKey; }
 
     /** 真实出图模型名（空 = 功能未启用）。注意：这个名字不允许出现在任何给用户的文案里 */
     private String model = "";
+    public String getModel() { return model; }
+    public void setModel(String model) { this.model = model; }
 
     /** 出图接口路径（拼在 baseUrl 后面） */
     private String endpoint = "/images/generations";
+    public String getEndpoint() { return endpoint; }
+    public void setEndpoint(String endpoint) { this.endpoint = endpoint; }
 
     /** 期望供应商返回形态：{@code b64_json}（存本地）/ {@code url}（外链或再下载） */
     private String responseFormat = "b64_json";
+    public String getResponseFormat() { return responseFormat; }
+    public void setResponseFormat(String responseFormat) { this.responseFormat = responseFormat; }
 
     /**
      * 图生图时参考图放在请求体的哪个字段。
@@ -52,9 +62,13 @@ public class ImageToolProperties {
      * 配成空字符串表示不发送参考图（退化成纯文生图）。</p>
      */
     private String referenceImageField = "image";
+    public String getReferenceImageField() { return referenceImageField; }
+    public void setReferenceImageField(String referenceImageField) { this.referenceImageField = referenceImageField; }
 
     /** 参考图字段是否按数组发送（false = 单个字符串），同样是各家平台的差异点 */
     private boolean referenceImageAsArray = true;
+    public boolean isReferenceImageAsArray() { return referenceImageAsArray; }
+    public void setReferenceImageAsArray(boolean referenceImageAsArray) { this.referenceImageAsArray = referenceImageAsArray; }
 
     /**
      * 图生图专用接口路径（OpenAI 官方形态是 {@code /images/edits}，用 multipart 表单）。
@@ -63,6 +77,8 @@ public class ImageToolProperties {
      * {@code /images/generations} 的 JSON {@code image} 数组。</p>
      */
     private String editsEndpoint = "/images/edits";
+    public String getEditsEndpoint() { return editsEndpoint; }
+    public void setEditsEndpoint(String editsEndpoint) { this.editsEndpoint = editsEndpoint; }
 
     /**
      * 图生图走哪条链路：
@@ -72,6 +88,8 @@ public class ImageToolProperties {
      * </ul>
      */
     private boolean editsMultipart = false;
+    public boolean isEditsMultipart() { return editsMultipart; }
+    public void setEditsMultipart(boolean editsMultipart) { this.editsMultipart = editsMultipart; }
 
     // ==================== 超时与体积上限 ====================
 
@@ -95,6 +113,21 @@ public class ImageToolProperties {
      */
     private int compressTargetBytes = 512_000;
 
+    public int getConnectTimeoutSeconds() { return connectTimeoutSeconds; }
+    public void setConnectTimeoutSeconds(int connectTimeoutSeconds) { this.connectTimeoutSeconds = connectTimeoutSeconds; }
+    public int getReadTimeoutSeconds() { return readTimeoutSeconds; }
+    public void setReadTimeoutSeconds(int readTimeoutSeconds) { this.readTimeoutSeconds = readTimeoutSeconds; }
+    public int getMaxPromptChars() { return maxPromptChars; }
+    public void setMaxPromptChars(int maxPromptChars) { this.maxPromptChars = maxPromptChars; }
+    public int getMaxImagesPerCall() { return maxImagesPerCall; }
+    public void setMaxImagesPerCall(int maxImagesPerCall) { this.maxImagesPerCall = maxImagesPerCall; }
+    public long getMaxImageBytes() { return maxImageBytes; }
+    public void setMaxImageBytes(long maxImageBytes) { this.maxImageBytes = maxImageBytes; }
+    public long getMaxReferenceImageBytes() { return maxReferenceImageBytes; }
+    public void setMaxReferenceImageBytes(long maxReferenceImageBytes) { this.maxReferenceImageBytes = maxReferenceImageBytes; }
+    public int getCompressTargetBytes() { return compressTargetBytes; }
+    public void setCompressTargetBytes(int compressTargetBytes) { this.compressTargetBytes = compressTargetBytes; }
+
     // ==================== 产物存放 ====================
 
     /** 生成图片的存放目录（相对进程工作目录，与 {@code ai_chat_files} 同一套口径） */
@@ -115,6 +148,17 @@ public class ImageToolProperties {
     /** 供应商返回外链时是否下载存本地（false = 直接把外链给用户，链接过期就没了） */
     private boolean persistRemoteImage = true;
 
+    public String getSaveDir() { return saveDir; }
+    public void setSaveDir(String saveDir) { this.saveDir = saveDir; }
+    public String getUploadDir() { return uploadDir; }
+    public void setUploadDir(String uploadDir) { this.uploadDir = uploadDir; }
+    public String getPublicUrlPrefix() { return publicUrlPrefix; }
+    public void setPublicUrlPrefix(String publicUrlPrefix) { this.publicUrlPrefix = publicUrlPrefix; }
+    public String getPublicBaseUrl() { return publicBaseUrl; }
+    public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+    public boolean isPersistRemoteImage() { return persistRemoteImage; }
+    public void setPersistRemoteImage(boolean persistRemoteImage) { this.persistRemoteImage = persistRemoteImage; }
+
     // ==================== 尺寸 ====================
 
     /** 默认尺寸 */
@@ -128,6 +172,11 @@ public class ImageToolProperties {
      */
     private List<String> allowedSizes = new ArrayList<>(List.of(
             "512x512", "1024x1024", "1024x1536", "1536x1024", "768x1024", "1024x768"));
+
+    public String getDefaultSize() { return defaultSize; }
+    public void setDefaultSize(String defaultSize) { this.defaultSize = defaultSize; }
+    public List<String> getAllowedSizes() { return allowedSizes; }
+    public void setAllowedSizes(List<String> allowedSizes) { this.allowedSizes = allowedSizes; }
 
     /** 出图服务地址：没单独配就沿用全局配置 */
     public String resolveBaseUrl(String globalBaseUrl) {

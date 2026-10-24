@@ -6,7 +6,6 @@ import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
 import com.yangyun.llmai.annotation.AgentTool;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -41,9 +40,11 @@ import java.util.Set;
  * 只写「YYL 模型」（需求3），真名只进服务端日志。这里刻意不复用 {@code ModelNames.mask()}
  * 之外的写法，是为了让「对外名字」只有一个来源。</p>
  */
-@Slf4j
+//  (临时禁用 Lombok，手动声明 log)
 @Component("imageTools")
 public class ImageTools {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ImageTools.class);
 
     public static final String TOOL_GENERATE = "generateImage";
     public static final String TOOL_GENERATE_FROM_IMAGE = "generateImageFromImage";

@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.skill;
 
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -22,7 +22,7 @@ import java.util.Locale;
  * </ol>
  */
 @Component
-@Slf4j
+
 public class SkillFileReader {
 
     /** 单次读取的原始字节上限，防止把大文件灌进提示词 */

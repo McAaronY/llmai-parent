@@ -29,7 +29,7 @@ import jakarta.annotation.PostConstruct;
  * </p>
  */
 @Component
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class AgentBootstrap {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentBootstrap.class);

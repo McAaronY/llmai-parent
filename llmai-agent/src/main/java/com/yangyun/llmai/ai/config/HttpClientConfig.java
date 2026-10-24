@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Primary;
  * 通过 llm.http.client-type=jdk|okhttp 选择底层实现，默认 jdk。
  */
 @Configuration
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class HttpClientConfig {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(HttpClientConfig.class);

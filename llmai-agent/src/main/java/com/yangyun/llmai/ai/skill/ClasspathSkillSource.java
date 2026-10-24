@@ -21,7 +21,7 @@ import java.util.Set;
  * 因此 IDE 里跑（{@code target/classes/skills}）和打成 fat jar 后（{@code BOOT-INF/classes/skills}）
  * 都能扫到，不需要区分是否解压。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class ClasspathSkillSource implements SkillSource {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ClasspathSkillSource.class);

@@ -16,7 +16,7 @@ package com.yangyun.llmai.ai.memory;
  * <p>大模型返回的状态字符串用 {@link #parse(String)} 容错解析（中英文、大小写、
  * 带解释文字都能识别）；非法跳转只在日志里告警，不阻塞业务。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public enum TaskStatus {
 
     /** 任务刚开始（本会话第一条语义记忆） */

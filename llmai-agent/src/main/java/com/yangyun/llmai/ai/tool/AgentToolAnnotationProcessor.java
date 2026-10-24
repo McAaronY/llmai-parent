@@ -3,7 +3,7 @@ package com.yangyun.llmai.ai.tool;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.annotation.AgentTool;
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.core.annotation.AnnotationUtils;
@@ -18,8 +18,10 @@ import java.util.Map;
  * 解析元数据 + 反射 handler 后统一收进 {@link ToolFactory}（函数工厂）。
  */
 @Component
-@Slf4j
+
 public class AgentToolAnnotationProcessor implements BeanPostProcessor {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentToolAnnotationProcessor.class);
 
     private final ToolFactory toolFactory;
     private final ObjectMapper objectMapper;

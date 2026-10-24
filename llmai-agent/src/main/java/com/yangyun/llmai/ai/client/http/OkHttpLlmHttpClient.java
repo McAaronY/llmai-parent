@@ -19,7 +19,7 @@ import java.util.function.Consumer;
  *
  * <p>通过配置 llm.http.client-type=okhttp 启用。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class OkHttpLlmHttpClient implements LlmHttpClient {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OkHttpLlmHttpClient.class);

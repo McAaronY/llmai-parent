@@ -16,7 +16,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.annotation.AgentTool;
 import jakarta.annotation.PreDestroy;
-import lombok.extern.slf4j.Slf4j;
 import okhttp3.FormBody;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -51,9 +50,11 @@ import okhttp3.ResponseBody;
  * {@code 【请求失败】/【已拦截】/【参数不合法】/【工具未启用】} 开头， 并且<strong>一定写清下一步该做什么</strong>（这些前缀同时登记在
  * {@code llm.tool-cache.exclude-result-prefixes}，保证错误结论不会被缓存 5 分钟）。
  */
-@Slf4j
+//  (临时禁用 Lombok，手动声明 log)
 @Component
 public class OkHttpTool {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OkHttpTool.class);
 
   /** 只读 GET */
   static final String TOOL_GET = "httpGet";

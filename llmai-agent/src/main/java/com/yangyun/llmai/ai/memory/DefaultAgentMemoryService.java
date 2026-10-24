@@ -20,7 +20,7 @@ import java.util.Optional;
  * 就能拉出「这个会话跟哪些 Agent 说过话、任务到哪一步、中间错在哪」。</p>
  */
 @Service
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class DefaultAgentMemoryService implements AgentMemoryService {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DefaultAgentMemoryService.class);

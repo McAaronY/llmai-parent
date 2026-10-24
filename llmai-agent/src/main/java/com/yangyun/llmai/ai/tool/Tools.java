@@ -1,16 +1,16 @@
 package com.yangyun.llmai.ai.tool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.extern.slf4j.Slf4j;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
-@Slf4j
+
 public class Tools {
 
-
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Tools.class);
 
     public static String getWeatherApi(HttpClient httpClient,String lt, String lg){
         log.info("通过经纬度获取天气 纬度 ={},经度= {}",lg,lt);

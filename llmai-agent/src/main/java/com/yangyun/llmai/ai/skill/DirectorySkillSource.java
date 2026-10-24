@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.skill;
 
-import lombok.extern.slf4j.Slf4j;
+
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,9 +24,11 @@ import java.util.stream.Stream;
  * <p>扫描深度按 {@code Files.walk(root, maxScanDepth)} 语义：
  * SKILL.md 相对 root 的路径深度不得超过 maxScanDepth。</p>
  */
-@Slf4j
+
 public class DirectorySkillSource implements SkillSource {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DirectorySkillSource.class);
+    
     /** 单个技能最多登记的附属文件数量，避免误指向超大目录 */
     private static final int MAX_LISTED_RESOURCES = 200;
 

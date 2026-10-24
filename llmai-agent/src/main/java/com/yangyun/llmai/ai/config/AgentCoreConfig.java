@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.log.LogPayloadConfigurer;
 import com.yangyun.llmai.ai.memory.SemanticMemoryProperties;
 import com.yangyun.llmai.ai.tool.ToolFactory;
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Configuration;
  * 模块核心 Bean 装配：函数工厂 + 记忆/工具缓存配置绑定 + 日志截断开关。
  */
 @Configuration
-@Slf4j
+
 @EnableConfigurationProperties({SemanticMemoryProperties.class, ToolCacheProperties.class, HttpToolProperties.class})
 public class AgentCoreConfig {
 

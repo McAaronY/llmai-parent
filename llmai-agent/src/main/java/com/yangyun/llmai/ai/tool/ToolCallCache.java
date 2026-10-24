@@ -28,7 +28,7 @@ import java.util.Map;
  * <p>不做的事：不给「同一时刻并发进来的相同调用」做 single-flight 合并——同一轮并行的重复调用
  * 概率很低，多打一次外部接口的代价远小于引入复杂锁的代价。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class ToolCallCache {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolCallCache.class);

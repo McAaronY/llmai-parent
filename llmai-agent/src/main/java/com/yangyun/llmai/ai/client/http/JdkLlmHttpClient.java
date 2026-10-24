@@ -15,7 +15,7 @@ import java.util.function.Consumer;
  * <p>不再直接标注 @Component，由 {@link com.yangyun.llmai.ai.config.HttpClientConfig}
  * 根据配置 llm.http.client-type 选择 jdk / okhttp 实现。</p>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class JdkLlmHttpClient implements LlmHttpClient {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(JdkLlmHttpClient.class);

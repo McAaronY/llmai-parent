@@ -26,7 +26,7 @@ import java.util.Set;
  * <p>加载失败（目录不存在、SKILL.md 不合规）只记日志，不阻塞应用启动。</p>
  */
 @Component
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class SkillBootstrap {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SkillBootstrap.class);

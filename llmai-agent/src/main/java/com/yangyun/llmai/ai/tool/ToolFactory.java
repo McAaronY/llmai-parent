@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>默认异步执行（线程池），标记 sync 的任务同步执行</li>
  * </ul>
  */
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class ToolFactory {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolFactory.class);

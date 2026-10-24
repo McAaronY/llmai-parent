@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.session;
 
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -13,10 +13,11 @@ import java.util.Optional;
  * <p>依赖项目里已有的 {@code RedisTemplate<String, Object>}（Jackson 序列化）。
  * 没有 Redis 连接时构造会失败——这是预期行为：生产环境必须有 Redis。</p>
  */
-@Slf4j
+
 @Component
 public class RedisConversationSessionStore implements ConversationSessionStore {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RedisConversationSessionStore.class);
     private static final String KEY_PREFIX = "llmai:conv:session:";
 
     private final RedisTemplate<String, Object> redisTemplate;

@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 必须把配置同步到 {@code llm.model-providers}。</p>
  */
 @Component
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class ModelProviderRegistry {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ModelProviderRegistry.class);

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
 import jakarta.annotation.PreDestroy;
-import lombok.extern.slf4j.Slf4j;
+
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
@@ -27,8 +27,10 @@ import java.util.regex.Pattern;
  * {@link #maskForLog(String)}：把超长字符串字段压成 {@code <len=xxxxx 字符>}，
  * 密钥一律不打。</p>
  */
-@Slf4j
+
 public class OkHttpImageGateway implements ImageGateway {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OkHttpImageGateway.class);
 
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     /** 响应体在日志/报错里最多露这么多字（供应商的 4xx body 通常几十个字就够定位） */

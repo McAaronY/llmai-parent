@@ -35,7 +35,7 @@ import java.util.Map;
  * <p>大模型不可用或返回异常时，降级路由到默认对话 Agent，保证链路不中断。</p>
  */
 @Component
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class IntentRouter {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(IntentRouter.class);

@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.memory;
 
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -25,10 +25,12 @@ import java.util.function.Consumer;
  * <p>{@link #update} 是「读-改-写」，多实例同时写同一条记忆时后写覆盖先写；
  * 记忆是尽力而为的上下文，不做分布式锁。</p>
  */
-@Slf4j
+
 @Component
 @ConditionalOnProperty(prefix = "llm", name = "memory-store", havingValue = "redis")
 public class RedisMemoryStore implements MemoryStore {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RedisMemoryStore.class);
 
     private static final String RECORD_PREFIX = "llmai:memory:record:";
     private static final String SESSION_INDEX_PREFIX = "llmai:memory:index:session:";

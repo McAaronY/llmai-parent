@@ -1,7 +1,7 @@
 package com.yangyun.llmai.ai.tool;
 
 import com.yangyun.llmai.ai.config.HttpToolProperties;
-import lombok.extern.slf4j.Slf4j;
+
 import okhttp3.HttpUrl;
 import okhttp3.Request;
 
@@ -31,7 +31,7 @@ import java.util.Locale;
  * 本工具不做「锁定 IP 连接」处理，需要更强隔离时请把出网收敛到网关侧，
  * 或者用 {@code allow-hosts} 白名单只放行可信域名。</p>
  */
-@Slf4j
+
 public class HttpUrlGuard {
 
     private final HttpToolProperties props;

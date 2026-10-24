@@ -35,7 +35,7 @@ import java.util.Set;
  * 以及任何 OpenAI 兼容网关都通用。</p>
  */
 @Component
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class SkillService {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SkillService.class);

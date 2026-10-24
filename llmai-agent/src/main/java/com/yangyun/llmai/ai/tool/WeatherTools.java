@@ -7,11 +7,14 @@ import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.annotation.AgentTool;
-import lombok.extern.slf4j.Slf4j;
 
-@Slf4j
+
+
 @Component("weatherTools")
 public class WeatherTools {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WeatherTools.class);
+
   private final ObjectMapper objectMapper;
   private final HttpClient httpClient;
 

@@ -25,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
  * </ol>
  */
 @Service
-// @Slf4j (临时禁用 Lombok，手动声明 log)
+//  (临时禁用 Lombok，手动声明 log)
 public class SemanticMemoryService {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SemanticMemoryService.class);

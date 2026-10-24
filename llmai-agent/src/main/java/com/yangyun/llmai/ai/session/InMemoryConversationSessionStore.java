@@ -1,6 +1,6 @@
 package com.yangyun.llmai.ai.session;
 
-import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.stereotype.Component;
 
@@ -13,11 +13,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>仅在没有其他 {@link ConversationSessionStore} Bean 时作为兜底（生产使用 Redis 版）；
  * 不实现 TTL，靠 {@link #delete(String)} 显式清理。</p>
  */
-@Slf4j
+
 @Component
 @ConditionalOnMissingBean(RedisConversationSessionStore.class)
 public class InMemoryConversationSessionStore implements ConversationSessionStore {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(InMemoryConversationSessionStore.class);
     private final ConcurrentHashMap<String, ConversationSession> store = new ConcurrentHashMap<>();
 
     @Override
