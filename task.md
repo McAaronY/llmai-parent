@@ -759,18 +759,33 @@
 
 ### 完成状态: 已结束 ✅
 ### 对应任务: learn-claude-code 17章机制分析与实现
+
+---
+
+## 时间: 2026-10-24 20:45
+## 事件: 修复 .env 文件加载失败问题
+
 ### 问题现象:
-- Permission/Hook/Todo/ContextCompact 模块已创建但未接入主循环
+- 应用启动失败，`${JWT_SECRET}`、`${REDIS_PORT}` 等占位符无法解析
+- Spring Boot 4.1.0 的 `spring.config.import: optional:file:.env[.properties]` 不支持带注释的 `.env` 格式（只支持标准 `.properties`）
+- `.env` 文件顶部有注释行，Spring Boot 静默解析失败
+
+### 原因分析:
+1. Spring Boot 4.1.0 中 `EnvironmentPostProcessor` 已被标记为 `@Deprecated`，不再被调用
+2. `.env` 文件格式不符合标准 `.properties` 格式（包含注释和空行）
+3. `spring.config.import` 仅对标准 properties 文件生效
+
 ### 解决方案:
-- [x] 构造函数注入 PermissionService, HookRegistry, TodoManager, ContextCompactService
-- [x] Agent 启动: fireOnAgentStart，异常时 fireOnError，结束时 fireOnAgentEnd
-- [x] LLM 调用: firePreLlmCall (可修改 messages/tools)，firePostLlmCall
-- [x] 上下文压缩: compactIfNeeded() 在每次发送前检查 token 预算
-- [x] Todo 进度: appendTodoContext() 每轮附加任务状态
-- [x] 权限检查: permissionService.check() 在工具执行前拦截
-- [x] 工具调用钩子: firePreToolUse / firePostToolUse
-- [x] invokeToolRound 重构支持 session 参数
-### 验证:
-- mvn clean compile -pl llmai-agent -DskipTests ✅ BUILD SUCCESS
+- [x] 修改 `AppApplication.main()` 方法，在 `SpringApplication.run()` 之前加载 `.env` 并设置系统属性
+- [x] 使用 `System.setProperty(key, value)` 让 `${JWT_SECRET}` 等占位符正确解析
+- [x] 创建 `DotenvEnvironmentPostProcessor` 实现自定义 `.env` 加载（Spring Boot 4.1.0 已废弃，仅作参考）
+
+### 待验证:
+- [ ] 重新启动应用验证 `.env` 是否正确加载
+- [ ] 确认所有环境变量占位符正确解析
+
+### 当前阻塞:
+- 应用启动失败需要用户确认端口是否占用或重启验证
+
 ### 完成状态: 进行中
 ### 对应任务: learn-claude-code 17章机制分析与实现

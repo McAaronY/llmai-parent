@@ -67,21 +67,21 @@ def agent_loop(messages):
 |------------------------|-----------------|----------|------|
 | **Agent Loop (s01)** | `LlmChatClient.runToolLoop()` | ✅ 完整 | 核心循环已实现，含工具调用、轮次控制 |
 | **Tool Use (s02)** | `ToolFactory` + `ToolMeta` + `ToolOutcome` | ✅ 完整 | 工厂模式，支持同步/异步/FRONTEND 三种执行器 |
-| **Permission (s03)** | 无独立模块 | ❌ 缺失 | 仅在 `run_bash` 里硬编码危险命令拦截 |
-| **Hooks (s04)** | 无 | ❌ 缺失 | 无工具前后拦截机制 |
-| **TodoWrite (s05)** | 无独立工具 | ❌ 缺失 | 仅在 IntentRouter 里用 routeExample 近似 |
-| **Subagent (s06)** | 无 | ❌ 缺失 | 无子任务隔离机制 |
+| **Permission (s03)** | `PermissionService` + `PermissionRule` + 内置规则 | ✅ 已实现 | PermissionDecision/Rule 接口 + DangerousCommand/SensitiveTool/FileWriteScope 三规则 |
+| **Hooks (s04)** | `HookRegistry` + `HookPoint` + 内置 Hook | ✅ 已实现 | AuditLog/Metrics/CircuitBreaker Hook + 7 个火点 |
+| **TodoWrite (s05)** | `TodoManager` + `TodoWriteTool` | ✅ 已实现 | TodoStatus/TodoItem + 持久化管理 + Tool 注册 |
+| **Subagent (s06)** | `SubagentExecutor` + `SubagentTool` | ✅ 已实现 | 独立 messages[] 隔离 + 工具子集控制 |
 | **Skill Loading (s07)** | `SkillService` + `Skill` + `SkillMarkdownParser` | ✅ 完整 | 支持 SKILL.md 解析、渐进式披露、Agent 级装配 |
-| **Context Compact (s08)** | 无独立压缩 | ⚠️ 部分 | 仅通过语义记忆压缩历史，无显式 4 步压缩管线 |
+| **Context Compact (s08)** | `ContextCompactService` + 4 策略 | ✅ 已实现 | Micro/Snip/Macro/Summary 四步压缩管线 |
 | **Memory (s09)** | `AgentMemoryService` + `SemanticMemoryService` | ✅ 完整 | 滑动窗口 + 语义记忆(累计总结+任务状态) + 异常记录 + 跨 Agent 上下文 |
-| **Task System (s10)** | 无 | ❌ 缺失 | 无持久化任务图、依赖管理 |
-| **Background Tasks (s11)** | 无 | ❌ 缺失 | 无后台任务线程池、通知队列 |
-| **Cron Scheduler (s12)** | 无 | ❌ 缺失 | 无定时调度 |
-| **Agent Teams (s13)** | 无 | ❌ 缺失 | 无多 Agent 协作、Worktree 隔离 |
+| **Task System (s10)** | `TaskService` + `TaskRecord` + `TaskTool` | ✅ 已实现 | 文件持久化任务图 + 依赖管理 + claim/update/list |
+| **Background Tasks (s11)** | `BackgroundTaskService` + `BackgroundTool` | ✅ 已实现 | 虚拟线程执行 + 通知队列 + check 接口 |
+| **Cron Scheduler (s12)** | `CronScheduler` + `CronJob` + `CronTool` | ✅ 已实现 | ScheduledExecutor + 持久化 + 会话触发 |
+| **Agent Teams (s13)** | 无 | ❌ 未实现 | 无多 Agent 协作、Worktree 隔离（P2 计划） |
 | **MCP Plugin (s14)** | `McpClientManager` + `McpConfig` | ✅ 完整 | SSE 传输、工具发现、命名空间隔离 |
-| **Integrated Harness (s15)** | `AiConversationService` | ✅ 完整 | 统一入口编排：路由→Agent→工具→记忆→输出 |
+| **Integrated Harness (s15)** | `AiConversationService` + 主循环集成 | ✅ 完整 | 统一入口编排：路由→Agent→工具→记忆→输出 |
 | **Workflow Runtime (s16)** | `llmai-flowable` 模块 | ⚠️ 独立模块 | Flowable 工作流引擎，但未与 Agent Loop 融合 |
-| **Goal Loop (s17)** | 无 | ❌ 缺失 | 无独立目标判断器、自动续轮机制 |
+| **Goal Loop (s17)** | 无 | ❌ 未实现 | 无独立目标判断器、自动续轮机制（P2 计划） |
 
 ### 2.2 当前架构优势
 1. **记忆系统领先**：语义记忆(累计总结+任务状态+跨 Agent 上下文)比 learn-claude-code 更完善
@@ -100,6 +100,45 @@ def agent_loop(messages):
 5. **缺少后台任务/定时调度**：长耗时操作阻塞主循环，无 Cron 能力
 6. **缺少 Agent Teams 协作**：无多 Agent 持久协作、消息总线、Worktree 隔离
 7. **缺少 Goal Loop 目标闭环**：无独立判断器决定何时真正结束，依赖模型自行停止
+
+---
+
+## 2.5 当前实现状态更新 (2026-10-24)
+
+### P0 Harness 机制（已完成并集成）
+
+| 机制 | 实现模块 | 核心类 |
+|------|---------|--------|
+| Permission (s03) | `permission/` | `PermissionService`, `DangerousCommandRule`, `SensitiveToolRule`, `FileWriteScopeRule` |
+| Hooks (s04) | `hook/` | `HookRegistry`, `AuditLogHook`, `MetricsHook`, `CircuitBreakerHook` |
+| TodoWrite (s05) | `todo/` | `TodoManager`, `TodoWriteTool` |
+| Context Compact (s08) | `context/` | `ContextCompactService`, `MicroCompactStrategy`, `SnipCompactStrategy`, `MacroCompactStrategy`, `SummaryCompactStrategy` |
+
+**集成点**：`LlmChatClient.runToolLoop()` 已接入所有 P0 机制，每轮循环自动触发。
+
+### P1 Harness 机制（已完成）
+
+| 机制 | 实现模块 | 核心类 |
+|------|---------|--------|
+| Subagent (s06) | `subagent/` | `SubagentExecutor`, `SubagentTool` |
+| Task System (s10) | `task/` | `TaskService`, `TaskTool`, `TaskRecord` |
+| Background Tasks (s11) | `background/` | `BackgroundTaskService`, `BackgroundTool` |
+| Cron Scheduler (s12) | `cron/` | `CronScheduler`, `CronTool`, `CronJob` |
+
+### Git 提交记录
+
+| Commit | 说明 |
+|--------|------|
+| `03ba3ae` | P0 Harness 实现 + 编译修复 |
+| `8934797` | P0 Harness 集成到 LlmChatClient 主循环 |
+| `75c726c` | P1 Harness 机制实现（61 文件，+1584 行） |
+| `39280ae` | 修复 LLM_MEMORY_STORE 占位符无默认值导致启动失败 |
+
+### 当前待解决问题
+
+- **应用启动失败**：`.env` 文件加载问题，`${JWT_SECRET}`、`${REDIS_PORT}` 等占位符无法解析
+- **原因**：Spring Boot 4.1.0 的 `spring.config.import: optional:file:.env[.properties]` 不支持带注释的 `.env` 格式
+- **修复方案**：在 `AppApplication.main()` 中手动加载 `.env` 并设置 `System.setProperty()`
 
 ---
 
