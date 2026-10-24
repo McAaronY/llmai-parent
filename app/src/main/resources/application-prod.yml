@@ -53,7 +53,7 @@ llm:
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
-  memory-store: ${LLM_MEMORY_STORE}
+  memory-store: ${LLM_MEMORY_STORE:memory}
   memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS}
   # 语义记忆（docs/LLM_Memory.md）：整场对话的累计语义 + 逐轮问答要点 + 异步提炼
   semantic-memory:

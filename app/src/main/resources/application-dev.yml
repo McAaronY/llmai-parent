@@ -74,7 +74,7 @@ llm:
   memory-enabled: true
   memory-max-rounds: 10
   # 记忆存储实现：memory = 进程内（单实例开发环境）/ redis = 多实例共享、重启不丢
-  memory-store: ${LLM_MEMORY_STORE}
+  memory-store: ${LLM_MEMORY_STORE:memory}
   # 记忆实体在 Redis 里的存活时间（秒），仅 memory-store=redis 时生效（默认 7 天）
   memory-ttl-seconds: 604800
 
