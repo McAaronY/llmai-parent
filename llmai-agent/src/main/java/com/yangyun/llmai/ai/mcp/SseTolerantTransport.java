@@ -3,7 +3,6 @@ package com.yangyun.llmai.ai.mcp;
 import io.modelcontextprotocol.json.TypeRef;
 import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
-import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -29,8 +28,9 @@ import java.util.function.Function;
  *
  * <p>其余方法（connect / sendMessage / close / unmarshalFrom / protocolVersions）全部直接委派。</p>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SseTolerantTransport implements McpClientTransport {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SseTolerantTransport.class);
 
     /** 被跳过的异常次数（便于排查与测试断言） */
     private final AtomicLong skippedCount = new AtomicLong();

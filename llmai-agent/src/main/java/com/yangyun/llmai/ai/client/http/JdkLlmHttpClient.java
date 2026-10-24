@@ -2,7 +2,6 @@ package com.yangyun.llmai.ai.client.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.LlmHttpClient;
-import lombok.extern.slf4j.Slf4j;
 
 import java.net.ProxySelector;
 import java.net.URI;
@@ -16,8 +15,10 @@ import java.util.function.Consumer;
  * <p>不再直接标注 @Component，由 {@link com.yangyun.llmai.ai.config.HttpClientConfig}
  * 根据配置 llm.http.client-type 选择 jdk / okhttp 实现。</p>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class JdkLlmHttpClient implements LlmHttpClient {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(JdkLlmHttpClient.class);
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;

@@ -22,7 +22,6 @@ import com.yangyun.llmai.ai.tool.ToolCall;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -50,9 +49,11 @@ import java.util.Set;
  *   <li>失败/超轮次/等前端回喂：写异常记录或把状态推到「处理中」</li>
  * </ol>
  */
-@Slf4j
 @Component
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class LlmChatClient {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LlmChatClient.class);
 
     /** 工具调用循环最大轮次的内置默认值（{@code llm.tool.max-rounds} 可覆盖） */
     private static final int DEFAULT_MAX_TOOL_ROUNDS = 8;

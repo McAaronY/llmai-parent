@@ -1,7 +1,5 @@
 package com.yangyun.llmai.ai.config;
 
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -26,8 +24,6 @@ import java.util.List;
  * 先查一次、追问时又查一次；多路由命中同一个工具），天气/新闻/行情/MCP 这类外部接口既慢
  * 又计费。缓存只作用于后端执行的工具，前端执行（executor=FRONTEND）与失败结果一律不缓存。</p>
  */
-@Getter
-@Setter
 @ConfigurationProperties(prefix = "llm.tool-cache")
 public class ToolCacheProperties {
 
@@ -35,7 +31,7 @@ public class ToolCacheProperties {
     private boolean enabled = true;
 
     /** 缓存存活时间（秒）；<=0 表示不过期（只受 max-entries 约束） */
-    private long ttlSeconds = 300;
+    private int ttlSeconds = 300;
 
     /** 最多缓存多少条结果 */
     private int maxEntries = 200;
@@ -66,4 +62,29 @@ public class ToolCacheProperties {
         props.setEnabled(false);
         return props;
     }
+
+    // ==================== 手动 getter/setter（替代 Lombok @Getter/@Setter） ====================
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+    public int getTtlSeconds() { return ttlSeconds; }
+    public void setTtlSeconds(int ttlSeconds) { this.ttlSeconds = ttlSeconds; }
+
+    public int getMaxEntries() { return maxEntries; }
+    public void setMaxEntries(int maxEntries) { this.maxEntries = maxEntries; }
+
+    public boolean isCacheable(com.yangyun.llmai.ai.tool.ToolDefinition def) {
+        return enabled && def.isCacheable();
+    }
+
+    public List<String> getExcludeTools() { return excludeTools; }
+    public void setExcludeTools(List<String> excludeTools) { this.excludeTools = excludeTools; }
+
+    public List<String> getExcludeResultPrefixes() { return excludeResultPrefixes; }
+    public void setExcludeResultPrefixes(List<String> excludeResultPrefixes) { this.excludeResultPrefixes = excludeResultPrefixes; }
+
+    public int getMaxValueChars() { return maxValueChars; }
+    public void setMaxValueChars(int maxValueChars) { this.maxValueChars = maxValueChars; }
+
 }

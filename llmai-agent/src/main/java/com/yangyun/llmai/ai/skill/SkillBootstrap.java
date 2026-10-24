@@ -4,7 +4,6 @@ import com.yangyun.llmai.ai.tool.ToolDefinition;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import jakarta.annotation.PostConstruct;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashSet;
@@ -27,8 +26,10 @@ import java.util.Set;
  * <p>加载失败（目录不存在、SKILL.md 不合规）只记日志，不阻塞应用启动。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SkillBootstrap {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SkillBootstrap.class);
 
     private final SkillService skillService;
     private final ToolFactory toolFactory;

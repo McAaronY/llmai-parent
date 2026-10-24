@@ -1,8 +1,6 @@
 package com.yangyun.llmai.ai.memory;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import lombok.Getter;
-import lombok.Setter;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -30,8 +28,6 @@ import java.util.List;
  * <p>合并逻辑集中在 {@link #accumulateFrom}：本轮的语义增量由大模型给出，
  * 累计动作由后端完成，模型只写本轮就够，不会因为模型偷懒而丢历史。</p>
  */
-@Getter
-@Setter
 public class SemanticMemory {
 
     /** 关联的会话 ID（需求5：语义记忆必须挂到 sessionId 上，便于追踪） */
@@ -358,4 +354,55 @@ public class SemanticMemory {
     private static boolean notBlank(String s) {
         return s != null && !s.isBlank();
     }
+
+    // ==================== 手动 getter/setter（替代 Lombok @Getter/@Setter） ====================
+
+    public String getSessionId() { return sessionId; }
+    public void setSessionId(String sessionId) { this.sessionId = sessionId; }
+
+    public String getAgentName() { return agentName; }
+    public void setAgentName(String agentName) { this.agentName = agentName; }
+
+    public String getTask() { return task; }
+    public void setTask(String task) { this.task = task; }
+
+    public TaskStatus getStatus() { return status; }
+    public void setStatus(TaskStatus status) { this.status = status; }
+
+    public String getUserIntent() { return userIntent; }
+    public void setUserIntent(String userIntent) { this.userIntent = userIntent; }
+
+    public String getAssistantSummary() { return assistantSummary; }
+    public void setAssistantSummary(String assistantSummary) { this.assistantSummary = assistantSummary; }
+
+    public String getSummary() { return summary; }
+    public void setSummary(String summary) { this.summary = summary; }
+
+    public List<SemanticTurn> getTurns() { return turns; }
+    public void setTurns(List<SemanticTurn> turns) { this.turns = turns; }
+
+    public List<String> getFacts() { return facts; }
+    public void setFacts(List<String> facts) { this.facts = facts; }
+
+    public List<String> getNextActions() { return nextActions; }
+    public void setNextActions(List<String> nextActions) { this.nextActions = nextActions; }
+
+    public String getError() { return error; }
+    public void setError(String error) { this.error = error; }
+
+    public SemanticMemorySource getSource() { return source; }
+    public void setSource(SemanticMemorySource source) { this.source = source; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
+    public int getRound() { return round; }
+    public void setRound(int round) { this.round = round; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
 }

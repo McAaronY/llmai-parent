@@ -1,7 +1,5 @@
 package com.yangyun.llmai.ai.memory;
 
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -21,8 +19,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *     async-config-key: ""     # 异步总结用的模型配置键；留空 = 用 Agent 自己的模型配置
  * </pre>
  */
-@Getter
-@Setter
 @ConfigurationProperties(prefix = "llm.semantic-memory")
 public class SemanticMemoryProperties {
 
@@ -67,4 +63,37 @@ public class SemanticMemoryProperties {
         return new SemanticMemoryBudget(maxFacts, maxChars, maxSummaryChars,
                 maxTurns, maxHistoryFacts, maxHistoryChars);
     }
+
+    // ==================== 手动 getter/setter（替代 Lombok @Getter/@Setter） ====================
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+    public boolean isAsyncEnabled() { return asyncEnabled; }
+    public void setAsyncEnabled(boolean asyncEnabled) { this.asyncEnabled = asyncEnabled; }
+
+    public int getMaxFacts() { return maxFacts; }
+    public void setMaxFacts(int maxFacts) { this.maxFacts = maxFacts; }
+
+    public int getMaxChars() { return maxChars; }
+    public void setMaxChars(int maxChars) { this.maxChars = maxChars; }
+
+    public int getMaxSummaryChars() { return maxSummaryChars; }
+    public void setMaxSummaryChars(int maxSummaryChars) { this.maxSummaryChars = maxSummaryChars; }
+
+    public int getMaxTurns() { return maxTurns; }
+    public void setMaxTurns(int maxTurns) { this.maxTurns = maxTurns; }
+
+    public int getMaxHistoryFacts() { return maxHistoryFacts; }
+    public void setMaxHistoryFacts(int maxHistoryFacts) { this.maxHistoryFacts = maxHistoryFacts; }
+
+    public int getMaxHistoryChars() { return maxHistoryChars; }
+    public void setMaxHistoryChars(int maxHistoryChars) { this.maxHistoryChars = maxHistoryChars; }
+
+    public String getAsyncConfigKey() { return asyncConfigKey; }
+    public void setAsyncConfigKey(String asyncConfigKey) { this.asyncConfigKey = asyncConfigKey; }
+
+    public int getSummarizerMaxTokens() { return summarizerMaxTokens; }
+    public void setSummarizerMaxTokens(int summarizerMaxTokens) { this.summarizerMaxTokens = summarizerMaxTokens; }
+
 }

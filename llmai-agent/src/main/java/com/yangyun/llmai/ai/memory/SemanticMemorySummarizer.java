@@ -16,7 +16,6 @@ import com.yangyun.llmai.ai.client.router.ModelRouter;
 import com.yangyun.llmai.ai.dto.TokenUsage;
 import com.yangyun.llmai.ai.log.LogText;
 import jakarta.annotation.PreDestroy;
-import lombok.extern.slf4j.Slf4j;
 
 /**
  * 语义记忆异步总结器（需求4）。
@@ -35,8 +34,10 @@ import lombok.extern.slf4j.Slf4j;
  * </p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SemanticMemorySummarizer {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SemanticMemorySummarizer.class);
 
     /** 兜底的输出预算（配置给了非正数时用它）：见 {@code llm.semantic-memory.summarizer-max-tokens} */
     private static final int FALLBACK_SUMMARY_MAX_TOKENS = 1500;

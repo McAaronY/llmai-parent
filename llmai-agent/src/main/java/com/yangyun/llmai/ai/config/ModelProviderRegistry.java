@@ -2,7 +2,6 @@ package com.yangyun.llmai.ai.config;
 
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.memory.SemanticMemoryProperties;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -20,8 +19,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * 必须把配置同步到 {@code llm.model-providers}。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class ModelProviderRegistry {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ModelProviderRegistry.class);
 
     /** 全局默认供应商名称。 */
     public static final String DEFAULT_PROVIDER_NAME = "default";
@@ -103,7 +104,8 @@ public class ModelProviderRegistry {
         double temperature = p.getDefaultTemperature() == null ? globalProps.getDefaultTemperature() : p.getDefaultTemperature();
         int maxTokens = p.getDefaultMaxTokens() == null ? globalProps.getDefaultMaxTokens() : p.getDefaultMaxTokens();
         boolean memoryEnabled = p.getMemoryEnabled() == null ? globalProps.isMemoryEnabled() : p.getMemoryEnabled();
-        return new ResolvedConfig(baseUrl, apiKey, model, temperature, maxTokens, memoryEnabled);
+        int contextWindow = 32768; // 默认上下文窗口
+        return new ResolvedConfig(baseUrl, apiKey, model, temperature, maxTokens, memoryEnabled, contextWindow);
     }
 
     /** 按 provider 名称解析运行配置；不存在时继承默认供应商。 */

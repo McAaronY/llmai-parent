@@ -15,7 +15,6 @@ import com.yangyun.llmai.ai.tool.AgentToolAnnotationProcessor;
 import com.yangyun.llmai.ai.tool.ToolDefinition;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import jakarta.annotation.PostConstruct;
-import lombok.extern.slf4j.Slf4j;
 
 /**
  * 启动引导：把配置文件里 llm.agents.<key> 声明的 Agent 通过建造者模式注册进注册中心。
@@ -30,8 +29,10 @@ import lombok.extern.slf4j.Slf4j;
  * </p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class AgentBootstrap {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentBootstrap.class);
 
     private final AgentRegistry registry;
     private final AgentConfigProperties props;

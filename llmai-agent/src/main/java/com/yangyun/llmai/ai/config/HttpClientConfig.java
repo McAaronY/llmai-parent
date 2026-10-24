@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.LlmHttpClient;
 import com.yangyun.llmai.ai.client.http.JdkLlmHttpClient;
 import com.yangyun.llmai.ai.client.http.OkHttpLlmHttpClient;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -13,9 +12,11 @@ import org.springframework.context.annotation.Primary;
  * LLM HTTP 客户端可撤换配置：
  * 通过 llm.http.client-type=jdk|okhttp 选择底层实现，默认 jdk。
  */
-@Slf4j
 @Configuration
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class HttpClientConfig {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(HttpClientConfig.class);
 
     @Bean
     @Primary

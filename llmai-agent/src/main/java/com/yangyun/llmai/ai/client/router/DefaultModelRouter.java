@@ -4,7 +4,6 @@ import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.config.ModelProvider;
 import com.yangyun.llmai.ai.config.ModelProviderRegistry;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -21,8 +20,9 @@ import java.util.Optional;
  * <p>失败时按全局 fallbackModels 列表顺序切换备用模型。</p>
  */
 @Component("networkRouter")
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class DefaultModelRouter implements ModelRouter {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DefaultModelRouter.class);
 
     private final AgentConfigProperties props;
     private final ModelProviderRegistry providerRegistry;

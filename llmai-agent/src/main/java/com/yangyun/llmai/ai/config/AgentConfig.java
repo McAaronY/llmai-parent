@@ -1,14 +1,15 @@
 package com.yangyun.llmai.ai.config;
 
 import jakarta.annotation.PostConstruct;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
-@Slf4j
 @Configuration
 @EnableConfigurationProperties({AgentConfigProperties.class, ModelProviderProperties.class})
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class AgentConfig {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentConfig.class);
 
     private final AgentConfigProperties properties;
     private final ModelProviderProperties providerProperties;

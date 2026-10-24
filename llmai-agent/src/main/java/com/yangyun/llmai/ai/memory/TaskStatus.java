@@ -1,6 +1,5 @@
 package com.yangyun.llmai.ai.memory;
 
-import lombok.extern.slf4j.Slf4j;
 
 /**
  * 任务状态（语义记忆必填字段）。
@@ -17,7 +16,7 @@ import lombok.extern.slf4j.Slf4j;
  * <p>大模型返回的状态字符串用 {@link #parse(String)} 容错解析（中英文、大小写、
  * 带解释文字都能识别）；非法跳转只在日志里告警，不阻塞业务。</p>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public enum TaskStatus {
 
     /** 任务刚开始（本会话第一条语义记忆） */
@@ -30,6 +29,8 @@ public enum TaskStatus {
     DONE("已完成"),
     /** 未完成（用户放弃 / 超轮次 / 明确做不到） */
     UNDONE("未完成");
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TaskStatus.class);
 
     private final String label;
 

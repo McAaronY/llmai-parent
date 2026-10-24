@@ -3,7 +3,6 @@ package com.yangyun.llmai.ai.tool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.yangyun.llmai.ai.config.ToolCacheProperties;
-import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,8 +28,10 @@ import java.util.Map;
  * <p>不做的事：不给「同一时刻并发进来的相同调用」做 single-flight 合并——同一轮并行的重复调用
  * 概率很低，多打一次外部接口的代价远小于引入复杂锁的代价。</p>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class ToolCallCache {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolCallCache.class);
 
     /** 失败结果的前缀：与 ToolFactory.invoke 里的错误文案保持一致，命中即不缓存 */
     private static final List<String> UNCACHABLE_PREFIXES = List.of("工具执行失败", "工具未注册");
@@ -223,7 +224,7 @@ public class ToolCallCache {
                 return true;
             }
         }
-        List<String> configured = props.getExcludeResultPrefixes();
+        List<String> configured = props.getExcludeTools();
         if (configured != null) {
             for (String prefix : configured) {
                 if (prefix != null && !prefix.isBlank() && result.startsWith(prefix.trim())) {

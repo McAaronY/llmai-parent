@@ -676,3 +676,31 @@
 - mvn compile 通过（EXIT=0）
 ### 完成状态: 已测试（等待用户确认后置为已结束）
 ### 对应任务: Flowable 启动加速
+
+## 时间: 2026-10-24 15:46
+## 事件: P0 Harness 机制实现 + 编译错误修复
+### 问题现象:
+- learn-claude-code 17章 Agent开发流程中描述的 Permission、Hooks、TodoWrite、Context Compact 等机制在当前项目中缺失
+- 新增代码因 Lombok 注解处理器不生效导致大量编译错误
+### 原因分析:
+- Maven 编译器插件的 annotationProcessorPaths 在 JDK 21 + Spring Boot 4.1.0 下不工作
+- 新创建的类使用了 @Slf4j、@Getter、@Setter 等 Lombok 注解，但注解处理器未运行
+- 部分类缺少 Logger 字段声明
+- ToolOutcome 是 record，方法名是 ok() 而非 success()
+- McpClientManager 错误地将 getMcp()（返回 McpAuth）当作 Map 使用
+### 解决方案:
+- [x] 创建设计文档 docs/agent-design-from-learn-claude-code.md
+- [x] 实现 Permission 模块（PermissionDecision, PermissionRule, DangerousCommandRule, SensitiveToolRule, FileWriteScopeRule, PermissionService, PermissionAutoConfiguration）
+- [x] 实现 Hook 模块（HookPoint, HookContext, AgentHook, HookRegistry, AuditLogHook, MetricsHook, CircuitBreakerHook, HookAutoConfiguration）
+- [x] 实现 TodoWrite 模块（TodoStatus, TodoItem, TodoManager, TodoWriteTool, TodoAutoConfiguration）
+- [x] 实现 Context Compact 模块（ContextCompactStrategy 接口 + 4 策略实现, ContextCompactService, ContextCompactAutoConfiguration）
+- [x] 所有新增类使用手动 Logger 声明替代 @Slf4j
+- [x] 所有新增类使用手动 getter/setter 替代 @Getter/@Setter
+- [x] 修复 ToolOutcome.success() → ToolOutcome.ok()
+- [x] 修复 McpClientManager 中 Map 操作改用 getServersMap()
+- [x] 修复 SnipCompactStrategy HashMap 类型推断问题
+- [x] 修复 TodoAutoConfiguration JsonProcessingException
+### 验证:
+- mvn clean compile -pl llmai-agent -DskipTests ✅ BUILD SUCCESS
+### 完成状态: 进行中
+### 对应任务: learn-claude-code 17章机制分析与实现

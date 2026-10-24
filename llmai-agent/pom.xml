@@ -108,18 +108,7 @@
 
     <build>
         <plugins>
-            <!-- 显式启用 Lombok 注解处理（生成 @Slf4j 的 log 字段、@Getter/@Setter 等） -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                  <configuration>
-                    <source>21</source>
-                    <target>21</target>
-                    <encoding>UTF-8</encoding>
-                    <parameters>true</parameters>
-               </configuration> 
-            </plugin>
-            
+            <!-- Lombok 注解处理由父 POM pluginManagement 统一配置 -->
         </plugins>
     </build>
 </project>

@@ -1,7 +1,5 @@
 package com.yangyun.llmai.ai.memory;
 
-import lombok.Getter;
-import lombok.Setter;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -21,8 +19,6 @@ import java.util.List;
  * <p>本类是可变对象，只允许在 {@link MemoryStore#update} 的回调里改，
  * 保证裁剪（滑动窗口）与写回是同一个原子动作。</p>
  */
-@Getter
-@Setter
 public class MemoryRecord {
 
     /** 会话 ID；未显式传会话时用 {@link AgentMemoryService#DEFAULT_SESSION_ID} */
@@ -171,4 +167,28 @@ public class MemoryRecord {
                 .formatted(sessionId, agentName, history.size(),
                         semantic == null ? "null" : semantic.getStatus(), exceptions.size());
     }
+
+    // ==================== 手动 getter/setter（替代 Lombok @Getter/@Setter） ====================
+
+    public String getSessionId() { return sessionId; }
+    public void setSessionId(String sessionId) { this.sessionId = sessionId; }
+
+    public String getAgentName() { return agentName; }
+    public void setAgentName(String agentName) { this.agentName = agentName; }
+
+    public List<MemoryEntry> getHistory() { return history; }
+    public void setHistory(List<MemoryEntry> history) { this.history = history; }
+
+    public SemanticMemory getSemantic() { return semantic; }
+    public void setSemantic(SemanticMemory semantic) { this.semantic = semantic; }
+
+    public List<MemoryExceptionRecord> getExceptions() { return exceptions; }
+    public void setExceptions(List<MemoryExceptionRecord> exceptions) { this.exceptions = exceptions; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
 }

@@ -1,7 +1,5 @@
 package com.yangyun.llmai.ai.skill;
 
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -31,8 +29,6 @@ import java.util.List;
  *     enforce-allowed-tools: false   # true = 按 auto-load 技能的 allowed-tools 收敛工具集
  * </pre>
  */
-@Getter
-@Setter
 @ConfigurationProperties(prefix = "llm.skills")
 public class SkillProperties {
 
@@ -82,7 +78,7 @@ public class SkillProperties {
      */
     private int maxPromptChars = 1000;
 
-    /** 目录里每条技能描述最多保留多少字符（压缩时的第一档，&lt;=0 表示不截断） */
+    /** 目录里每条技能描述最多保留多少字符（压缩时的第一档，<=0 表示不截断） */
     private int catalogDescMaxChars = 120;
 
     /** read_skill_file 单次返回上限（字符） */
@@ -101,4 +97,74 @@ public class SkillProperties {
      * 默认关闭：该开关会把 Agent 的其他工具一起裁掉，只在技能专属 Agent 上开启。
      */
     private boolean enforceAllowedTools = false;
+
+    /** 技能缓存开关 */
+    private boolean cacheEnabled = true;
+
+    /** 缓存 TTL（分钟） */
+    private int cacheTtlMinutes = 60;
+
+    /** 缓存最大条目数 */
+    private int cacheMaxEntries = 500;
+
+    // ==================== 手动 getter/setter（替代 Lombok @Getter/@Setter） ====================
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+    public SkillExposeMode getExposeMode() { return exposeMode; }
+    public void setExposeMode(SkillExposeMode exposeMode) { this.exposeMode = exposeMode; }
+
+    public List<String> getAgents() { return agents; }
+    public void setAgents(List<String> agents) { this.agents = agents; }
+
+    public int getMaxPromptChars() { return maxPromptChars; }
+    public void setMaxPromptChars(int maxPromptChars) { this.maxPromptChars = maxPromptChars; }
+
+    public int getMaxBodyChars() { return maxBodyChars; }
+    public void setMaxBodyChars(int maxBodyChars) { this.maxBodyChars = maxBodyChars; }
+
+    public boolean isIncludeLocation() { return includeLocation; }
+    public void setIncludeLocation(boolean includeLocation) { this.includeLocation = includeLocation; }
+
+    public int getCatalogDescMaxChars() { return catalogDescMaxChars; }
+    public void setCatalogDescMaxChars(int catalogDescMaxChars) { this.catalogDescMaxChars = catalogDescMaxChars; }
+
+    public boolean isAutoLoad() { return autoLoad != null && !autoLoad.isEmpty(); }
+    public void setAutoLoad(List<String> autoLoad) { this.autoLoad = autoLoad; }
+    public List<String> getAutoLoad() { return autoLoad; }
+
+    public int getMaxSkills() { return maxSkills; }
+    public void setMaxSkills(int maxSkills) { this.maxSkills = maxSkills; }
+
+    public List<String> getRoots() { return roots; }
+    public void setRoots(List<String> roots) { this.roots = roots; }
+
+    public int getMaxScanDepth() { return maxScanDepth; }
+    public void setMaxScanDepth(int maxScanDepth) { this.maxScanDepth = maxScanDepth; }
+
+    public String getClasspathLocation() { return classpathLocation; }
+    public void setClasspathLocation(String classpathLocation) { this.classpathLocation = classpathLocation; }
+
+    public List<String> getExcludeSkills() { return excludeSkills; }
+    public void setExcludeSkills(List<String> excludeSkills) { this.excludeSkills = excludeSkills; }
+
+    public boolean isCacheEnabled() { return cacheEnabled; }
+    public void setCacheEnabled(boolean cacheEnabled) { this.cacheEnabled = cacheEnabled; }
+
+    public int getCacheTtlMinutes() { return cacheTtlMinutes; }
+    public void setCacheTtlMinutes(int cacheTtlMinutes) { this.cacheTtlMinutes = cacheTtlMinutes; }
+
+    public int getCacheMaxEntries() { return cacheMaxEntries; }
+    public void setCacheMaxEntries(int cacheMaxEntries) { this.cacheMaxEntries = cacheMaxEntries; }
+
+    public boolean isEnforceAllowedTools() { return enforceAllowedTools; }
+    public void setEnforceAllowedTools(boolean enforceAllowedTools) { this.enforceAllowedTools = enforceAllowedTools; }
+
+    public int getMaxResourceChars() { return maxResourceChars; }
+    public void setMaxResourceChars(int maxResourceChars) { this.maxResourceChars = maxResourceChars; }
+
+    public List<String> getResourceExtensions() { return resourceExtensions; }
+    public void setResourceExtensions(List<String> resourceExtensions) { this.resourceExtensions = resourceExtensions; }
+
 }

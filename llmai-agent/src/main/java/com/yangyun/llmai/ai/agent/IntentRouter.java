@@ -9,7 +9,6 @@ import com.yangyun.llmai.ai.dto.RouteResult;
 import com.yangyun.llmai.ai.dto.TokenUsage;
 import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.MemoryEntry;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -36,8 +35,10 @@ import java.util.Map;
  * <p>大模型不可用或返回异常时，降级路由到默认对话 Agent，保证链路不中断。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class IntentRouter {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(IntentRouter.class);
 
     public static final String DEFAULT_AGENT = "chatAgent";
     private static final String ROUTER_CONFIG_KEY = "routerAgent";

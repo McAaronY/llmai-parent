@@ -4,7 +4,6 @@ import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ChatResponse;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.dto.TokenUsage;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -21,8 +20,10 @@ import java.util.Map;
  * </ul>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class LlmRequestExecutor {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LlmRequestExecutor.class);
 
     private final LlmHttpClient httpClient;
 

@@ -1,6 +1,5 @@
 package com.yangyun.llmai.ai.skill;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
@@ -18,8 +17,10 @@ import java.util.Map;
  * 后来的只记一条告警，方便"项目内置技能被本地目录覆盖"这类场景排查。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SkillLoader {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SkillLoader.class);
 
     private final SkillMarkdownParser parser;
     private final SkillProperties props;

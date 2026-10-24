@@ -6,7 +6,6 @@ import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.mcp.McpClientManager;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -45,10 +44,11 @@ import java.util.Set;
  * 如需重建，调 {@code /api/admin/agents/financeAgent/rebuild}（参见
  * {@code AiRouterController}）。
  */
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class FinanceAgentBootstrap {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(FinanceAgentBootstrap.class);
 
     /** 视为 financeAgent 工具源的所有 MCP server 名 */
     public static final List<String> FINANCE_MCP_SERVERS = List.of(

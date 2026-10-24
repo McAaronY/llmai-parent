@@ -1,7 +1,5 @@
 package com.yangyun.llmai.ai.config;
 
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -9,8 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-@Setter
-@Getter
 @ConfigurationProperties(prefix = "llm")
 public class AgentConfigProperties {
 
@@ -51,8 +47,6 @@ public class AgentConfigProperties {
      * 线程一直挂着，最后用户拿到一句「处理失败：timeout」。现在可按供应商实际快慢调，
      * 配合 {@code llm.fallback-models} 的备用模型重试使用。</p>
      */
-    @Setter
-    @Getter
     public static class Http {
         /** 建连超时（秒） */
         private int connectTimeoutSeconds = 15;
@@ -60,10 +54,17 @@ public class AgentConfigProperties {
         private int readTimeoutSeconds = 120;
         /** 写超时（秒）：发大 prompt 的时间 */
         private int writeTimeoutSeconds = 30;
+
+        public int getConnectTimeoutSeconds() { return connectTimeoutSeconds; }
+        public void setConnectTimeoutSeconds(int connectTimeoutSeconds) { this.connectTimeoutSeconds = connectTimeoutSeconds; }
+
+        public int getReadTimeoutSeconds() { return readTimeoutSeconds; }
+        public void setReadTimeoutSeconds(int readTimeoutSeconds) { this.readTimeoutSeconds = readTimeoutSeconds; }
+
+        public int getWriteTimeoutSeconds() { return writeTimeoutSeconds; }
+        public void setWriteTimeoutSeconds(int writeTimeoutSeconds) { this.writeTimeoutSeconds = writeTimeoutSeconds; }
     }
 
-    @Setter
-    @Getter
     public static class Log {
         /**
          * 单条日志里大模型请求体/响应体、工具结果、记忆内容的最大字符数（见 {@code LogText}）。
@@ -74,10 +75,11 @@ public class AgentConfigProperties {
          * </ul>
          */
         private int maxPayloadChars = 0;
+
+        public int getMaxPayloadChars() { return maxPayloadChars; }
+        public void setMaxPayloadChars(int maxPayloadChars) { this.maxPayloadChars = maxPayloadChars; }
     }
 
-    @Setter
-    @Getter
     public static class Router {
         /** Agent 描述在路由提示词里最多保留多少字符（超出截断，只留“能做什么”那一句） */
         private int agentDescMaxChars = 60;
@@ -121,10 +123,39 @@ public class AgentConfigProperties {
         private int historyRounds = 3;
         /** 路由历史里用户问题最多多少字符 */
         private int historyQueryMaxChars = 40;
+
+        // ==================== 手动 getter/setter ====================
+        public int getAgentDescMaxChars() { return agentDescMaxChars; }
+        public void setAgentDescMaxChars(int agentDescMaxChars) { this.agentDescMaxChars = agentDescMaxChars; }
+
+        public boolean isIncludeKnowledgeBases() { return includeKnowledgeBases; }
+        public void setIncludeKnowledgeBases(boolean includeKnowledgeBases) { this.includeKnowledgeBases = includeKnowledgeBases; }
+
+        public boolean isIncludeTools() { return includeTools; }
+        public void setIncludeTools(boolean includeTools) { this.includeTools = includeTools; }
+
+        public boolean isExecuteMultiRoutes() { return executeMultiRoutes; }
+        public void setExecuteMultiRoutes(boolean executeMultiRoutes) { this.executeMultiRoutes = executeMultiRoutes; }
+
+        public int getMaxExamples() { return maxExamples; }
+        public void setMaxExamples(int maxExamples) { this.maxExamples = maxExamples; }
+
+        public int getMaxExamplesPerAgent() { return maxExamplesPerAgent; }
+        public void setMaxExamplesPerAgent(int maxExamplesPerAgent) { this.maxExamplesPerAgent = maxExamplesPerAgent; }
+
+        public boolean isFormatRetry() { return formatRetry; }
+        public void setFormatRetry(boolean formatRetry) { this.formatRetry = formatRetry; }
+
+        public int getExampleQueryMaxChars() { return exampleQueryMaxChars; }
+        public void setExampleQueryMaxChars(int exampleQueryMaxChars) { this.exampleQueryMaxChars = exampleQueryMaxChars; }
+
+        public int getHistoryRounds() { return historyRounds; }
+        public void setHistoryRounds(int historyRounds) { this.historyRounds = historyRounds; }
+
+        public int getHistoryQueryMaxChars() { return historyQueryMaxChars; }
+        public void setHistoryQueryMaxChars(int historyQueryMaxChars) { this.historyQueryMaxChars = historyQueryMaxChars; }
     }
 
-    @Setter
-    @Getter
     public static class Tool {
         /** 一次提问里工具调用循环的最大轮次（防止大模型无限要求调用工具） */
         private int maxRounds = 8;
@@ -162,10 +193,27 @@ public class AgentConfigProperties {
          * 0 或负数 = 不限制。
          */
         private int maxResultChars = 6000;
+
+        // ==================== 手动 getter/setter ====================
+        public int getMaxRounds() { return maxRounds; }
+        public void setMaxRounds(int maxRounds) { this.maxRounds = maxRounds; }
+
+        public boolean isBlockDuplicateCalls() { return blockDuplicateCalls; }
+        public void setBlockDuplicateCalls(boolean blockDuplicateCalls) { this.blockDuplicateCalls = blockDuplicateCalls; }
+
+        public int getMaxCallsPerTool() { return maxCallsPerTool; }
+        public void setMaxCallsPerTool(int maxCallsPerTool) { this.maxCallsPerTool = maxCallsPerTool; }
+
+        public List<String> getStopResultPrefixes() { return stopResultPrefixes; }
+        public void setStopResultPrefixes(List<String> stopResultPrefixes) { this.stopResultPrefixes = stopResultPrefixes; }
+
+        public List<String> getNoRetryResultPrefixes() { return noRetryResultPrefixes; }
+        public void setNoRetryResultPrefixes(List<String> noRetryResultPrefixes) { this.noRetryResultPrefixes = noRetryResultPrefixes; }
+
+        public int getMaxResultChars() { return maxResultChars; }
+        public void setMaxResultChars(int maxResultChars) { this.maxResultChars = maxResultChars; }
     }
 
-    @Setter
-    @Getter
     public static class AgentInstance {
         private String baseUrl;
         private String apiKey;
@@ -205,5 +253,88 @@ public class AgentConfigProperties {
          * 在用户问题涉及相关知识时优先路由到本 Agent。</p>
          */
         private Map<String, Object> ragMetadata = new HashMap<>();
+
+        // ==================== 手动 getter/setter ====================
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public String getModel() { return model; }
+        public void setModel(String model) { this.model = model; }
+        public Double getTemperature() { return temperature; }
+        public void setTemperature(Double temperature) { this.temperature = temperature; }
+        public Integer getMaxTokens() { return maxTokens; }
+        public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
+        public Boolean getMemoryEnabled() { return memoryEnabled; }
+        public void setMemoryEnabled(Boolean memoryEnabled) { this.memoryEnabled = memoryEnabled; }
+        public String getProvider() { return provider; }
+        public void setProvider(String provider) { this.provider = provider; }
+        public Boolean getStream() { return stream; }
+        public void setStream(Boolean stream) { this.stream = stream; }
+        public Map<String, Object> getExtraBody() { return extraBody; }
+        public void setExtraBody(Map<String, Object> extraBody) { this.extraBody = extraBody; }
+        public List<String> getFallbackModels() { return fallbackModels; }
+        public void setFallbackModels(List<String> fallbackModels) { this.fallbackModels = fallbackModels; }
+        public String getDesc() { return desc; }
+        public void setDesc(String desc) { this.desc = desc; }
+        public String getSystemPrompt() { return systemPrompt; }
+        public void setSystemPrompt(String systemPrompt) { this.systemPrompt = systemPrompt; }
+        public List<String> getTools() { return tools; }
+        public void setTools(List<String> tools) { this.tools = tools; }
+        public String getRouteExample() { return routeExample; }
+        public void setRouteExample(String routeExample) { this.routeExample = routeExample; }
+        public Map<String, Object> getRagMetadata() { return ragMetadata; }
+        public void setRagMetadata(Map<String, Object> ragMetadata) { this.ragMetadata = ragMetadata; }
     }
+
+    // ==================== 外部类 getter/setter ====================
+
+    public String getBaseUrl() { return baseUrl; }
+    public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+
+    public String getApiKey() { return apiKey; }
+    public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+
+    public String getDefaultModel() { return defaultModel; }
+    public void setDefaultModel(String defaultModel) { this.defaultModel = defaultModel; }
+
+    public double getDefaultTemperature() { return defaultTemperature; }
+    public void setDefaultTemperature(double defaultTemperature) { this.defaultTemperature = defaultTemperature; }
+
+    public int getDefaultMaxTokens() { return defaultMaxTokens; }
+    public void setDefaultMaxTokens(int defaultMaxTokens) { this.defaultMaxTokens = defaultMaxTokens; }
+
+    public boolean isMemoryEnabled() { return memoryEnabled; }
+    public void setMemoryEnabled(boolean memoryEnabled) { this.memoryEnabled = memoryEnabled; }
+
+    public int getMemoryMaxRounds() { return memoryMaxRounds; }
+    public void setMemoryMaxRounds(int memoryMaxRounds) { this.memoryMaxRounds = memoryMaxRounds; }
+
+    public String getMemoryStore() { return memoryStore; }
+    public void setMemoryStore(String memoryStore) { this.memoryStore = memoryStore; }
+
+    public long getMemoryTtlSeconds() { return memoryTtlSeconds; }
+    public void setMemoryTtlSeconds(long memoryTtlSeconds) { this.memoryTtlSeconds = memoryTtlSeconds; }
+
+    public List<String> getFallbackModels() { return fallbackModels; }
+    public void setFallbackModels(List<String> fallbackModels) { this.fallbackModels = fallbackModels; }
+
+    public String getHttpClientType() { return httpClientType; }
+    public void setHttpClientType(String httpClientType) { this.httpClientType = httpClientType; }
+
+    public Router getRouter() { return router; }
+    public void setRouter(Router router) { this.router = router; }
+
+    public Http getHttp() { return http; }
+    public void setHttp(Http http) { this.http = http; }
+
+    public Log getLog() { return log; }
+    public void setLog(Log log) { this.log = log; }
+
+    public Tool getTool() { return tool; }
+    public void setTool(Tool tool) { this.tool = tool; }
+
+    public Map<String, AgentInstance> getAgents() { return agents; }
+    public void setAgents(Map<String, AgentInstance> agents) { this.agents = agents; }
+
 }

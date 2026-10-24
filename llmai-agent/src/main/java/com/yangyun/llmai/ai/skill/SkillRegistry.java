@@ -1,6 +1,5 @@
 package com.yangyun.llmai.ai.skill;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -18,8 +17,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * 启动时由 {@link SkillBootstrap} 批量灌入，运行期可通过管理接口热重载。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SkillRegistry {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SkillRegistry.class);
 
     private final Map<String, Skill> skills = new ConcurrentHashMap<>();
 

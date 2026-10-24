@@ -2,7 +2,6 @@ package com.yangyun.llmai.ai.memory;
 
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.log.LogText;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -21,8 +20,10 @@ import java.util.Optional;
  * 就能拉出「这个会话跟哪些 Agent 说过话、任务到哪一步、中间错在哪」。</p>
  */
 @Service
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class DefaultAgentMemoryService implements AgentMemoryService {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DefaultAgentMemoryService.class);
 
     /** 异常记录最多保留多少条（超过丢最旧的） */
     private static final int MAX_EXCEPTIONS = 20;

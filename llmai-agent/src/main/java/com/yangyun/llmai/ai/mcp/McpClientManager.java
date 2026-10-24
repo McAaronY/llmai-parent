@@ -13,7 +13,6 @@ import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTranspor
 import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -50,9 +49,10 @@ import java.util.concurrent.TimeUnit;
  *   <li>支持热重启：{@link #reload(String)} / {@link #reloadAll()}</li>
  * </ul>
  */
-@Slf4j
 @Component
 public class McpClientManager {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(McpClientManager.class);
 
     private final McpProperties properties;
     private final ToolFactory toolFactory;
@@ -104,8 +104,8 @@ public class McpClientManager {
     /** 启动时自动连接所有启用的 MCP server */
     @PostConstruct
     public void init() {
-        log.info("🔌 开始连接 MCP servers: {}", properties.getMcpServers().keySet());
-        properties.getMcpServers().forEach(this::connect);
+        log.info("🔌 开始连接 MCP servers: {}", properties.getServersMap().keySet());
+        properties.getServersMap().forEach(this::connect);
     }
 
     /** 应用关闭时清理所有连接 */
@@ -128,7 +128,7 @@ public class McpClientManager {
 
     /** 重新连接并注册指定 server（先断开旧连接） */
     public synchronized void reload(String serverName) {
-        McpProperties.McpServerConfig cfg = properties.getMcpServers().get(serverName);
+        McpProperties.McpServerConfig cfg = properties.getServersMap().get(serverName);
         if (cfg == null) {
             throw new IllegalArgumentException("未配置的 MCP server: " + serverName);
         }
@@ -142,7 +142,7 @@ public class McpClientManager {
 
     /** 全部重连 */
     public synchronized void reloadAll() {
-        properties.getMcpServers().keySet().forEach(this::reload);
+        properties.getServersMap().keySet().forEach(this::reload);
     }
 
     /** 断开指定 server，移除其所有工具 */

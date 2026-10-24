@@ -3,7 +3,6 @@ package com.yangyun.llmai.ai.memory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.log.LogText;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -34,8 +33,10 @@ import java.util.List;
  * {@link SemanticMemorySummarizer} 异步补一次（需求4），异步也没产出时系统直接按原文落一条逐轮要点。</p>
  */
 @Component
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class SemanticMemoryCodec {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SemanticMemoryCodec.class);
 
     public static final String OPEN_TAG = "<semantic_memory>";
     public static final String CLOSE_TAG = "</semantic_memory>";

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.LlmHttpClient;
 import com.yangyun.llmai.ai.config.ToolCacheProperties;
-import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -26,8 +25,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>默认异步执行（线程池），标记 sync 的任务同步执行</li>
  * </ul>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class ToolFactory {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolFactory.class);
 
     /** 工具调用循环单轮内允许的最大并发异步线程数保护 */
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();

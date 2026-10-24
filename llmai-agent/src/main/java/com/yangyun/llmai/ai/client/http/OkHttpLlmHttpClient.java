@@ -2,7 +2,6 @@ package com.yangyun.llmai.ai.client.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.client.LlmHttpClient;
-import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -20,8 +19,10 @@ import java.util.function.Consumer;
  *
  * <p>通过配置 llm.http.client-type=okhttp 启用。</p>
  */
-@Slf4j
+// @Slf4j (临时禁用 Lombok，手动声明 log)
 public class OkHttpLlmHttpClient implements LlmHttpClient {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OkHttpLlmHttpClient.class);
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
