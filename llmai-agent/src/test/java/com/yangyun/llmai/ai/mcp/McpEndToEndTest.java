@@ -86,7 +86,7 @@ class McpEndToEndTest {
         McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
         cfg.setUrl("https://fuyao.aicubes.cn/mcp/meta");   // 选 meta（市场概况通常无需参数）
         cfg.setRequestTimeoutMs(15000);
-        props.getMcpServers().put("fuyao-meta", cfg);
+        props.getServersMap().put("fuyao-meta", cfg);
 
         McpClientManager mgr = new McpClientManager(props, tf, registry);
         mgr.init();
@@ -128,7 +128,7 @@ class McpEndToEndTest {
         McpProperties props = new McpProperties();
         McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
         cfg.setUrl("https://fuyao.aicubes.cn/mcp/meta");
-        props.getMcpServers().put("fuyao-meta", cfg);
+        props.getServersMap().put("fuyao-meta", cfg);
 
         McpClientManager mgr = new McpClientManager(props, tf, registry);
         assertDoesNotThrow(mgr::init);

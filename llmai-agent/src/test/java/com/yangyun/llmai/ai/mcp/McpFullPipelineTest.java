@@ -46,7 +46,7 @@ class McpFullPipelineTest {
         McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
         cfg.setUrl("https://fuyao.aicubes.cn/mcp/meta");
         cfg.setRequestTimeoutMs(20000);
-        props.getMcpServers().put("fuyao-meta", cfg);
+        props.getServersMap().put("fuyao-meta", cfg);
 
         // 4. 启动 MCP 管理器（向 ToolFactory 注册远端工具）
         McpClientManager mgr = new McpClientManager(props, g.toolFactory, registry);

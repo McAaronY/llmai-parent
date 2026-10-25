@@ -27,6 +27,13 @@ import com.yangyun.llmai.ai.skill.SkillProperties;
 import com.yangyun.llmai.ai.skill.SkillRegistry;
 import com.yangyun.llmai.ai.skill.SkillService;
 import com.yangyun.llmai.ai.tool.ToolFactory;
+import com.yangyun.llmai.ai.goal.GoalJudge;
+import com.yangyun.llmai.ai.goal.GoalProperties;
+import com.yangyun.llmai.ai.permission.PermissionService;
+import com.yangyun.llmai.ai.hook.HookRegistry;
+import com.yangyun.llmai.ai.todo.TodoManager;
+import com.yangyun.llmai.ai.context.ContextCompactService;
+import org.springframework.beans.factory.ObjectProvider;
 
 /**
  * 测试夹具：手工装配整条对象图（不启动 Spring 容器），
@@ -72,9 +79,18 @@ public class TestGraph {
     public final SemanticMemoryService semanticMemory =
             new SemanticMemoryService(memory, semanticCodec, semanticSummarizer, semanticProps);
 
+    /** P0 Harness 测试依赖 - 使用简化版本避免Spring注解依赖 */
+    public final PermissionService permissionService = new PermissionService(true, java.util.Collections.emptyList());
+    public final HookRegistry hookRegistry = new HookRegistry();
+    public final TodoManager todoManager = new TodoManager();
+    public final ContextCompactService contextCompactService = new ContextCompactService(java.util.Collections.emptyList(), 80);
+    public final GoalProperties goalProperties = new GoalProperties();
+    public final GoalJudge goalJudge = new GoalJudge(null, goalProperties);
+
     public final LlmChatClient chatClient =
             new LlmChatClient(requestExecutor, modelRouter, memory, semanticMemory,
-                    toolFactory, skillService, objectMapper, props, null);
+                    toolFactory, skillService, permissionService, hookRegistry, todoManager,
+                    contextCompactService, goalJudge, goalProperties, objectMapper, props, null);
     public final AgentRegistry registry = new AgentRegistry();
     public final IntentRouter intentRouter = new IntentRouter(chatClient, registry, memory, props);
     public final ConversationSessionStore sessionStore = new InMemoryConversationSessionStore();

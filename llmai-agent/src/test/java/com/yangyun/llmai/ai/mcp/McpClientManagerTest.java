@@ -69,7 +69,7 @@ class McpClientManagerTest {
         McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
         cfg.setUrl("https://fuyao.aicubes.cn/mcp/a-share");
         cfg.setRequestTimeoutMs(15000);
-        props.getMcpServers().put("fuyao-a-share", cfg);
+        props.getServersMap().put("fuyao-a-share", cfg);
 
         McpClientManager mgr = new McpClientManager(props, tf);
         mgr.init();
