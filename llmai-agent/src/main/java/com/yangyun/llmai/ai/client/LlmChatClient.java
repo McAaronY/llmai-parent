@@ -27,6 +27,9 @@ import com.yangyun.llmai.ai.tool.ToolCall;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
+import com.yangyun.llmai.ai.goal.GoalJudge;
+import com.yangyun.llmai.ai.goal.GoalJudgement;
+import com.yangyun.llmai.ai.goal.GoalProperties;
 import com.yangyun.llmai.ai.todo.TodoItem;
 import com.yangyun.llmai.ai.todo.TodoManager;
 import org.springframework.beans.factory.ObjectProvider;
@@ -78,6 +81,8 @@ public class LlmChatClient {
     private final HookRegistry hookRegistry;
     private final TodoManager todoManager;
     private final ContextCompactService contextCompactService;
+    private final GoalJudge goalJudge;
+    private final GoalProperties goalProperties;
     private final ObjectMapper objectMapper;
     private final AgentConfigProperties props;
     /** 持久化会话历史（落 DB 的），语义记忆拿不到历史时用它兜底；模块的 tests 可能传 null */
@@ -93,6 +98,8 @@ public class LlmChatClient {
                          HookRegistry hookRegistry,
                          TodoManager todoManager,
                          ContextCompactService contextCompactService,
+                         GoalJudge goalJudge,
+                         GoalProperties goalProperties,
                          ObjectMapper objectMapper,
                          AgentConfigProperties props,
                          ObjectProvider<PersistentChatHistory> persistentChatHistory) {
@@ -106,6 +113,8 @@ public class LlmChatClient {
         this.hookRegistry = hookRegistry;
         this.todoManager = todoManager;
         this.contextCompactService = contextCompactService;
+        this.goalJudge = goalJudge;
+        this.goalProperties = goalProperties;
         this.objectMapper = objectMapper;
         this.props = props;
         this.persistentChatHistory = persistentChatHistory;
@@ -220,8 +229,53 @@ public class LlmChatClient {
         hookRegistry.fireOnAgentStart(startCtx);
 
         try {
-            return runToolLoop(agent, turn, config, messages, llmTools, new ArrayList<>(usedTools),
-                    TokenUsage.EMPTY, config.model(), 0, useMemory);
+            // P2 Goal Loop: 目标驱动自动续轮
+            int goalContinueCount = 0;
+            LlmResult result;
+            List<ChatMessage> currentMessages = messages;
+
+            do {
+                result = runToolLoop(agent, turn, config, currentMessages, llmTools, new ArrayList<>(usedTools),
+                        TokenUsage.EMPTY, config.model(), 0, useMemory);
+                currentMessages = result.pauseState() != null ? result.pauseState().messages() : messages;
+
+                // 检查是否暂停等待前端
+                if (result.pauseState() != null) {
+                    return result;
+                }
+
+                // Goal Judge 评估
+                if (goalProperties.isEnabled()) {
+                    String status = summarizeStatus(currentMessages);
+                    GoalJudgement judgement = goalJudge.judge(turn.userQuery(), currentMessages, status, goalContinueCount);
+
+                    if (judgement.goalAchieved()) {
+                        log.info("🎯 Agent[{}] 目标已达成 (轮次={})", agent.getName(), goalContinueCount);
+                        return result;
+                    }
+                    if (judgement.goalImpossible()) {
+                        log.info("⚠️ Agent[{}] 目标不可能达成，停止自动续轮", agent.getName());
+                        return result;
+                    }
+                    if (!judgement.shouldContinue()) {
+                        log.info("🎯 Agent[{}] 目标判断：不应继续 ({}), 原因: {}",
+                                agent.getName(), judgement.reason(), judgement.nextActionHint());
+                        return result;
+                    }
+
+                    goalContinueCount++;
+                    log.info("🔄 Agent[{}] 自动续轮 ({}/{}) - {}", agent.getName(), goalContinueCount,
+                            goalProperties.getMaxAutoContinues(), judgement.reason());
+
+                    // 追加用户提示继续
+                    if (judgement.nextActionHint() != null && !judgement.nextActionHint().isBlank()) {
+                        currentMessages.add(new ChatMessage("user",
+                                "[系统提示] " + judgement.nextActionHint()));
+                    }
+                }
+            } while (goalContinueCount < goalProperties.getMaxAutoContinues());
+
+            return result;
         } catch (Exception e) {
             // P0 Harness: 触发错误钩子
             HookContext errCtx = new HookContext(agent, turn.sessionId(), 0);
@@ -534,6 +588,27 @@ public class LlmChatClient {
             }
         }
         return null;
+    }
+
+    /**
+     * 生成当前状态摘要，供 GoalJudge 判断目标进度。
+     * <p>取最近 3 条 assistant 消息的文本部分，最多 500 字。</p>
+     */
+    private static String summarizeStatus(List<ChatMessage> messages) {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (int i = messages.size() - 1; i >= 0 && count < 3; i--) {
+            ChatMessage msg = messages.get(i);
+            if ("assistant".equals(msg.role()) && msg.content() != null) {
+                String c = String.valueOf(msg.content());
+                if (!c.isBlank()) {
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append(c);
+                    count++;
+                }
+            }
+        }
+        return sb.length() > 500 ? sb.substring(0, 500) + "..." : sb.toString();
     }
 
     /** 工具调用循环上限（配了正数就用配置值，否则用内置默认） */
