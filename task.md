@@ -798,3 +798,17 @@
 
 ### 完成状态: 已结束 ✅
 ### 对应任务: learn-claude-code 17章机制分析与实现
+
+---
+
+## 时间: 2026-10-25 13:00
+## 事件: P2 高阶能力开发启动 - Agent Teams / Workflow Runtime / Goal Loop
+### 目标:
+按 learn-claude-code s13/s16/s17 实现三大高阶能力：
+- **Agent Teams (s13)**: 多 Agent 持久协作、消息总线、Worktree 隔离、原子认领任务
+- **Workflow Runtime (s16)**: 融合 llmai-flowable，脚本编排、Journal 续跑、生命周期事件
+- **Goal Loop (s17)**: 独立判断器决定何时结束、自动续轮、目标不可达交还用户
+
+### 优先级: Agent Teams > Goal Loop > Workflow Runtime
+### 完成状态: 进行中
+### 对应任务: learn-claude-code 17章机制分析与实现

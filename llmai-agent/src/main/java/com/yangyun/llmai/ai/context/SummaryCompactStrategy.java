@@ -5,6 +5,7 @@ import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -20,17 +21,27 @@ public class SummaryCompactStrategy implements ContextCompactStrategy {
 
     private static final Logger log = LoggerFactory.getLogger(SummaryCompactStrategy.class);
 
-    private final LlmChatClient chatClient;
+    private final ObjectProvider<LlmChatClient> chatClientProvider;
     private final String summaryModelKey;
 
-    public SummaryCompactStrategy(LlmChatClient chatClient,
+    public SummaryCompactStrategy(ObjectProvider<LlmChatClient> chatClientProvider,
                                   @org.springframework.beans.factory.annotation.Value("${llm.context-compact.summary.model-key:}") String summaryModelKey) {
-        this.chatClient = chatClient;
+        this.chatClientProvider = chatClientProvider;
         this.summaryModelKey = summaryModelKey;
+    }
+
+    private LlmChatClient getChatClient() {
+        return chatClientProvider.getIfAvailable();
     }
 
     @Override
     public List<ChatMessage> compact(List<ChatMessage> messages, int tokenBudget, ResolvedConfig config) {
+        LlmChatClient chatClient = getChatClient();
+        if (chatClient == null) {
+            log.warn("⚠️ SummaryCompact: LlmChatClient 不可用，跳过摘要压缩");
+            return messages;
+        }
+
         int keepRecentRounds = 2;
         int keepMessages = keepRecentRounds * 2;
         if (messages.size() <= keepMessages + 1) return messages;

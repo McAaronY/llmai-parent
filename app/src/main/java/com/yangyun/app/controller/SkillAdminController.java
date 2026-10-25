@@ -12,8 +12,9 @@ import com.yangyun.llmai.common.web.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,18 +38,28 @@ import java.util.List;
  *
  * <p>响应统一走 {@link Resp}（{@code code}/{@code message}/{@code data} 三段式）。</p>
  */
-@Slf4j
 @RestController
 @RequestMapping("/api/admin/skills")
-@RequiredArgsConstructor
 @Tag(name = "AI 技能管理", description = "Skills 加载状态 / 内容查看 / 热重载（需 ADMIN）")
 public class SkillAdminController {
+
+    private static final Logger log = LoggerFactory.getLogger(SkillAdminController.class);
 
     private final SkillService skillService;
     private final SkillRegistry skillRegistry;
     private final SkillProperties skillProperties;
     private final SkillFileReader skillFileReader;
     private final SkillBootstrap skillBootstrap;
+
+    public SkillAdminController(SkillService skillService, SkillRegistry skillRegistry,
+                                SkillProperties skillProperties, SkillFileReader skillFileReader,
+                                SkillBootstrap skillBootstrap) {
+        this.skillService = skillService;
+        this.skillRegistry = skillRegistry;
+        this.skillProperties = skillProperties;
+        this.skillFileReader = skillFileReader;
+        this.skillBootstrap = skillBootstrap;
+    }
 
     @GetMapping
     @Operation(summary = "列出已加载的技能（第 1 层元数据）")

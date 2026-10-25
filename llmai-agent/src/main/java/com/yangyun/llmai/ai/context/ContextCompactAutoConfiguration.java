@@ -1,10 +1,12 @@
 package com.yangyun.llmai.ai.context;
 
 import com.yangyun.llmai.ai.client.LlmChatClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import java.util.List;
 
 /**
@@ -24,9 +26,9 @@ public class ContextCompactAutoConfiguration {
     public MacroCompactStrategy macroCompactStrategy() { return new MacroCompactStrategy(); }
 
     @Bean
-    public SummaryCompactStrategy summaryCompactStrategy(LlmChatClient chatClient,
+    public SummaryCompactStrategy summaryCompactStrategy(@Lazy ObjectProvider<LlmChatClient> chatClientProvider,
             @Value("${llm.context-compact.summary.model-key:}") String modelKey) {
-        return new SummaryCompactStrategy(chatClient, modelKey);
+        return new SummaryCompactStrategy(chatClientProvider, modelKey);
     }
 
     @Bean

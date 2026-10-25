@@ -8,8 +8,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,17 +43,22 @@ import java.util.Map;
  *   <li>所有端点都需登录（继承自 SecurityConfig 的 {@code /api/**} 鉴权）</li>
  * </ul>
  */
-@Slf4j
 @RestController
 @RequestMapping("/api/finance/demo")
-@RequiredArgsConstructor
 @Tag(name = "FinanceAgent 演示",
         description = "financeAgent 典型查询入口（Swagger 试用），实际走 /ai/chat 完整链路")
 @SecurityRequirement(name = "bearerAuth")
 public class FinanceDemoController {
 
+    private static final Logger log = LoggerFactory.getLogger(FinanceDemoController.class);
+
     private final AiConversationService conversationService;
     private final AgentRegistry agentRegistry;
+
+    public FinanceDemoController(AiConversationService conversationService, AgentRegistry agentRegistry) {
+        this.conversationService = conversationService;
+        this.agentRegistry = agentRegistry;
+    }
 
     /**
      * 启动期预检：financeAgent 是否已注册？

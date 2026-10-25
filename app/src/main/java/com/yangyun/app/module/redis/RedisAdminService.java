@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.DataType;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -40,12 +40,13 @@ import java.util.Set;
  *   <li>所有异常转为 {@link BusinessException}，由 {@code GlobalExceptionHandler} 转 {@link Result#err}。</li>
  * </ul>
  */
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class RedisAdminService {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisAdminService.class);
+
     /** 单次 SCAN 的 COUNT 提示值（SCAN 不是精确分页，是游标分批）。 */
+
     private static final long SCAN_COUNT = 200L;
 
     /** 单页最多返回的键数量上限，防止一次拉取过多导致 Web 卡顿。 */
@@ -54,6 +55,14 @@ public class RedisAdminService {
     private final RedisConnectionFactory connectionFactory;
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
+
+    public RedisAdminService(RedisConnectionFactory connectionFactory,
+                             StringRedisTemplate stringRedisTemplate,
+                             ObjectMapper objectMapper) {
+        this.connectionFactory = connectionFactory;
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.objectMapper = objectMapper;
+    }
 
     // ============================================================
     //  Redis 实例信息

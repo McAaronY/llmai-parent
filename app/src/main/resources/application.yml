@@ -156,7 +156,7 @@ llm:
       # 这一行只描述「能做什么」，给意图识别看（路由用）；人设与工作规则在 system-prompt 里
       desc: ｜
         图片生成助手，负责文生图、图生图和改图：按文字生成图片、在画面里加元素/去元素、改背景换风格、回答图片里有什么
-        生成图片/插画/照片/位图（AI 绘画）。
+        生成图片/插图/照片/位图（AI 绘画）。
         注意：本工具只生成图像，不生成数据图表，不能画柱状图、折线图、关系图等数据可视化。
       route-example: |
         帮我画一只戴宇航员头盔的柴犬=>generateImage
@@ -252,6 +252,24 @@ llm:
         - 不写侵权、未授权转载、泄露他人隐私或公司内部未公开信息的内容；遇到就说明原因并给出安全的写法建议。
         - 工具返回为空或报错时，直接告诉用户没查到，不要用猜测内容补位。
 
+  # ----- Agent Teams 团队协作 -----
+  # 对应 learn-claude-code s13: Agent Teams
+  team:
+    enabled: true
+    team-dir: .team
+    inbox-dir: .team/inbox
+    worktree-base: .worktrees
+    idle-timeout: 60
+    poll-interval: 5
+
+  # ----- Goal Loop 目标闭环 -----
+  # 对应 learn-claude-code s17: Goal Loop
+  goal:
+    enabled: true
+    judge-model: ""
+    max-auto-continues: 10
+    check-interval-rounds: 1
+
 
 # ===== SpringDoc OpenAPI 配置 =====
 springdoc:
@@ -259,4 +277,8 @@ springdoc:
     - group: 'flowable'
       description: 'Flowable 工作流管理 API'
       paths-to-match: ['/api/flowable/**']
-flowable:\n  process:\n    enabled: true
+
+# ===== Flowable 工作流配置 =====
+flowable:
+  process:
+    enabled: true
