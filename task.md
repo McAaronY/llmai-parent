@@ -846,3 +846,63 @@
 ### 优先级: 内联集成 > AutoConfiguration 修复
 ### 完成状态: 进行中
 ### 对应任务: learn-claude-code s17 Goal Loop 实现
+
+---
+
+## P2 Goal Loop 实现
+
+**时间**: 2026-10-25 16:10
+**状态**: ✅ 已完成
+**任务**: 实现 s17 Goal Loop - 目标驱动自动续轮
+
+### 实现内容
+
+1. **Inline GoalLoop Integration**
+   - 在 `LlmChatClient.runWithToolsResult()` 中添加 GoalLoop 循环逻辑
+   - 每次工具循环结束后调用 `GoalJudge.evaluate()` 判断目标状态
+   - 支持三种终止条件：goalAchieved / goalImpossible / shouldContinue=false
+
+2. **新增方法**
+   - `summarizeStatus(List<ChatMessage>)` - 生成状态摘要供 GoalJudge 使用
+   - 最多取最近3条assistant消息，截断到500字
+
+3. **配置项**
+   - `llm.goal.enabled` (default: true) - 是否启用GoalLoop
+   - `llm.goal.judge-model` (default: "") - 判断器模型
+   - `llm.goal.max-auto-continues` (default: 10) - 最大自动续轮次数
+   - `llm.goal.check-interval-rounds` (default: 1) - 检查间隔
+
+4. **工作流程**
+   ```
+   用户提问
+     ↓
+   runToolLoop() - 执行工具循环
+     ↓
+   GoalJudge.judge() - 判断目标状态
+     ├─ goalAchieved=true → 返回结果
+     ├─ goalImpossible=true → 返回结果
+     ├─ shouldContinue=false → 返回结果
+     └─ shouldContinue=true → 继续循环（最多maxAutoContinues次）
+   ```
+
+### 编译验证
+
+```bash
+mvn clean compile -DskipTests
+# BUILD SUCCESS
+```
+
+### Git 提交
+
+```
+commit d2afb44
+P2: Inline GoalLoop integration in LlmChatClient
+```
+
+### 待测试
+
+- [ ] 启动应用，验证 GoalLoop 正常工作
+- [ ] 发送复杂任务，观察自动续轮行为
+- [ ] 配置 goal.enabled=false，验证禁用效果
+
+---
