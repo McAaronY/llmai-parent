@@ -901,7 +901,11 @@ P2: Inline GoalLoop integration in LlmChatClient
 
 ### 待测试
 
-- [ ] 启动应用，验证 GoalLoop 正常工作
+- [x] 启动应用，验证 GoalLoop 正常工作 ✅
+  - GoalAutoConfiguration 已加载（日志确认）
+  - GoalJudge Bean 已创建
+  - AutoContinueController 已创建
+  - 健康检查: `{"status":"UP"}`
 - [ ] 发送复杂任务，观察自动续轮行为
 - [ ] 配置 goal.enabled=false，验证禁用效果
 
