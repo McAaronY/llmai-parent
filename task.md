@@ -781,11 +781,20 @@
 - [x] 创建 `DotenvEnvironmentPostProcessor` 实现自定义 `.env` 加载（Spring Boot 4.1.0 已废弃，仅作参考）
 
 ### 待验证:
-- [ ] 重新启动应用验证 `.env` 是否正确加载
-- [ ] 确认所有环境变量占位符正确解析
+- [x] 重新启动应用验证 `.env` 是否正确加载
+- [x] 确认所有环境变量占位符正确解析
+
+### 验证结果:
+- ✅ `✅ 已加载 .env 文件: /Users/yangyunli/IdeaProjects/llmai-parent/.env，共 30 个变量`
+- ✅ Health endpoint: `{"status":"UP"}`
+- ✅ Swagger API 文档正常访问
+- ✅ 所有端点已注册（OA、MES、Flowable、AI Agent、Bot、Blog、MCP 等）
+- ✅ 数据库连接正常 (HikariPool-1)
+- ✅ Redis 连接正常
+- ✅ MCP 服务器连接正常 (4 个 server，共 55 个工具)
 
 ### 当前阻塞:
-- 应用启动失败需要用户确认端口是否占用或重启验证
+- (无)
 
-### 完成状态: 进行中
+### 完成状态: 已结束 ✅
 ### 对应任务: learn-claude-code 17章机制分析与实现
