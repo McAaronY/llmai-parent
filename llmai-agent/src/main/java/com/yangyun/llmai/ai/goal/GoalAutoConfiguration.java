@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
  * 对应 learn-claude-code s17: Goal Loop
  */
 @Configuration
-@EnableConfigurationProperties(GoalProperties.class)
+// @EnableConfigurationProperties(GoalProperties.class)  // @ConfigurationProperties 自动注册，无需显式启用
 // @ConditionalOnProperty(prefix = "llm.goal", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class GoalAutoConfiguration {
 
