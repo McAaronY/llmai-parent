@@ -104,8 +104,8 @@ public class McpClientManager {
     /** 启动时自动连接所有启用的 MCP server */
     @PostConstruct
     public void init() {
-        log.info("🔌 开始连接 MCP servers: {}", properties.getServersMap().keySet());
-        properties.getServersMap().forEach(this::connect);
+        log.info("🔌 开始连接 MCP servers: {}", properties.getMcpServers().keySet());
+        properties.getMcpServers().forEach(this::connect);
     }
 
     /** 应用关闭时清理所有连接 */
@@ -128,7 +128,7 @@ public class McpClientManager {
 
     /** 重新连接并注册指定 server（先断开旧连接） */
     public synchronized void reload(String serverName) {
-        McpProperties.McpServerConfig cfg = properties.getServersMap().get(serverName);
+        McpProperties.McpServerConfig cfg = properties.getMcpServers().get(serverName);
         if (cfg == null) {
             throw new IllegalArgumentException("未配置的 MCP server: " + serverName);
         }
@@ -142,7 +142,7 @@ public class McpClientManager {
 
     /** 全部重连 */
     public synchronized void reloadAll() {
-        properties.getServersMap().keySet().forEach(this::reload);
+        properties.getMcpServers().keySet().forEach(this::reload);
     }
 
     /** 断开指定 server，移除其所有工具 */

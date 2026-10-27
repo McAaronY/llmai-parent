@@ -51,6 +51,21 @@ public class SummaryCompactStrategy implements ContextCompactStrategy {
         List<ChatMessage> recentHistory = messages.subList(messages.size() - keepMessages, messages.size());
         if (earlyHistory.isEmpty()) return messages;
 
+        // 确保 recentHistory 中至少有一条 user 消息，如果没有则从 earlyHistory 找最后一条 user 保留
+        boolean hasUserInRecent = recentHistory.stream().anyMatch(m -> "user".equals(m.role()));
+        ChatMessage lastUserMsg = null;
+        if (!hasUserInRecent) {
+            for (int i = earlyHistory.size() - 1; i >= 0; i--) {
+                if ("user".equals(earlyHistory.get(i).role())) {
+                    lastUserMsg = earlyHistory.get(i);
+                    // 从 earlyHistory 移除，避免重复
+                    earlyHistory = new ArrayList<>(earlyHistory);
+                    earlyHistory.remove(i);
+                    break;
+                }
+            }
+        }
+
         try {
             String historyText = buildHistoryText(earlyHistory);
             String prompt = "请将以下对话历史压缩为一段简洁的中文摘要，保留关键信息：\n"
@@ -72,10 +87,15 @@ public class SummaryCompactStrategy implements ContextCompactStrategy {
             List<ChatMessage> compacted = new ArrayList<>();
             compacted.add(systemMsg);
             compacted.add(new ChatMessage("assistant", "[历史摘要]\n" + summary.strip()));
+            // 如果有从 earlyHistory 保留的 user 消息，插在摘要之后
+            if (lastUserMsg != null) {
+                compacted.add(lastUserMsg);
+            }
             compacted.addAll(recentHistory);
 
-            log.info("📦 SummaryCompact: 早期历史 {} 条压缩为 1 条摘要，消息 {} -> {} 条",
-                    earlyHistory.size(), messages.size(), compacted.size());
+            log.info("📦 SummaryCompact: 早期历史 {} 条压缩为 1 条摘要，消息 {} -> {} 条{}",
+                    earlyHistory.size(), messages.size(), compacted.size(),
+                    lastUserMsg != null ? " (保留 1 条 user 消息)" : "");
             return compacted;
 
         } catch (Exception e) {

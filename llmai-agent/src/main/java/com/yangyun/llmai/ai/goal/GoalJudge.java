@@ -35,10 +35,13 @@ public class GoalJudge {
      * @param history         完整对话历史
      * @param currentStatus   当前状态摘要
      * @param continueCount   已续轮次数
+     * @param agentName       当前 Agent 名称
+     * @param agentDesc       当前 Agent 描述/职责
      * @return 判断结果
      */
     public GoalJudgement judge(String originalGoal, List<ChatMessage> history,
-                               String currentStatus, int continueCount) {
+                               String currentStatus, int continueCount,
+                               String agentName, String agentDesc) {
         LlmChatClient chatClient = chatClientProvider.getIfAvailable();
         if (chatClient == null) {
             log.warn("⚠️ GoalJudge: LlmChatClient 不可用，默认继续");
@@ -51,7 +54,7 @@ public class GoalJudge {
         }
 
         try {
-            String prompt = buildJudgePrompt(originalGoal, history, currentStatus, continueCount);
+            String prompt = buildJudgePrompt(originalGoal, history, currentStatus, continueCount, agentName, agentDesc);
             String modelKey = properties.getJudgeModel().isEmpty() ? null : properties.getJudgeModel();
 
             String response = chatClient.simpleChat(modelKey,
@@ -66,8 +69,10 @@ public class GoalJudge {
     }
 
     private String buildJudgePrompt(String originalGoal, List<ChatMessage> history,
-                                    String currentStatus, int continueCount) {
+                                    String currentStatus, int continueCount,
+                                    String agentName, String agentDesc) {
         StringBuilder sb = new StringBuilder();
+        sb.append("当前 Agent: ").append(agentName).append(" (").append(agentDesc).append(")\n\n");
         sb.append("原始目标: ").append(originalGoal).append("\n\n");
         sb.append("已自动续轮次数: ").append(continueCount).append("/").append(properties.getMaxAutoContinues()).append("\n\n");
         sb.append("当前状态摘要: ").append(currentStatus).append("\n\n");
@@ -85,6 +90,9 @@ public class GoalJudge {
         sb.append("1. 目标是否已达成？\n");
         sb.append("2. 目标是否不可能达成（需要用户介入/放弃）？\n");
         sb.append("3. 如果未达成且可能，建议下一步行动是什么？\n\n");
+        sb.append("⚠️ 关键：你的判断必须基于【当前 Agent 的职责】，不要被跨助手上下文或旧的语义记忆误导。\n");
+        sb.append("   当前 Agent 是 \"").append(agentName).append("\"，职责：").append(agentDesc).append("。\n");
+        sb.append("   用户说的\"再来一次\"是指让当前 Agent 重做它的本职工作，不是去做别的 Agent 做过的事。\n\n");
         sb.append("输出 JSON 格式：\n");
         sb.append("{\n");
         sb.append("  \"shouldContinue\": true/false,\n");

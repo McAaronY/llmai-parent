@@ -13,6 +13,7 @@ import com.yangyun.llmai.common.db.mapper.AiChatSessionMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -68,6 +69,7 @@ public class ChatHistoryService {
 
     private final AiChatSessionMapper sessionMapper;
     private final AiChatMessageMapper messageMapper;
+    private final AsyncChatHistoryService asyncHistoryService;
 
     // ==================== 当前用户 ====================
 
@@ -148,6 +150,7 @@ public class ChatHistoryService {
     // ==================== 写入 ====================
 
     /** 保存一轮完整问答（用户提问 + 模型回答）。未登录用户直接跳过（需求2）。 */
+    @Async
     public void saveTurn(ChatUser user, Turn turn) {
         if (user == null || turn == null) {
             log.debug("💬 未登录（或无内容），按需求不保存会话历史: user={}", user);
@@ -179,6 +182,7 @@ public class ChatHistoryService {
     /**
      * 保存「前端工具回喂后继续推理」得到的那段回答——这一轮用户没有新提问，只补一条 assistant 消息。
      */
+    @Async
     public void saveResume(ChatUser user, String sessionId, AiConversationService.ConversationAnswer answer) {
         if (user == null || answer == null) {
             return;

@@ -52,6 +52,8 @@ class ChatHistoryServiceTest {
     private AiChatSessionMapper sessionMapper;
     @Mock
     private AiChatMessageMapper messageMapper;
+    @Mock
+    private AsyncChatHistoryService asyncHistoryService;
 
     private ChatHistoryService service;
 
@@ -60,7 +62,7 @@ class ChatHistoryServiceTest {
     private static final String REAL_MODEL = "real-secret-model-9000";
 
     private ChatHistoryService service() {
-        service = new ChatHistoryService(sessionMapper, messageMapper);
+        service = new ChatHistoryService(sessionMapper, messageMapper, asyncHistoryService);
         return service;
     }
 

@@ -68,25 +68,35 @@ public class AutoContinueController {
             String currentStatus = buildStatusSummary(result);
             List<ChatMessage> history = getFullHistory(result);
 
-            // 目标判断
-            GoalJudgement judgement = goalJudge.judge(goal, history, currentStatus, continues);
+            // 目标判断：仅在有工具调用时评估
+            boolean hasToolCalls = history.stream()
+                    .filter(m -> "assistant".equals(m.role()))
+                    .reduce((first, second) -> second)
+                    .map(m -> m.toolCalls() != null && !m.toolCalls().isEmpty())
+                    .orElse(false);
+            GoalJudgement judgement = null;
+            if (!properties.isOnlyOnToolUse() || hasToolCalls) {
+                judgement = goalJudge.judge(goal, history, currentStatus, continues,
+                        agent.getName(), agent.getDescription());
 
-            if (!judgement.shouldContinue()) {
-                if (judgement.goalAchieved()) {
-                    log.info("✅ Goal Loop: 目标已达成 - {}", judgement.reason());
-                    return result;
+                if (!judgement.shouldContinue()) {
+                    if (judgement.goalAchieved()) {
+                        log.info("✅ Goal Loop: 目标已达成 - {}", judgement.reason());
+                        return result;
+                    }
+                    if (judgement.goalImpossible()) {
+                        log.warn("❌ Goal Loop: 目标不可达，交还用户 - {}", judgement.reason());
+                        return handoffToUser(result, judgement);
+                    }
+                    log.info("🛑 Goal Loop: 停止 - {}", judgement.reason());
+                    break;
                 }
-                if (judgement.goalImpossible()) {
-                    log.warn("❌ Goal Loop: 目标不可达，交还用户 - {}", judgement.reason());
-                    return handoffToUser(result, judgement);
-                }
-                log.info("🛑 Goal Loop: 停止 - {}", judgement.reason());
-                break;
             }
 
             // 继续：构建延续提示词，再次调用 runWithToolsResult
             continues++;
-            log.info("🔄 Goal Loop: 续轮 #{}/{} - {}", continues, properties.getMaxAutoContinues(), judgement.reason());
+            log.info("🔄 Goal Loop: 续轮 #{}/{} - {}", continues, properties.getMaxAutoContinues(),
+                    judgement != null ? judgement.reason() : "无工具调用，直接继续");
 
             String continuationPrompt = buildContinuationPrompt(judgement);
             result = chatClient.runWithToolsResult(agent, continuationPrompt, sessionId + "-continue-" + continues);
@@ -123,8 +133,8 @@ public class AutoContinueController {
     private String buildContinuationPrompt(GoalJudgement judgement) {
         StringBuilder sb = new StringBuilder();
         sb.append("目标判断器建议继续执行。\n");
-        sb.append("判断理由: ").append(judgement.reason()).append("\n");
-        if (judgement.nextActionHint() != null && !judgement.nextActionHint().isBlank()) {
+        sb.append("判断理由: ").append(judgement != null ? judgement.reason() : "").append("\n");
+        if (judgement != null && judgement.nextActionHint() != null && !judgement.nextActionHint().isBlank()) {
             sb.append("建议下一步: ").append(judgement.nextActionHint()).append("\n");
         }
         sb.append("请根据上述建议继续执行任务。");
@@ -132,7 +142,7 @@ public class AutoContinueController {
     }
 
     private LlmResult handoffToUser(LlmResult result, GoalJudgement judgement) throws Exception {
-        log.warn("🎯 Goal Loop: 交还用户处理 - {}", judgement.reason());
+        log.warn("🎯 Goal Loop: 交还用户处理 - {}", judgement != null ? judgement.reason() : "");
         // 简单返回当前结果，上层可根据 goalImpossible 字段决定如何处理
         return result;
     }

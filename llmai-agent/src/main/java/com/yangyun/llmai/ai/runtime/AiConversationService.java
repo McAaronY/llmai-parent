@@ -128,7 +128,7 @@ public class AiConversationService {
                     "调用方指定 Agent，已跳过意图识别"));
             log.info("📌 指定 Agent 直连: {}（跳过意图识别）", chosen.getName());
         } else {
-            routes = intentRouter.recognize(userQuery);
+            routes = intentRouter.recognize(userQuery, memorySessionId);
         }
 
         // 收集本次 ask 内所有的 LLM 调用统计

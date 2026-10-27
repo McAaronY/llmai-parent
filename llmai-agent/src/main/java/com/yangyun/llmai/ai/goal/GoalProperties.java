@@ -30,6 +30,11 @@ public class GoalProperties {
      */
     private int checkIntervalRounds = 1;
 
+    /**
+     * 仅在工具调用后评估 Goal（纯文本回答不评估，避免简单问候多轮判断）
+     */
+    private boolean onlyOnToolUse = true;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -60,5 +65,13 @@ public class GoalProperties {
 
     public void setCheckIntervalRounds(int checkIntervalRounds) {
         this.checkIntervalRounds = checkIntervalRounds;
+    }
+
+    public boolean isOnlyOnToolUse() {
+        return onlyOnToolUse;
+    }
+
+    public void setOnlyOnToolUse(boolean onlyOnToolUse) {
+        this.onlyOnToolUse = onlyOnToolUse;
     }
 }

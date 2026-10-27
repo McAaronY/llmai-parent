@@ -98,8 +98,8 @@ public class McpProperties {
     public McpAuth getMcp() { return mcp; }
     public void setMcp(McpAuth mcp) { this.mcp = mcp; }
 
-    public Map<String, McpServerConfig> getServersMap() { return mcpServers; }
-    public void setServersMap(Map<String, McpServerConfig> servers) { this.mcpServers = servers; }
+    public Map<String, McpServerConfig> getMcpServers() { return mcpServers; }
+    public void setMcpServers(Map<String, McpServerConfig> mcpServers) { this.mcpServers = mcpServers; }
 
     public List<String> getEnabledServers() { return enabledServers; }
     public void setEnabledServers(List<String> enabledServers) { this.enabledServers = enabledServers; }

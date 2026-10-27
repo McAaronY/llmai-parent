@@ -12,6 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 /**
  * 默认记忆服务：把请求转成对 {@link MemoryRecord} 实体的读写，存储交给 {@link MemoryStore}。
@@ -34,13 +38,27 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
     private final MemoryStore store;
     private final AgentConfigProperties props;
     private final SemanticMemoryProperties semanticProps;
+    /** 异步写入执行器：core=4, max=16, queue=200, prefix=async-memory- */
+    private final Executor asyncExecutor;
 
     public DefaultAgentMemoryService(MemoryStore store, AgentConfigProperties props,
                                      SemanticMemoryProperties semanticProps) {
         this.store = store;
         this.props = props;
         this.semanticProps = semanticProps;
-        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮 语义记忆累计上限={} 轮",
+        // 内部创建异步执行器（避免依赖 app 模块的 AsyncConfig，防止循环依赖）
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(16);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("async-memory-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(5);
+        executor.initialize();
+        this.asyncExecutor = executor;
+
+        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮 语义记忆累计上限={} 轮 异步执行器=async-memory-",
                 store.name(), props.getMemoryMaxRounds(), semanticProps.getMaxTurns());
     }
 
@@ -57,8 +75,15 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
             return;
         }
         int maxEntries = Math.max(1, props.getMemoryMaxRounds()) * 2;
-        store.update(sessionOf(sessionId), agentKey, record -> record.appendHistory(role, content, maxEntries));
-        log.debug("📝 记忆[{}][{}] 追加 {} 消息：{}", agentKey, sessionOf(sessionId), role, abbreviate(content));
+        String session = sessionOf(sessionId);
+        CompletableFuture.runAsync(() -> {
+            try {
+                store.update(session, agentKey, record -> record.appendHistory(role, content, maxEntries));
+                log.debug("📝 记忆[{}][{}] 追加 {} 消息（异步）：{}", agentKey, session, role, abbreviate(content));
+            } catch (Exception e) {
+                log.warn("⚠️ 记忆异步追加失败: session={} agent={} role={}", session, agentKey, role, e);
+            }
+        }, asyncExecutor);
     }
 
     @Override
@@ -133,23 +158,31 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
             return;
         }
         String sessionId = sessionOf(semantic.getSessionId());
+        String agentName = semantic.getAgentName();
         SemanticMemoryBudget budget = semanticProps.budget();
-        SemanticMemory[] holder = new SemanticMemory[1];
-        // 存副本：避免调用方后续改对象时影响到存储里的数据（内存版存储共用引用）
-        store.update(sessionId, semantic.getAgentName(),
-                record -> {
-                    record.mergeSemantic(semantic.copy(), budget);
-                    holder[0] = record.getSemantic();
-                });
-        SemanticMemory merged = holder[0];
-        log.info("🧩 累计语义记忆: session={} agent={} 状态={} 第{}轮 已累计{}轮要点 事实{}条 版本={} 来源={}",
-                sessionId, semantic.getAgentName(),
-                merged == null ? semantic.getStatus() : merged.getStatus(),
-                semantic.getRound(),
-                merged == null ? 0 : merged.getTurns().size(),
-                merged == null ? 0 : merged.getFacts().size(),
-                merged == null ? semantic.getVersion() : merged.getVersion(),
-                semantic.getSource() == null ? "-" : semantic.getSource().label());
+        SemanticMemory semanticCopy = semantic.copy();
+
+        CompletableFuture.runAsync(() -> {
+            try {
+                SemanticMemory[] holder = new SemanticMemory[1];
+                store.update(sessionId, agentName,
+                        record -> {
+                            record.mergeSemantic(semanticCopy, budget);
+                            holder[0] = record.getSemantic();
+                        });
+                SemanticMemory merged = holder[0];
+                log.info("🧩 累计语义记忆(异步): session={} agent={} 状态={} 第{}轮 已累计{}轮要点 事实{}条 版本={} 来源={}",
+                        sessionId, agentName,
+                        merged == null ? semantic.getStatus() : merged.getStatus(),
+                        semantic.getRound(),
+                        merged == null ? 0 : merged.getTurns().size(),
+                        merged == null ? 0 : merged.getFacts().size(),
+                        merged == null ? semantic.getVersion() : merged.getVersion(),
+                        semantic.getSource() == null ? "-" : semantic.getSource().label());
+            } catch (Exception e) {
+                log.warn("⚠️ 语义记忆异步保存失败: session={} agent={}", sessionId, agentName, e);
+            }
+        }, asyncExecutor);
     }
 
     @Override
@@ -173,24 +206,30 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
     @Override
     public void updateSemanticStatus(String sessionId, String agentKey, TaskStatus status, String note) {
         String session = sessionOf(sessionId);
-        store.update(session, agentKey, record -> {
-            SemanticMemory semantic = record.getSemantic();
-            if (semantic == null) {
-                record.initSemantic(SemanticMemory.startTask(session, agentKey, note));
-                semantic = record.getSemantic();
+        CompletableFuture.runAsync(() -> {
+            try {
+                store.update(session, agentKey, record -> {
+                    SemanticMemory semantic = record.getSemantic();
+                    if (semantic == null) {
+                        record.initSemantic(SemanticMemory.startTask(session, agentKey, note));
+                        semantic = record.getSemantic();
+                    }
+                    semantic.setStatus(status);
+                    if (note != null && !note.isBlank()) {
+                        if (status == TaskStatus.EXCEPTION) {
+                            semantic.setError(note);
+                        } else {
+                            // 系统备注只留最新一条，避免多轮累积把 prompt 越写越长
+                            semantic.getNextActions().removeIf(action -> action.startsWith(SYSTEM_NOTE_PREFIX));
+                            semantic.getNextActions().add(SYSTEM_NOTE_PREFIX + note);
+                        }
+                    }
+                    semantic.setUpdatedAt(LocalDateTime.now());
+                });
+            } catch (Exception e) {
+                log.warn("⚠️ 语义状态异步更新失败: session={} agent={} status={}", session, agentKey, status, e);
             }
-            semantic.setStatus(status);
-            if (note != null && !note.isBlank()) {
-                if (status == TaskStatus.EXCEPTION) {
-                    semantic.setError(note);
-                } else {
-                    // 系统备注只留最新一条，避免多轮累积把 prompt 越写越长
-                    semantic.getNextActions().removeIf(action -> action.startsWith(SYSTEM_NOTE_PREFIX));
-                    semantic.getNextActions().add(SYSTEM_NOTE_PREFIX + note);
-                }
-            }
-            semantic.setUpdatedAt(LocalDateTime.now());
-        });
+        }, asyncExecutor);
     }
 
     // ==================== 异常记录 ====================
@@ -198,10 +237,26 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
     @Override
     public void recordException(String sessionId, String agentKey, String stage, String error) {
         String session = sessionOf(sessionId);
-        store.update(session, agentKey, record -> record.recordException(stage, error, MAX_EXCEPTIONS));
-        // 任务状态同步成「异常」，下一轮提问大模型能看到「上次失败了」
-        updateSemanticStatus(session, agentKey, TaskStatus.EXCEPTION, stage + ": " + error);
-        log.warn("❌ 异常记录: session={} agent={} 环节={} 原因={}", session, agentKey, stage, abbreviate(error));
+        // 异常记录和状态更新串行执行（保证顺序），但整体异步不阻塞主线程
+        CompletableFuture.runAsync(() -> {
+            try {
+                store.update(session, agentKey, record -> record.recordException(stage, error, MAX_EXCEPTIONS));
+                // 任务状态同步成「异常」，下一轮提问大模型能看到「上次失败了」
+                store.update(session, agentKey, record -> {
+                    SemanticMemory semantic = record.getSemantic();
+                    if (semantic == null) {
+                        record.initSemantic(SemanticMemory.startTask(session, agentKey, stage + ": " + error));
+                        semantic = record.getSemantic();
+                    }
+                    semantic.setStatus(TaskStatus.EXCEPTION);
+                    semantic.setError(stage + ": " + error);
+                    semantic.setUpdatedAt(LocalDateTime.now());
+                });
+                log.warn("❌ 异常记录(异步): session={} agent={} 环节={} 原因={}", session, agentKey, stage, abbreviate(error));
+            } catch (Exception e) {
+                log.warn("⚠️ 异常记录异步失败: session={} agent={} stage={}", session, agentKey, stage, e);
+            }
+        }, asyncExecutor);
     }
 
     @Override

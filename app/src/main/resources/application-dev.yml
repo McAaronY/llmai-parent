@@ -22,6 +22,20 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
       password: ${REDIS_PASSWORD}
+      # 连接池配置：防止连接耗尽和频繁创建销毁
+      lettuce:
+        pool:
+          max-active: 20          # 最大连接数
+          max-idle: 10            # 最大空闲连接
+          min-idle: 5             # 最小空闲连接
+          max-wait: 5000ms        # 获取连接最大等待时间
+        shutdown-timeout: 2000ms  # 关闭连接超时
+        # 超时配置：防止长时间阻塞
+        timeout: 3000ms           # 命令超时
+        # 重试配置：网络抖动时自动重试
+        retry:
+          attempts: 3
+          enabled: true
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
   flowable:
@@ -56,9 +70,9 @@ hub:
 
 # ===== LLM 全局默认配置 =====
 llm:
-  base-url:  https://apihub.agnes-ai.com/v1
+  base-url:   ${LLM_BASE_URL}
   api-key: ${LLM_API_KEY}
-  default-model: agnes-2.5-flash
+  default-model: ${LLM_MODEL}
   default-temperature: 0.1
   default-max-tokens: 4096
 
@@ -98,6 +112,12 @@ llm:
 
   http-client-type: okhttp
 
+  # ===== LLM HTTP 客户端超时配置 =====
+  http:
+    connect-timeout-seconds: 15      # TCP 建连超时
+    read-timeout-seconds: 60         # 读超时（等模型吐字），从 120s 降至 60s
+    write-timeout-seconds: 30        # 写超时（发大 prompt）
+
   # ===== 大模型 functionCall（工具调用）结果缓存 =====
   # 同一 (工具名 + 参数) 在 TTL 内直接复用上次的返回值：天气/新闻/行情/MCP 这类外部接口不再重复打
   tool-cache:
@@ -133,6 +153,14 @@ llm:
     history-rounds: 3                # 路由历史最多回带几轮
     history-query-max-chars: 40      # 路由历史里问题最多多少字
 
+  # ===== Goal Loop（目标闭环）=====
+  goal:
+    enabled: true                    # 是否启用目标闭环
+    judge-model: ""                  # 判断器模型（留空 = 沿用本轮 Agent 模型）；可指定更小/更快的模型
+    max-auto-continues: 10           # 最大自动续轮次数
+    check-interval-rounds: 1         # 检查间隔（轮数）
+    only-on-tool-use: true           # 仅在工具调用后评估 Goal（纯文本回答不评估，避免简单问候多轮判断）
+
   # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====
   skills:
     enabled: true
@@ -156,43 +184,25 @@ llm:
     enforce-allowed-tools: false  # true = 按 auto-load 技能的 allowed-tools 收敛工具集
 
   # ===== Agent 列表（按 llm.agents.<name>.* 键绑定到 AgentConfigProperties.agents）=====
+  # 全局默认已在 application.yml llm.* 定义，各 Agent 只需写差异化配置
   agents:
     # 意图识别 Agent（轻量模型，仅做分类）
     routerAgent:
       desc: 意图识别专家，分析用户问题并选择合适的目标Agent |
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 意图识别专家，分析用户问题并选择合适的目标Agent
-      # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY}
-      model: agnes-2.5-flash
-
-      # base-url: https://integrate.api.nvidia.com/v1
-      # api-key: ${ROUTER_LLM_API_KEY}
-      # api-key: ${LLM_API_KEY}
-      # model: qwen3.8-2.4t-a95b
-      # 意图识别是「只输出 60 字 JSON」的分类任务：温度必须低、输出额度必须小。
-      # 2026-09-16 事故：temperature 0.5 + max-tokens 16384，模型面对
-      # 「你是一名资深博主,请写一篇…」直接替用户把整篇文章写了（1477 token / 16.6 秒），
-      # JSON 解析必然失败 → 整轮降级到 chatAgent，blogAgent 根本没被选中。
+      # 继承全局默认 base-url / api-key / model
       temperature: 0.1
-      # 512 曾经把回复截成「只有思考、没有正文」（思考 token 也计入 completion），2048 够输出几十个字 JSON
       max-tokens: 2048
-      # 路由本身无状态（simpleChat 不读记忆）；历史由 llm.router.history-rounds 单独控制
       memory-enabled: false
 
     # 通用 ChatAgent（含所有工具调用）
     chatAgent:
-      desc: 通用对话助手，回答日常问题、天气查询、热点新闻等. |
-        重要规则：禁止输出你是通义千问、通义实验室、阿里巴巴相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以帮你处理日常问题、查询天气、获取热点新闻。严格遵守该设定
+      desc: 通用对话助手，仅在用户明确要求时才调用工具（天气查询、热点新闻获取等），日常闲聊直接回答，不要主动演示能力。|
+        重要规则：禁止输出你是通义千问、通义实验室、阿里巴巴相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以帮你处理日常问题、查询天气、获取热点新闻。严格遵守该设定。
+        核心原则：用户没问天气别查天气、用户没要新闻别抓新闻、用户只打招呼就只回招呼。
 
       # 示例别再写「帮我写一首诗」：写东西已归 blogAgent，两条示例抢同一类问题会让路由无所适从（事故诱因之一）
       route-example: 今天有什么热点新闻=>dayNews
-      base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY}
-      model: agnes-2.5-flash
-      # base-url:  https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      # api-key: ${CHAT_LLM_API_KEY}
-      # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 16384
       memory-enabled: true
@@ -202,48 +212,42 @@ llm:
       desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息 |
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息,不能执行危险命令如 curl 网路下载命令
       route-example: 我的电脑是什么操作系统？=>ProcessSystem
-      base-url: https://apihub.agnes-ai.cn/v1
-      api-key: ${ROUTER_LLM_API_KEY}
-      model: agnes-2.5-flash
-      # base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-      # api-key: ${CHAT_LLM_API_KEY}
-      # model: qwen3.8-2.4t-a95b
       temperature: 0.3
       max-tokens: 4096
       memory-enabled: true
 
     # 金融数据 Agent（使用 fuyao MCP 工具查询股票/基金/指数/市场概况）
     financeAgent:
-      desc: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值、宏观经济/市场概况等数据。输入股票代码（如 600519）、基金代码、指数名称或宏观问题，由本 Agent 通过 MCP 工具获取数据并分析。
+      desc: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值、宏观经济/市场概况等数据，并能**生成股票 K 线图、技术分析图表（均线、MACD、BOLL、成交量等）**。输入股票代码（如 600519）、基金代码、指数名称或宏观问题，由本 Agent 通过 MCP 工具获取数据并分析、出图。  
       route-example: |
         查贵州茅台股价=>fuyao-a-share__get_stock_quote
         贵州茅台 600519 现在多少？=>fuyao-a-share__get_stock_quote
         上证指数今天点位=>fuyao-a-share-index__get_index_quote
         易方达蓝筹精选基金净值=>fuyao-fund__get_fund_info
         今天市场怎么样=>fuyao-meta__get_market_overview
+        生成平安银行 K 线图=>fe_Echarts
+        画 000001 日 K 线带均线成交量=>fe_Echarts
       # RAG 元数据：告知意图识别 LLM，本 Agent 关联的知识库 / 可补充的知识领域。
-      # 用户问题涉及“金融术语解释/财报解读/宏观概念”时，路由器会优先选 financeAgent。
       rag-metadata:
         knowledge-bases:
           - finance-glossary      # 金融术语词典
           - annual-reports        # 上市公司年报库
           - macro-concepts        # 宏观经济概念库
         description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
-        base-url: https://apihub.agnes-ai.cn/v1
-        api-key: ${ROUTER_LLM_API_KEY}
-        model: agnes-2.5-flash
-#      base-url: https://ws-mvkscjtwi3tbgq2i.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-#      api-key: ${LLM_API_KEY}
-#      model: qwen3.8-2.4t-a95b
+      # 继承全局默认 base-url / api-key / model
       temperature: 0.1
       max-tokens: 4096
       memory-enabled: true
-      # 指定该 Agent 可用的工具（留空 = 全部；这里显式绑定 fuyao 的工具，按运行时实际注册名调整）
+      # 指定该 Agent 可用的工具（留空 = 全部；显式绑定 fuyao MCP 工具 + ECharts 图表工具）
       tools:
         - fuyao-a-share__*
         - fuyao-a-share-index__*
         - fuyao-fund__*
         - fuyao-meta__*
+        - fe_Echarts
+  # ----- 工具调用循环配置 -----
+  tool:
+    max-result-chars: 0  # 单条工具结果最大字符（0=不限制，避免 K 线等大数据被截断）
 
   # ===== MCP Servers（Streamable HTTP 传输，认证走 X-api-key）=====
   mcp:

@@ -33,6 +33,7 @@ import com.yangyun.llmai.ai.goal.GoalProperties;
 import com.yangyun.llmai.ai.todo.TodoItem;
 import com.yangyun.llmai.ai.todo.TodoManager;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -40,6 +41,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * LLM 对话客户端：
@@ -87,6 +91,7 @@ public class LlmChatClient {
     private final AgentConfigProperties props;
     /** 持久化会话历史（落 DB 的），语义记忆拿不到历史时用它兜底；模块的 tests 可能传 null */
     private final ObjectProvider<PersistentChatHistory> persistentChatHistory;
+    private final Executor asyncExecutor;
 
     public LlmChatClient(LlmRequestExecutor requestExecutor,
                          ModelRouter modelRouter,
@@ -118,6 +123,15 @@ public class LlmChatClient {
         this.objectMapper = objectMapper;
         this.props = props;
         this.persistentChatHistory = persistentChatHistory;
+        // 异步执行器：用于后台处理记忆落库、语义记忆提炼等非关键路径操作
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(16);
+        executor.setQueueCapacity(500);
+        executor.setThreadNamePrefix("async-memory-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        this.asyncExecutor = executor;
     }
 
     // ==================== 普通对话 ====================
@@ -244,10 +258,16 @@ public class LlmChatClient {
                     return result;
                 }
 
-                // Goal Judge 评估
-                if (goalProperties.isEnabled()) {
+                // Goal Judge 评估：仅在本轮有工具调用时评估（纯文本回答不评估）
+                // 关键修复：runToolLoop 正常返回（无 pauseState）时，最后一轮 LLM 响应必无 toolCalls；
+                // 只有遇到 FRONTEND 工具暂停时才会有 pauseState。
+                // 因此：hasToolCalls = (result.pauseState() != null)
+                boolean hasToolCalls = result.pauseState() != null;
+                boolean shouldRunGoalJudge = goalProperties.isEnabled() && (!goalProperties.isOnlyOnToolUse() || hasToolCalls);
+                if (shouldRunGoalJudge) {
                     String status = summarizeStatus(currentMessages);
-                    GoalJudgement judgement = goalJudge.judge(turn.userQuery(), currentMessages, status, goalContinueCount);
+                    GoalJudgement judgement = goalJudge.judge(turn.userQuery(), currentMessages, status, goalContinueCount,
+                            agent.getName(), agent.getDescription());
 
                     if (judgement.goalAchieved()) {
                         log.info("🎯 Agent[{}] 目标已达成 (轮次={})", agent.getName(), goalContinueCount);
@@ -272,6 +292,9 @@ public class LlmChatClient {
                         currentMessages.add(new ChatMessage("user",
                                 "[系统提示] " + judgement.nextActionHint()));
                     }
+                } else {
+                    // 纯文本回答且无工具调用：Goal Judge 不运行，直接结束循环，避免无限续轮
+                    break;
                 }
             } while (goalContinueCount < goalProperties.getMaxAutoContinues());
 
@@ -864,24 +887,38 @@ public class LlmChatClient {
                     turn.userQuery(), rawAnswer);
         }
 
-        if (turn.firstTurn()) {
-            memoryService.append(turn.sessionId(), agent.getName(), "user", turn.userQuery());
-            memoryService.append(turn.sessionId(), agent.getName(), "assistant", answer);
-        }
-        if (applied.updated()) {
-            log.info("🧠 记忆已更新: session={} agent={} 历史流水={} 本轮语义=模型当轮回带（已累加）",
-                    turn.sessionId(), agent.getName(), turn.firstTurn());
-            return answer;
-        }
-        if (semanticMemoryService.isEnabled()) {
-            log.info("🧠 模型当轮未总结语义记忆：先按原文累加本轮要点，再转入异步提炼: session={} agent={}",
-                    turn.sessionId(), agent.getName());
-            // 顺序不能倒：先落库保证下一轮一定能看到本轮聊了什么，异步成功后再把同一轮提炼得更短
-            semanticMemoryService.recordFallbackRound(turn.sessionId(), agent.getName(),
-                    turn.userQuery(), answer);
-            semanticMemoryService.summarizeLater(turn.sessionId(), agent.getName(), config,
-                    turn.userQuery(), answer);
-        }
+        // 为异步捕获创建最终副本
+        final String finalAnswer = answer;
+        final SemanticMemoryService.ApplyResult finalApplied = applied;
+        final boolean isFirstTurn = turn.firstTurn();
+        final String sessionId = turn.sessionId();
+        final String agentName = agent.getName();
+        final String userQuery = turn.userQuery();
+        final ResolvedConfig finalConfig = config;
+        final boolean semanticEnabled = semanticMemoryService.isEnabled();
+
+        // 异步部分：不阻塞主线程，火后即忘
+        CompletableFuture.runAsync(() -> {
+            try {
+                if (isFirstTurn) {
+                    memoryService.append(sessionId, agentName, "user", userQuery);
+                    memoryService.append(sessionId, agentName, "assistant", finalAnswer);
+                }
+                if (!finalApplied.updated() && semanticMemoryService.isEnabled()) {
+                    semanticMemoryService.recordFallbackRound(sessionId, agentName,
+                            userQuery, finalAnswer);
+                    semanticMemoryService.summarizeLater(sessionId, agentName, finalConfig,
+                            userQuery, finalAnswer);
+                } else if (finalApplied.updated()) {
+                    log.info("🧠 记忆已更新: session={} agent={} 历史流水={} 本轮语义=模型当轮回带（已累加）",
+                            sessionId, agentName, isFirstTurn);
+                }
+            } catch (Exception e) {
+                log.warn("⚠️ 异步记忆落库失败（不影响本次对话）: session={} agent={} err={}",
+                        sessionId, agentName, e.toString(), e);
+            }
+        }, asyncExecutor);
+
         return answer;
     }
 

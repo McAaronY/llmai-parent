@@ -48,7 +48,7 @@ public class McpAdminController {
     public Result<List<Map<String, Object>>> listServers() {
         Set<String> active = mcpClientManager.activeServers();
         List<Map<String, Object>> rows = new ArrayList<>();
-        mcpProperties.getServersMap().forEach((name, cfg) -> {
+        mcpProperties.getMcpServers().forEach((name, cfg) -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
             row.put("enabled", cfg.isEnabled());
@@ -65,7 +65,7 @@ public class McpAdminController {
     @GetMapping("/servers/{name}/tools")
     @Operation(summary = "列出指定 server 注册的工具")
     public Result<List<String>> listTools(@PathVariable String name) {
-        if (!mcpProperties.getServersMap().containsKey(name)) {
+        if (!mcpProperties.getMcpServers().containsKey(name)) {
             return Resp.err(404, "未配置的 MCP server: " + name);
         }
         return Resp.ok(new ArrayList<>(mcpClientManager.toolsOf(name)));

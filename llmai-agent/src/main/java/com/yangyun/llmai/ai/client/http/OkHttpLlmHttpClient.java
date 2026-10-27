@@ -43,10 +43,27 @@ public class OkHttpLlmHttpClient implements LlmHttpClient {
                 connectTimeoutSeconds > 0 ? connectTimeoutSeconds : 15,
                 readTimeoutSeconds > 0 ? readTimeoutSeconds : 120,
                 writeTimeoutSeconds > 0 ? writeTimeoutSeconds : 30};
+        
+        // 连接池配置：复用 TCP 连接，减少握手开销
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(Duration.ofSeconds(timeouts[0]))
                 .readTimeout(timeouts[1], TimeUnit.SECONDS)
                 .writeTimeout(timeouts[2], TimeUnit.SECONDS)
+                // 连接池：最多 20 个空闲连接，保持活动 5 分钟
+                .connectionPool(new okhttp3.ConnectionPool(20, 5, TimeUnit.MINUTES))
+                // DNS 缓存：避免重复 DNS 查询
+                .dns(hostname -> {
+                    try {
+                        return java.util.Arrays.asList(
+                                java.net.InetAddress.getAllByName(hostname));
+                    } catch (java.net.UnknownHostException e) {
+                        throw new RuntimeException(e);
+                    }
+                })
+                // HTTP/2 支持（如果服务器支持）
+                .protocols(java.util.List.of(
+                        okhttp3.Protocol.HTTP_2, 
+                        okhttp3.Protocol.HTTP_1_1))
                 .build();
     }
 

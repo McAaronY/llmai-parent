@@ -72,6 +72,18 @@ management:
 # 这里只放【跨环境一致】的东西：HTTP 工具的安全边界 + 靠配置新增的 Agent。
 # =====================================================================
 llm:
+  # ===== 全局模型默认值（所有 Agent 继承，profile 里可覆盖）=====
+  # 统一从 .env 读取：
+  #   LLM_BASE_URL=https://developer.amd.com.cn/radeon/api/v1
+  #   LLM_API_KEY=your-api-key
+  #   LLM_MODEL=DeepSeek-V4-Flash
+  base-url: ${LLM_BASE_URL}
+  api-key: ${LLM_API_KEY}
+  model: ${LLM_MODEL}
+  default-temperature: 0.3
+  default-max-tokens: 16384
+  memory-enabled: true
+
   # ----- 调大模型用的 HTTP 客户端超时 -----
   # 读超时曾经写死在 OkHttpLlmHttpClient 里（120s）：现场出现过一次模型 120 秒不回，
   # 最后用户只看到一句「处理失败：timeout」。现在可按供应商实际快慢调，
