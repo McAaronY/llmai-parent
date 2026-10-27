@@ -101,6 +101,7 @@
 | **修复 Goal Judge 误触发 BUG** | **✅ 已完成** | `LlmChatClient.runWithToolsResult` 中 `hasToolCalls` 判断改为 `result.pauseState() != null`，纯文本对话不再触发 Goal Judge | **P0 (最高)** |
 | **修复 Redis 记忆写入同步阻塞** | **✅ 已完成** | `DefaultAgentMemoryService` 新增 `async-memory-` 执行器，`append/saveSemantic/updateSemanticStatus/recordException` 全部改为 `CompletableFuture.runAsync` 异步写入 | **P0 (最高)** |
 | **修复 MySQL 聊天历史同步落库阻塞** | **✅ 已完成** | 新建 `AsyncChatHistoryService` + `@Transactional(REQUIRES_NEW)`，`ChatHistoryService.@Async` 方法委托调用，主线程彻底不阻塞 | **P0 (最高)** |
+| **优化 OkHttp 连接池/超时配置** | **✅ 已完成 (2026-10-27)** | 添加 ConnectionPool(20, 5min)、DNS 缓存、HTTP/2 支持；readTimeout 从 120s 降至 60s | **P1** |
 | 应用重启并端到端测试 | 待进行 | 需重启加载所有配置和代码变更 | P1 |
 | 验证 "你好"/"你是谁" <3s 响应 | 待测试 | 预期: IntentRouter ~1s + 单次 LLM ~2s (修复上述 3 项后) | P1 |
 | 验证 K 线图生成 (generateEcharts → fe_Echarts) | 待测试 | financeAgent 调用 generateEcharts(chartType=kline) | P1 |
@@ -192,6 +193,7 @@
 | Goal Judge 模型调用失败 | 自动续轮逻辑异常 | GoalJudge 内部有兜底，失败视为 `shouldContinue=false` |
 | MCP 服务器启动顺序 | 依赖外部服务可用性 | 已配置重试，启动失败仅 warn 不阻塞主流程 |
 | 异步线程池饱和 | 内存写入积压 | 线程池配置 `queue-capacity=200`，拒绝策略 `CallerRunsPolicy` |
+| **OpenRouter + Nemotron-3-Ultra 模型推理慢 (~10s)** | 单次对话响应时间 ~10-15s，无法满足 <3s 目标 | 考虑换用更快模型（如 Flash/Pro 系列）或启用流式响应 |
 
 ---
 
@@ -215,5 +217,5 @@
 | 1 | **修复 Goal Judge 误触发** | `LlmChatClient.runWithToolsResult` 检查 `currentMessages` 整段历史误判；修正为 `hasToolCalls = result.pauseState() != null`（正常返回必无 toolCalls） | 省 16s/轮 (纯文本对话从 48s→8s) | `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` (runWithToolsResult:254) | ✅ 已完成 |
 | 2 | **Redis 记忆写入真异步化** | `DefaultAgentMemoryService` 内部创建 `async-memory-` 执行器，4 个写入方法全部改 `CompletableFuture.runAsync`，串行阻塞 → 并行火忘 | 省 ~10s/轮 | `llmai-agent/src/main/java/com/yangyun/llmai/ai/memory/DefaultAgentMemoryService.java` | ✅ 已完成 |
 | 3 | **MySQL 聊天历史真异步化** | 原 `@Async` 同类调用失效+事务未分离；新建 `AsyncChatHistoryService` 独立事务边界，写库彻底异步 | 省 ~4s/轮 | `app/src/main/java/com/yangyun/app/module/chat/AsyncChatHistoryService.java` (新建) + `ChatHistoryService.java` 精简委托 | ✅ 已完成 |
-| 4 | **LLM 请求连接池/超时优化** | OkHttp 连接池默认配置、无 keep-alive 复用、readTimeout 120s 过大 | 降低 p50 从 3.8s→<2s | `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/http/OkHttpLlmHttpClient.java` + `AgentConfigProperties.Http` | 待开始 |
+| 4 | **LLM 请求连接池/超时优化** | OkHttp 连接池默认配置、无 keep-alive 复用、readTimeout 120s 过大 | 降低 p50 从 3.8s→<2s | `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/http/OkHttpLlmHttpClient.java` + `AgentConfigProperties.Http` | ✅ 已完成 (2026-10-27) |
 | 5 | **模型 429 限流处理** | 模型端点返回 429 Too Many Requests，导致请求失败返回 500；需实现指数退避重试 + 熔断降级 | 避免限流导致服务不可用 | `LlmChatClient.requestWithFallback` + `ModelRouter.nextFallback` | 待开始 |
