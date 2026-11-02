@@ -420,3 +420,62 @@ String agentList = registry.describeAll(
 
 ### Commit 记录
 - `9467d31` fix: 将 routerAgent 加入路由候选排除列表，修复 LLM 将其当兜底 Agent 的问题
+
+---
+
+## 时间: 2026-11-02 19:58
+## 事件: 修复混合查询无法路由到 financeAgent 的问题
+
+### 问题分析
+
+**用户请求**: "查一下珠海市和中山的天气，已经知乎和微博的热点新闻以及 github和hack， 获取一个宇树科技的这个月的日k线图"
+
+**期望行为**: 
+- 天气/新闻 → toolsAgent（有 queryWeather, dayNews）
+- 股票K线图 → financeAgent（有 fuyao MCP 工具）
+
+**实际行为**: 所有请求都路由到 toolsAgent，financeAgent 被忽略
+
+### 根本原因
+
+`application-dev.yml` 中配置 `execute-multi-routes: false`，导致即使 LLM 正确识别出需要 financeAgent，系统也只执行第一条路由（toolsAgent）。
+
+**日志证据**:
+```
+15:52:03  LLM 返回 3 条路由：[toolsAgent, toolsAgent, financeAgent]
+          → "按配置只执行第一条（toolsAgent），其余仅作参考：[financeAgent]"
+
+15:52:09  LLM 返回 2 条路由：[toolsAgent, financeAgent]  
+          → "按配置只执行第一条（toolsAgent），其余仅作参考：[financeAgent]"
+```
+
+LLM 每次都正确识别出 financeAgent，但被系统忽略了。
+
+### 解决方案
+
+将 `execute-multi-routes` 从 `false` 改为 `true`，启用多路由并行执行。
+
+```yaml
+# application-dev.yml
+execute-multi-routes: true       # true = 并行执行多条路由（支持混合查询）
+```
+
+### 修复后预期行为
+
+1. 用户发送混合查询（天气+新闻+股票）
+2. LLM 识别出需要 toolsAgent 和 financeAgent
+3. 系统并行执行两条路由
+4. toolsAgent 处理天气和新闻
+5. financeAgent 处理股票K线图
+6. 结果合并返回给用户
+
+### 提交记录
+
+- `d06b5ab` fix: 启用多路由并行执行，修复混合查询无法路由到 financeAgent 的问题
+
+### 验证步骤
+
+1. 重启应用
+2. 发送混合查询："查一下珠海市和中山的天气，已经知乎和微博的热点新闻以及 github和hack， 获取一个宇树科技的这个月的日k线图"
+3. 检查日志确认 financeAgent 被执行
+4. 确认股票K线图数据返回成功
