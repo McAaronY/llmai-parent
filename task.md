@@ -387,3 +387,36 @@ routerAgent:
 ### Commit 记录
 - `531417d` fix: routerAgent 添加 route-example，修复天气/新闻查询被错误路由到 routerAgent 的问题
 
+
+---
+
+## 2026-11-02 17:28 routerAgent 排除路由候选列表：彻底解决 LLM 兜底误选
+
+### 现象
+17:14:43 用户发送混合查询（天气+新闻+股票），LLM 仍返回 `targetAgent: "routerAgent"`，即使 few-shot 示例已正确（`天气→toolsAgent`）。
+
+### 根因分析
+1. **routerAgent 在候选列表中排第一**（按字母序），LLM 倾向于把它当兜底默认选项
+2. **routerAgent 无 tools** → `getToolsForAgent()` 触发全局工具回退逻辑：fuyao 56 个工具归入结果
+3. 即使 few-shot 示例正确，LLM 仍可能忽略示例而选首选项
+
+### 修复
+将 `routerAgent` 加入 `describeAll()` 的排除列表，与 `funcallAgent` 同等处理：
+```java
+// 清单里不放 funcallAgent 自己：避免模型把识别任务当成执行任务
+// 清单里不放 routerAgent：它是路由功能本身，不是目标执行 Agent，排第一易被当兜底
+String agentList = registry.describeAll(
+    router.getAgentDescMaxChars(),
+    router.isIncludeKnowledgeBases(),
+    List.of(FUNCALL_CONFIG_KEY, ROUTER_CONFIG_KEY),  // 新增 ROUTER_CONFIG_KEY
+    router.isIncludeTools());
+```
+
+### 验证
+| 测试用例 | 状态 |
+|----------|------|
+| IntentRouterTest | ✅ 17/17 PASS |
+| ToolOutcomeFlowTest | ✅ 6/6 PASS |
+
+### Commit 记录
+- `9467d31` fix: 将 routerAgent 加入路由候选排除列表，修复 LLM 将其当兜底 Agent 的问题
