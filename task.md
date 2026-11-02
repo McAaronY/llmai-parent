@@ -271,3 +271,44 @@
 - 提交：`c5036a3`
 
 **确认**：ToolOutcomeFlowTest 6/6 通过；FullPipelineFlowTest 为预存失败（与本次无关）
+
+---
+
+## 2026-11-02 16:05 日志size差异 & 路由意图问题调查
+
+### 现象
+用户反映相同问题两次请求，LLM request body size差异很大。
+
+### 对比分析
+| 时间 | 模型 | messages | 耗时 | 结果 |
+|------|------|---------|------|------|
+| 14:16 | DeepSeek-V4.1-Flash | 5条(含历史tool结果) | ~60s内 | ✅ 成功 |
+| 15:28 | openrouter/free → 超时后DeepSeek | 2条(system+user) | 60s超时 | ❌ 超时 |
+
+### 根因
+1. **15:28 router返回分类标签** `multi_source_data_query` 而非描述性问题 → toolsAgent无法理解 → 超时
+2. **14:16 DeepSeek返回4条结构化路由**，但`executeMultiRoutes=false`只执行第一条 → 部分请求被丢弃
+3. 两次request body差异来自：14:16有多轮tool结果在context里（~4500字），15:28是空session只有system prompt
+
+### 修复
+- 新增 `resolveEffectiveQuery()` 兜底逻辑：分类标签类intent自动回退到原始userQuery
+- Commit: 4dc5158 fix: 路由意图为分类标签时回退原始 query
+
+---
+
+## 2026-11-02 16:14 agent_route 路由后 financeAgent 收到错误 user content
+
+### 现象
+routerAgent 识别意图为 `agent_route`，路由到 `financeAgent`，但 financeAgent 收到的 user content 是 `"agent_route"` 而非原始中文问题，导致 financeAgent 误以为用户发了测试命令，只做了自我介绍。
+
+### 根因
+`resolveEffectiveQuery()` 已正确识别 `agent_route` 为分类标签并回退到原始 query，但 `dispatch()` 第 421 行仍用 `userQuery`（即 `route.intent()` = `"agent_route"`）调用 `runWithToolsResult`，`effectiveQuery` 计算结果被丢弃。
+
+### 修复
+```java
+// 修复前
+LlmResult result = chatClient.runWithToolsResult(agent, userQuery, ...);
+// 修复后
+LlmResult result = chatClient.runWithToolsResult(agent, effectiveQuery, ...);
+```
+- Commit: `6aec935`
