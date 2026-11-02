@@ -255,3 +255,19 @@
 | 3 | **MySQL 聊天历史真异步化** | 原 `@Async` 同类调用失效+事务未分离；新建 `AsyncChatHistoryService` 独立事务边界，写库彻底异步 | 省 ~4s/轮 | `app/src/main/java/com/yangyun/app/module/chat/AsyncChatHistoryService.java` (新建) + `ChatHistoryService.java` 精简委托 | ✅ 已完成 |
 | 4 | **LLM 请求连接池/超时优化** | OkHttp 连接池默认配置、无 keep-alive 复用、readTimeout 120s 过大 | 降低 p50 从 3.8s→<2s | `llmai-agent/src/main/java/com/yangyun/llmai/ai/client/http/OkHttpLlmHttpClient.java` + `AgentConfigProperties.Http` | ✅ 已完成 (2026-10-27) |
 | 5 | **模型 429 限流处理** | 模型端点返回 429 Too Many Requests，导致请求失败返回 500；需实现指数退避重试 + 熔断降级 | 避免限流导致服务不可用 | `LlmChatClient.requestWithFallback` + `ModelRouter.nextFallback` | 待开始 |
+
+## 2026-11-02 15:43 修复 LLM 超时问题
+
+**现象**：toolsAgent 调用 DeepSeek-V4.1-Flash（radeon-global.anruicloud.com）偶发 60s 超时，用户看到"处理失败：timeout"
+
+**根因**：
+1. toolsAgent 无独立 base-url/api-key/model，继承默认自部署 DeepSeek
+2. 自部署模型偶发极慢（上次成功 32s，本次 60s 超时）
+3. `llm.fallback-models` 未配置，超时后无兜底
+
+**修复**：
+- `toolsAgent` 配置独立 `base-url/api-key/model` → `apihub.agnes-ai.cn/agnes-2.5-flash`（同 funcallAgent）
+- 全局 `llm.fallback-models` 添加 `openrouter/free` 兜底
+- 提交：`c5036a3`
+
+**确认**：ToolOutcomeFlowTest 6/6 通过；FullPipelineFlowTest 为预存失败（与本次无关）

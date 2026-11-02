@@ -186,7 +186,7 @@ public class AiConversationService {
         if (parallel) {
             log.info("🚀 并行执行 {} 个 Agent: {}", toRun.size(),
                     toRun.stream().map(RouteResult::targetAgent).collect(Collectors.joining(", ")));
-            dispatches = runParallel( toRun, memorySessionId, attachments);
+            dispatches = runParallel(toRun, memorySessionId, attachments, userQuery);
         } else {
             if (toRun.size() > 1) {
                 log.info("🎯 意图识别回了 {} 条路由，按配置只执行第一条（{}），其余仅作参考：{}",
@@ -196,7 +196,7 @@ public class AiConversationService {
             dispatches = new ArrayList<>();
             for (RouteResult route : toRun) {
                 // userQuery
-                dispatches.add(dispatch(route.intent(), route, memorySessionId, attachments));
+                dispatches.add(dispatch(route.intent(), route, memorySessionId, attachments, userQuery));
             }
         }
 
@@ -392,7 +392,12 @@ public class AiConversationService {
                 result.pendingToolCalls(), null, result.sessionId(), result.finalMessages());
     }
 
-    private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId, List<ContentPart> attachments) {
+    private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId,
+                                    List<ContentPart> attachments, String originalUserQuery) {
+        // 路由模型的意图可能是分类标签（如 multi_source_data_query），而非可执行的问题描述。
+        // 检测到这种模糊意图时，回退到原始用户 query，避免工具 Agent 拿一个无法理解的标签去调用工具。
+        String effectiveQuery = resolveEffectiveQuery(userQuery, originalUserQuery);
+        log.debug("🔍 路由意图解析: raw={} effective={}", userQuery, effectiveQuery);
         String target = route.targetAgent();
         Agent agent = agentRegistry.get(target).orElse(null);
 
@@ -545,16 +550,47 @@ public class AiConversationService {
      */
     private List<AgentDispatch> runParallel(List<RouteResult> routes,
                                             String memorySessionId,
-                                            List<ContentPart> attachments) {
+                                            List<ContentPart> attachments,
+                                            String originalUserQuery) {
         List<CompletableFuture<AgentDispatch>> futures = routes.stream()
                 .map(route -> CompletableFuture.supplyAsync(
-                        () -> dispatch(route.intent(), route, memorySessionId, attachments),
+                        () -> dispatch(route.intent(), route, memorySessionId, attachments, originalUserQuery),
                         parallelExecutor))
                 .toList();
         // 按原顺序等待所有完成
         return futures.stream()
                 .map(CompletableFuture::join)
                 .toList();
+    }
+
+    /**
+     * 解析 effective query：当路由意图看起来是分类标签（如 multi_source_data_query）而非描述性问题时，
+     * 回退到原始用户 query，避免工具 Agent 无法理解。
+     */
+    private static String resolveEffectiveQuery(String intent, String originalUserQuery) {
+        if (intent == null || intent.isBlank()) {
+            return originalUserQuery;
+        }
+        // 模糊意图特征：纯小写 + 含下划线/连字符 + 无空格 = 分类标签，不是自然语言问题
+        boolean hasUnderscoreOrHyphen = intent.contains("_") || intent.contains("-");
+        boolean hasNoSpace = !intent.contains(" ");
+        boolean isAllLower = intent.equals(intent.toLowerCase());
+        boolean looksLikeClassLabel = hasUnderscoreOrHyphen && hasNoSpace && isAllLower;
+        // 极短且不含中文 = 可能是单字分类
+        boolean isTooShortForQuery = intent.length() < 6 && !containsChinese(intent);
+        if (looksLikeClassLabel || isTooShortForQuery) {
+            log.warn("⚠️ 路由意图 '{}' 疑似分类标签而非问题，回退到原始用户 query", intent);
+            return originalUserQuery != null ? originalUserQuery : intent;
+        }
+        return intent;
+    }
+
+    private static boolean containsChinese(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) return true;
+        }
+        return false;
     }
 
     /**
