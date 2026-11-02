@@ -170,6 +170,16 @@ llm:
       # 512 曾经把回复截成「只有思考、没有正文」（思考 token 也计入 completion），2048 够输出几十个字 JSON
       max-tokens: 2048
       memory-enabled: false
+      # routerAgent 只做路由决策，不执行工具。以下示例明确告诉 LLM：
+      # 天气/新闻/股票/博客类查询应路由到 toolsAgent（dispatch_to_agent）
+      # 闲聊类直接路由到 chatAgent
+      route-example: |
+        今天天气怎么样=>dispatch_to_agent
+        查一下热点新闻=>dispatch_to_agent
+        帮我写篇博客=>dispatch_to_agent
+        查茅台股价=>dispatch_to_agent
+        你好=>chatAgent
+        今天心情怎么样=>chatAgent
 
     # 图片生成专用 Agent：把「画图/改图」类问题单独收口，别让路由把它和通用聊天混在一起
     imageAgent:
