@@ -418,7 +418,7 @@ public class AiConversationService {
 
         try {
             // 标准 ReAct 模式：当前 Agent 自己跑工具并生成回答
-            LlmResult result = chatClient.runWithToolsResult(agent, userQuery, attachments == null ? List.of() : attachments, memorySessionId);
+            LlmResult result = chatClient.runWithToolsResult(agent, effectiveQuery, attachments == null ? List.of() : attachments, memorySessionId);
             return new AgentDispatch(result.text(), result);
         } catch (Exception e) {
             log.error("Agent[{}] 处理失败", target, e);
