@@ -346,3 +346,44 @@ DEBUG 🔍 路由意图解析: raw=multi_query_route effective=查一下珠海�
 - `4dc5158` fix: 路由意图为分类标签时回退原始 query（通用启发式检测）
 - `6aec935` fix: dispatch() 使用 effectiveQuery 而非原始 intent 调用 runWithToolsResult
 - `c5036a3` fix: toolsAgent 改用快速模型，解决 DeepSeek-V4.1-Flash 偶发超时
+
+---
+
+## 2026-11-02 17:02 routerAgent 路由修复：天气/新闻查询被错误路由
+
+### 现象
+16:50 用户发送混合查询（天气+新闻），routerAgent 返回「我没有天气、知乎/微博热点、GitHub/Hacker News 的查询工具，这些查不了」，而非路由到 toolsAgent。
+
+### 根因
+routerAgent 缺少 `route-example` 配置，LLM 无法判断其职责边界：
+- routerAgent 出现在 IntentRouter 候选列表中（仅排除 `funcallAgent`）
+- 无 route-example → 无 few-shot 示例指导 LLM
+- routerAgent 无 tools → 即使路由到它也执行不了
+
+### 修复
+为 routerAgent 添加显式 `route-example`：
+```yaml
+routerAgent:
+  route-example: |
+    今天天气怎么样=>dispatch_to_agent
+    查一下热点新闻=>dispatch_to_agent
+    帮我写篇博客=>dispatch_to_agent
+    查茅台股价=>dispatch_to_agent
+    你好=>chatAgent
+    今天心情怎么样=>chatAgent
+```
+
+明确告知 LLM：
+- 天气/新闻/股票/博客类 → dispatch_to_agent（toolsAgent）
+- 闲聊类 → chatAgent
+
+### 验证
+| 测试用例 | 状态 |
+|----------|------|
+| AgentBootstrapTest | ✅ PASS |
+| IntentRouterTest | ✅ PASS |
+| ToolOutcomeFlowTest | ✅ PASS |
+
+### Commit 记录
+- `531417d` fix: routerAgent 添加 route-example，修复天气/新闻查询被错误路由到 routerAgent 的问题
+
