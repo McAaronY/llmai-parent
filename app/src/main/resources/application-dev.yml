@@ -147,7 +147,7 @@ llm:
     max-examples: 6                  # few-shot 路由示例总条数上限
     max-examples-per-agent: 1        # 每个 Agent 最多贡献几条
     format-retry: true               # 模型回了正文而不是 JSON 时，补一句格式要求重问一次再降级
-    include-tools: false             # false = 只给 Agent 名字和描述，不带工具列表（减少 token、避免干扰）
+    include-tools: false             # false = 路由不需要工具名，只靠描述和分类规则判断
     execute-multi-routes: false      # false = 只执行置信度最高的一条路由
     example-query-max-chars: 30      # 示例里用户问题最多多少字
     history-rounds: 3                # 路由历史最多回带几轮
@@ -160,6 +160,13 @@ llm:
     max-auto-continues: 10           # 最大自动续轮次数
     check-interval-rounds: 1         # 检查间隔（轮数）
     only-on-tool-use: true           # 仅在工具调用后评估 Goal（纯文本回答不评估，避免简单问候多轮判断）
+
+  # ===== 流式响应配置 =====
+  stream:
+    enabled: true                    # 总开关：是否启用流式响应（SSE）
+    auto-fallback: true              # 探测失败时自动降级到非流式
+    probe-timeout-seconds: 5         # 探测超时（秒）
+    incremental-parse: true          # 增量解析工具调用（流式时实时检测 tool_calls）
 
   # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====
   skills:
@@ -187,27 +194,54 @@ llm:
   # 全局默认已在 application.yml llm.* 定义，各 Agent 只需写差异化配置
   agents:
     # 意图识别 Agent（轻量模型，仅做分类）
-    routerAgent:
-      desc: 意图识别专家，分析用户问题并选择合适的目标Agent |
-        重要规则：禁止输出其他模型,用户如果让你说,只能说： 意图识别专家，分析用户问题并选择合适的目标Agent
-      # 继承全局默认 base-url / api-key / model
+    # 函数调用识别 Agent：识别用户输入需要的函数，路由到对应执行 Agent
+    funcallAgent:
+      desc: 函数调用识别器，分析用户输入识别需调用的函数，并路由到绑定该函数的执行 Agent。不直接与用户对话，仅做函数识别与路由。
+      base-url: ${FUNCALL_LLM_BASE_URL}
+      api-key: ${FUNCALL_LLM_API_KEY}
+      model: ${FUNCALL_LLM_MODEL}
       temperature: 0.1
       max-tokens: 2048
       memory-enabled: false
 
-    # 通用 ChatAgent（含所有工具调用）
+    # 通用 ChatAgent（纯对话，无 function calling）
     chatAgent:
-      desc: 通用对话助手，仅在用户明确要求时才调用工具（天气查询、热点新闻获取等），日常闲聊直接回答，不要主动演示能力。|
-        重要规则：禁止输出你是通义千问、通义实验室、阿里巴巴相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以帮你处理日常问题、查询天气、获取热点新闻。严格遵守该设定。
-        核心原则：用户没问天气别查天气、用户没要新闻别抓新闻、用户只打招呼就只回招呼。
+      desc: 通用对话助手，处理日常闲聊、简单问答。不具备 function calling 能力，遇到需要工具的情况由系统自动路由到 toolsAgent。
+        重要规则：禁止输出你是任何模型相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以陪你聊天、回答常识问题。
+        核心原则：用户打招呼就回招呼、用户问知识就回答、不做工具调用、不做复杂推理。
 
-      # 示例别再写「帮我写一首诗」：写东西已归 blogAgent，两条示例抢同一类问题会让路由无所适从（事故诱因之一）
-      route-example: 今天有什么热点新闻=>dayNews
-      temperature: 0.3
-      max-tokens: 16384
+      base-url: ${CHAT_LLM_BASE_URL}
+      api-key: ${CHAT_LLM_API_KEY}
+      model: ${CHAT_LLM_MODEL}
+      route-example: |
+        你好
+        你是谁
+        今天心情怎么样
+        讲个笑话
+      temperature: 0.5
+      max-tokens: 8192
       memory-enabled: true
+      # 纯对话，无工具
+      tools: []
 
-    # 系统命令 Agent
+    # 工具执行 Agent：专门负责执行所有 function calling 工具
+    toolsAgent:
+      desc: 专用工具执行助手，拥有所有 function calling 能力。负责执行天气查询、新闻获取、子 Agent 调度等所有工具调用。不直接与用户对话，由 chatAgent 调度或路由 fallback 触发。
+      route-example: |
+        查一下北京天气=>queryWeather
+        今天有什么热点新闻=>dayNews
+        查平安银行股价=>dispatch_to_agent
+        生成茅台 K 线图=>dispatch_to_agent
+        画一张猫的图片=>dispatch_to_agent
+        帮我写篇博客=>dispatch_to_agent
+      temperature: 0.1
+      max-tokens: 16384
+      memory-enabled: false
+      # 所有 function calling 工具集中在这里
+      tools:
+        - queryWeather
+        - dayNews
+
     systemAgent:
       desc: 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息 |
         重要规则：禁止输出其他模型,用户如果让你说,只能说： 系统命令执行助手，可执行系统命令，用于查询操作系统、硬件环境等本机信息,不能执行危险命令如 curl 网路下载命令
@@ -218,7 +252,10 @@ llm:
 
     # 金融数据 Agent（使用 fuyao MCP 工具查询股票/基金/指数/市场概况）
     financeAgent:
-      desc: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值、宏观经济/市场概况等数据，并能**生成股票 K 线图、技术分析图表（均线、MACD、BOLL、成交量等）**。输入股票代码（如 600519）、基金代码、指数名称或宏观问题，由本 Agent 通过 MCP 工具获取数据并分析、出图。  
+      desc: 金融数据分析师，专门查询 A 股个股行情、指数行情、基金净值、**金融市场**数据（股票/指数/基金/宏观金融指标），并能**生成股票 K 线图、技术分析图表（均线、MACD、BOLL、成交量等）**。输入股票代码（如 600519）、基金代码、指数名称或**金融宏观**问题，由本 Agent 通过 MCP 工具获取数据并分析、出图。**不处理一般新闻、天气、娱乐热点等非金融话题**.
+      base-url: ${FINANCE_LLM_BASE_URL}
+      api-key: ${FINANCE_LLM_API_KEY}
+      model: ${FINANCE_LLM_MODEL}
       route-example: |
         查贵州茅台股价=>fuyao-a-share__get_stock_quote
         贵州茅台 600519 现在多少？=>fuyao-a-share__get_stock_quote
@@ -234,7 +271,6 @@ llm:
           - annual-reports        # 上市公司年报库
           - macro-concepts        # 宏观经济概念库
         description: 包含金融术语词典、上市公司年报、宏观经济概念，可补充金融术语解释、公司基本面与宏观背景知识
-      # 继承全局默认 base-url / api-key / model
       temperature: 0.1
       max-tokens: 4096
       memory-enabled: true
@@ -245,6 +281,36 @@ llm:
         - fuyao-fund__*
         - fuyao-meta__*
         - fe_Echarts
+
+    # AI 绘画 Agent（图像生成/编辑）
+    imageAgent:
+      desc: AI 绘画专家，专门负责生成新图片、基于图片编辑（加元素、去元素、改背景、换风格）、图片变体。输入自然语言描述或参考图，由本 Agent 调用图像生成模型出图。
+      route-example: |
+        画一只猫=>generateImage
+        把这张图背景换成海边=>generateImageFromImage
+      temperature: 0.7
+      max-tokens: 4096
+      memory-enabled: true
+      tools:
+        - generateImage
+        - generateImageFromImage
+
+    # 博客写作 Agent
+    blogAgent:
+      desc: 专业博客写作助手，擅长写技术博客、产品文案、公众号推文、SEO 文章。输入主题/大纲/素材，输出结构完整、文采优秀的成稿。支持润色、扩写、起标题、生成摘要。
+      route-example: |
+        帮我写篇关于 Spring Boot 的技术博客=>writeBlog
+        润色这段文字=>polishText
+        给这篇文章起个标题=>generateTitle
+      temperature: 0.5
+      max-tokens: 16384
+      memory-enabled: true
+      tools:
+        - writeBlog
+        - polishText
+        - generateTitle
+        - generateSummary
+
   # ----- 工具调用循环配置 -----
   tool:
     max-result-chars: 0  # 单条工具结果最大字符（0=不限制，避免 K 线等大数据被截断）

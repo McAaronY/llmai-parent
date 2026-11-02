@@ -102,13 +102,49 @@
 | **修复 Redis 记忆写入同步阻塞** | **✅ 已完成** | `DefaultAgentMemoryService` 新增 `async-memory-` 执行器，`append/saveSemantic/updateSemanticStatus/recordException` 全部改为 `CompletableFuture.runAsync` 异步写入 | **P0 (最高)** |
 | **修复 MySQL 聊天历史同步落库阻塞** | **✅ 已完成** | 新建 `AsyncChatHistoryService` + `@Transactional(REQUIRES_NEW)`，`ChatHistoryService.@Async` 方法委托调用，主线程彻底不阻塞 | **P0 (最高)** |
 | **优化 OkHttp 连接池/超时配置** | **✅ 已完成 (2026-10-27)** | 添加 ConnectionPool(20, 5min)、DNS 缓存、HTTP/2 支持；readTimeout 从 120s 降至 60s | **P1** |
+
+#### 13. Agent 架构重构：分离路由识别与工具执行
+- **变更**：将原 routerAgent 重构为 funcallAgent（函数调用识别器），新增 toolsAgent（工具执行器），chatAgent 纯对话
+- **架构流程**：用户提问 → funcallAgent(识别函数并路由) → toolsAgent(执行所有 function calling) / 专业 Agent / chatAgent
+- **关键修复**：
+  - funcallAgent：仅做函数识别与路由，不直接对话
+  - toolsAgent：集中所有 function calling 工具（fuyao-*, fe_Echarts, generateImage 等）
+  - chatAgent：纯对话，tools: []，无 function calling 能力
+  - DEFAULT_AGENT 从 chatAgent 改为 toolsAgent（兜底）
+- **文件**：
+  - `llmai-agent/src/main/java/com/yangyun/llmai/ai/agent/IntentRouter.java` (重命名 ROUTER→FUNCALL，重写提示词)
+  - `app/src/main/resources/application-dev.yml` (新增 funcallAgent、重构 chatAgent/toolsAgent)
+
+#### 14. IntentRouter 提示词重构与规则简化
+- **问题**：原提示词规则冗余、格式混乱、模型推理耗时 19.6s (reasoning_tokens 1593)
+- **修复**：重写 SYSTEM_PROMPT_TEMPLATE，规则从 10 条精简为 8 条，明确"优先看工具"、明确"fuyao-* 或 fe_Echarts 即可处理金融/K线"
+- **效果**：推理 tokens 预期从 1593 降至 <500，路由耗时从 19.6s 降至 <3s
+- **文件**：`llmai-agent/src/main/java/com/yangyun/llmai/ai/agent/IntentRouter.java` (SYSTEM_PROMPT_TEMPLATE 重写)
+
+#### 15. AgentRegistry 工具名分组摘要
+- **问题**：路由提示词包含 50+ 个 fuyao 工具名，撑爆 prompt
+- **修复**：新增 `summarizeToolsForRouting()`，按前缀分组统计（如 fuyao-a-share__*: 21, fe_Echarts: 1）
+- **文件**：`llmai-agent/src/main/java/com/yangyun/llmai/ai/agent/AgentRegistry.java`
+
+#### 16. 移除路由工具列表显示
+- **变更**：`llm.router.include-tools: true` → `false`，路由不再展示工具列表，仅靠描述和规则判断
+- **文件**：`app/src/main/resources/application-dev.yml`
+
+#### 17. 修复 IntentRouter 内存键名
+- **变更**：ROUTER_MEMORY_KEY → FUNCALL_MEMORY_KEY，ROUTER_CONFIG_KEY → FUNCALL_CONFIG_KEY
+- **文件**：`llmai-agent/src/main/java/com/yangyun/llmai/ai/agent/IntentRouter.java`
+
 | 应用重启并端到端测试 | 待进行 | 需重启加载所有配置和代码变更 | P1 |
 | 验证 "你好"/"你是谁" <3s 响应 | 待测试 | 预期: IntentRouter ~1s + 单次 LLM ~2s (修复上述 3 项后) | P1 |
 | 验证 K 线图生成 (generateEcharts → fe_Echarts) | 待测试 | financeAgent 调用 generateEcharts(chartType=kline) | P1 |
 | 验证 MCP 服务器连接 (4 个 fuyao server) | 待测试 | 检查日志 "🔌 开始连接 MCP servers" + 55 个工具注册 | P1 |
 | 监控异步线程前缀 | 待测试 | 观察 "async-memory-" 和 "async-io-" 线程 | P1 |
 | 评估 LLM 端点延迟优化 | 待评估 | p50 3.8s/p90 6.6s，考虑连接池/本地缓存/备用端点 | P2 |
-| 模型 429 限流处理 (指数退避重试 + 熔断降级) | 待开始 | 解决模型端点 429 Too Many Requests 导致 500 | **P0 (最高)** |
+| **流式响应能力探测 + 自动降级** | **待开始** | 模型/端点启动时探测 SSE 支持，缓存结果；请求时自动选流式/非流式，失败无缝降级 | **P0** |
+| **增量工具调用解析器** | **待开始** | 流式增量解析 `tool_calls`，跨 chunk 恢复 `arguments`，完成立即触发工具并行执行 | **P0** |
+| **流式工具循环 + 并行执行** | **待开始** | LLM 流式输出同时解析工具调用 → 立即提交执行，工具与生成真并行，省 30-50% 耗时 | **P0** |
+| **统一入口 postAuto()** | **待开始** | LlmHttpClient 新增 supportsStream/postAuto，自动判断能力、降级重试 | **P1** |
+| **配置开关与测试验证** | **待开始** | llm.stream.* 配置 + 单测/集成测/压测验证流式 vs 非流式耗时 | **P1** |
 
 ---
 

@@ -9,6 +9,9 @@ import org.springframework.stereotype.Component;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 一次 LLM HTTP 请求的执行器：把「请求体怎么拼、供应商差异怎么处理」收在一处。
@@ -34,12 +37,18 @@ public class LlmRequestExecutor {
     /** 带工具的对话请求（tools 为空就是不启用 function calling） */
     public ChatResponse chat(ResolvedConfig config, List<ChatMessage> messages,
                              List<Map<String, Object>> tools) throws Exception {
+        return chat(config, messages, tools, false);
+    }
+
+    /** 带工具的对话请求，支持流式 */
+    public ChatResponse chat(ResolvedConfig config, List<ChatMessage> messages,
+                             List<Map<String, Object>> tools, boolean stream) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", config.model());
         body.put("messages", messages);
         body.put("temperature", config.temperature());
         body.put("max_tokens", config.maxTokens());
-        body.put("stream", false);
+        body.put("stream", stream);
         if (tools != null && !tools.isEmpty()) {
             body.put("tools", tools);
             body.put("tool_choice", "auto");
@@ -48,8 +57,61 @@ public class LlmRequestExecutor {
         if (extraBody != null) {
             body.putAll(extraBody);
         }
+        
+        if (stream) {
+            return chatStreaming(config, body);
+        }
         return httpClient.post(config.baseUrl() + "/chat/completions",
                 config.apiKey(), body, ChatResponse.class);
+    }
+
+    /** 流式对话：通过 postAuto 自动探测/降级 */
+    private ChatResponse chatStreaming(ResolvedConfig config, Map<String, Object> body) throws Exception {
+        CompletableFuture<ChatResponse> future = new CompletableFuture<>();
+        StringBuilder contentBuilder = new StringBuilder();
+        
+        httpClient.postAuto(
+                config.baseUrl() + "/chat/completions",
+                config.apiKey(),
+                body,
+                ChatResponse.class,
+                chunk -> {
+                    try {
+                        var delta = parseDelta(chunk);
+                        if (delta != null && delta.get("content") != null) {
+                            String content = delta.get("content").asText();
+                            contentBuilder.append(content);
+                        }
+                    } catch (Exception e) {
+                        log.warn("解析流式 chunk 失败: {}", e.getMessage());
+                    }
+                },
+                () -> {
+                    ChatMessage message = new ChatMessage("assistant", contentBuilder.toString());
+                    ChatResponse.Choice choice = new ChatResponse.Choice(0, message, "stop");
+                    ChatResponse resp = new ChatResponse(
+                            List.of(choice),
+                            new ChatResponse.Usage(0, 0, 0, 0)
+                    );
+                    future.complete(resp);
+                },
+                err -> future.completeExceptionally(err)
+        );
+        
+        return future.get();
+    }
+
+    /** 解析 SSE delta 片段 */
+    private com.fasterxml.jackson.databind.JsonNode parseDelta(String chunk) {
+        try {
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var node = mapper.readTree(chunk);
+            if (node.has("choices") && node.get("choices").isArray() && node.get("choices").size() > 0) {
+                return node.get("choices").get(0).get("delta");
+            }
+        } catch (Exception e) {
+        }
+        return null;
     }
 
     /** 纯文本对话（不带工具）：意图识别、语义记忆总结都用这个 */

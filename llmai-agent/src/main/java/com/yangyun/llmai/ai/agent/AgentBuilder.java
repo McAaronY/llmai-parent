@@ -30,6 +30,7 @@ public class AgentBuilder {
     boolean memoryEnabled = true;
     String configKey;
     String routeExample = "";
+    String handoffTo;
 
     AgentBuilder(String name) {
         if (name == null || name.isBlank()) {
@@ -52,6 +53,7 @@ public class AgentBuilder {
         b.memoryEnabled = agent.isMemoryEnabled();
         b.configKey = agent.getConfigKey();
         b.routeExample = agent.getRouteExample();
+        b.handoffTo = agent.getHandoffTo();
         return b;
     }
 
@@ -115,6 +117,12 @@ public class AgentBuilder {
     /** 声明意图识别路由示例，格式：用户问题=>工具名或none */
     public AgentBuilder routeExample(String routeExample) {
         this.routeExample = routeExample == null ? "" : routeExample;
+        return this;
+    }
+
+    /** 设置 Handoff 目标 Agent 名称（工具执行后交给该 Agent 总结） */
+    public AgentBuilder handoffTo(String handoffTo) {
+        this.handoffTo = handoffTo;
         return this;
     }
 

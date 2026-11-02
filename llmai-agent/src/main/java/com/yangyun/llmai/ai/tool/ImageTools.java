@@ -101,7 +101,7 @@ public class ImageTools {
                       "required": ["prompt"]
                     }
                     """,
-            agents = {"imageAgent", "blogAgent"},  // 图片助手出图 + 博客配图
+            agents = {"imageAgent", "blogAgent", "toolsAgent"},  // 图片助手出图 + 博客配图
             sync = true,              // 出图几十秒，同步跑在当前线程，不占工具线程池
             cacheable = false)        // 按张计费 + 每次结果都不同，绝不能复用上一次的结果
     public ToolOutcome generateImage(String prompt, String size, Integer n) {
@@ -138,7 +138,7 @@ public class ImageTools {
                       "required": ["prompt"]
                     }
                     """,
-            agents = {"imageAgent", "blogAgent"},
+            agents = {"imageAgent", "blogAgent", "toolsAgent"},
             sync = true,
             cacheable = false)
     public ToolOutcome generateImageFromImage(String prompt, String imageUrl, String filePath, String size) {

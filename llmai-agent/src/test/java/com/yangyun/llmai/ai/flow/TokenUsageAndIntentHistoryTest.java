@@ -61,7 +61,7 @@ class TokenUsageAndIntentHistoryTest {
                  "usage":{"prompt_tokens":123,"completion_tokens":45,"total_tokens":168,"cached_tokens":80}}
                 """);
 
-        List<RouteResult> routes = graph.intentRouter.recognize("你好");
+        List<RouteResult> routes = graph.intentRouter.recognize("你好", "test-session");
 
         assertThat(routes).hasSize(1);
         RouteResult r = routes.getFirst();
@@ -172,13 +172,13 @@ class TokenUsageAndIntentHistoryTest {
         graph.http.script("""
                 [{"intent":"news","confidence":0.9,"targetAgent":"newsAgent","toolHint":"none","message":""}]
                 """);
-        graph.intentRouter.recognize("今天有什么新闻");
+        graph.intentRouter.recognize("今天有什么新闻", "test-session");
 
         // 第2轮：用户接着问相关话题（即使输入模棱两可，模型应倾向 newsAgent）
         graph.http.script("""
                 [{"intent":"news","confidence":0.85,"targetAgent":"newsAgent","toolHint":"none","message":""}]
                 """);
-        graph.intentRouter.recognize("科技方面的呢");
+        graph.intentRouter.recognize("科技方面的呢", "test-session");
 
         var request = graph.http.capturedRequests.get(1);
         String systemPrompt = request.get("messages").get(0).get("content").asText();
@@ -199,9 +199,9 @@ class TokenUsageAndIntentHistoryTest {
                 """
                 [{"intent":"chat","confidence":0.5,"targetAgent":"chatAgent","toolHint":"none","message":""}]
                 """);
-        graph.intentRouter.recognize("新闻");
+        graph.intentRouter.recognize("新闻", "test-session");
         graph.intentRouter.clearRouteHistory();
-        graph.intentRouter.recognize("随便聊");
+        graph.intentRouter.recognize("随便聊", "test-session");
 
         var secondReq = graph.http.capturedRequests.get(1);
         String sp = secondReq.get("messages").get(0).get("content").asText();
@@ -214,13 +214,13 @@ class TokenUsageAndIntentHistoryTest {
         graph.http.script("""
                 [{"intent":"news","confidence":0.9,"targetAgent":"newsAgent","toolHint":"none","message":""}]
                 """);
-        graph.intentRouter.recognize("今天有什么新闻");
+        graph.intentRouter.recognize("今天有什么新闻", "test-session");
 
         // 业务 chatAgent 的记忆不应包含路由上下文
         var chatHistory = graph.memory.getHistory("chatAgent");
         assertThat(chatHistory).isEmpty();
         // 路由专用 key 才有内容
-        var routeHistory = graph.memory.getHistory(IntentRouter.ROUTER_MEMORY_KEY);
+        var routeHistory = graph.memory.getHistory(IntentRouter.FUNCALL_MEMORY_KEY);
         assertThat(routeHistory).hasSize(2);
         assertThat(routeHistory.get(0).role()).isEqualTo("user");
         assertThat(routeHistory.get(0).content()).isEqualTo("今天有什么新闻");

@@ -24,6 +24,8 @@ public final class Agent {
     private final String configKey;
     /** 意图识别路由示例（格式：用户问题=>工具名或none），供 IntentRouter 动态生成 few-shot 提示词 */
     private final String routeExample;
+    /** Handoff 目标 Agent 名称：工具执行后把结果交给该 Agent 总结；null = 标准模式 */
+    private final String handoffTo;
 
     Agent(AgentBuilder builder) {
         this.name = builder.name;
@@ -36,6 +38,7 @@ public final class Agent {
         // 默认 configKey 即 agent 名，兼容既有 llm.agents.<name> 配置
         this.configKey = builder.configKey != null ? builder.configKey : name;
         this.routeExample = builder.routeExample == null ? "" : builder.routeExample;
+        this.handoffTo = builder.handoffTo;
     }
 
     public static AgentBuilder builder(String name) {
@@ -78,6 +81,11 @@ public final class Agent {
     /** 路由示例原文（含 => 工具提示后缀），空串表示未声明 */
     public String getRouteExample() {
         return routeExample;
+    }
+
+    /** Handoff 目标 Agent 名称；null 表示不使用 handoff 模式 */
+    public String getHandoffTo() {
+        return handoffTo;
     }
 
     @Override

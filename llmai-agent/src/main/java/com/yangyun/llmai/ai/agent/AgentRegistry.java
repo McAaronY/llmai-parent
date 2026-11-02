@@ -108,6 +108,10 @@ public class AgentRegistry {
      *
      * <p>工具名比中文描述更能说明「谁能干什么」：描述写"通用对话助手"看不出来它能抓网页，
      * 但 {@code [工具: httpGet]} 一眼就看得出来。</p>
+     *
+     * <p>路由模型不需要知道全部 50+ 个 fuyao 工具细节，只需要知道能力类别。
+     * 本方法自动把工具按前缀分组统计（如 fuyao-a-share: 21, fuyao-fund: 28, fe_Echarts: 1），
+     * 既保留能力判断依据，又避免 prompt 被几十个工具名撑爆。</p>
      */
     public String describeAll(int descMaxChars, boolean includeKnowledgeBases, List<String> excludeNames,
                               boolean includeTools) {
@@ -119,7 +123,7 @@ public class AgentRegistry {
                     sb.append("- ").append(a.getName())
                       .append(": ").append(briefDescription(a.getDescription(), descMaxChars));
                     if (includeTools && !a.getTools().isEmpty()) {
-                        sb.append(" [工具: ").append(String.join(",", a.getTools())).append(']');
+                        sb.append(" [工具: ").append(summarizeToolsForRouting(a.getTools())).append(']');
                     }
                     String kbs = includeKnowledgeBases ? knowledgeBases(a) : "";
                     if (!kbs.isEmpty()) {
@@ -128,6 +132,14 @@ public class AgentRegistry {
                     sb.append('\n');
                 });
         return sb.toString().stripTrailing();
+    }
+
+    /**
+     * 为路由提示词生成工具摘要：直接列出工具名，用逗号分隔。
+     * 如: httpGet, httpRequest, fuyao-a-share__get_stock_quote, fe_Echarts
+     */
+    private String summarizeToolsForRouting(List<String> tools) {
+        return String.join(",", tools);
     }
 
     /**

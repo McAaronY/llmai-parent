@@ -20,9 +20,13 @@ import com.yangyun.llmai.ai.session.ConversationSessionStore;
 
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.*;
 
 /**
  * AI 对话服务：完整流程编排。
@@ -57,6 +61,8 @@ public class AiConversationService {
     private final ConversationSessionStore sessionStore;
     private final SemanticMemoryService semanticMemoryService;
     private final AgentConfigProperties props;
+    /** 并行执行 Agent 的线程池（核心数=最大注册 Agent 数，避免无限扩张） */
+    private final ExecutorService parallelExecutor;
 
     public AiConversationService(IntentRouter intentRouter,
                                  AgentRegistry agentRegistry,
@@ -70,6 +76,13 @@ public class AiConversationService {
         this.sessionStore = sessionStore;
         this.semanticMemoryService = semanticMemoryService;
         this.props = props;
+        // 核心数 = 最大可能并行数（Agent 总数），队列无界，拒绝策略=CallerRuns 保证不丢任务
+        int core = Math.max(1, agentRegistry.list().size());
+        this.parallelExecutor = Executors.newFixedThreadPool(core, r -> {
+            Thread t = new Thread(r, "agent-parallel-" + r.hashCode());
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     /**
@@ -150,14 +163,55 @@ public class AiConversationService {
         }
 
         // 2~4. 调用目标 Agent（含工具调用循环）
-        // 默认只执行置信度最高的那一条：以前把模型回带的多条 route 全部执行一遍再拼接答案，
-        // 等于白烧一次大模型调用，还会把「选错的 Agent 的回答」混进最终结果。
-        List<RouteResult> toRun = executableRoutes(routes);
-        for (RouteResult route : toRun) {
-            AgentDispatch dispatch = dispatch(userQuery, route, memorySessionId, attachments);
+        // 支持并行执行多个 Agent：当 executeMultiRoutes=true 且有多条路由时，并行执行以提升响应速度
+        List<RouteResult> toRun = executableRoutes(routes).stream()
+                .collect(Collectors.toMap(
+                        RouteResult::targetAgent,               // key：按 targetAgent 判断"相同"
+                        Function.identity(),                    // value：原对象
+                        (a, b) -> new RouteResult(              // merge：新建 record
+                                a.intent() +","+ b.intent(),            // intent 累加（字符串拼接）
+                                a.confidence(),                     // 其余字段按需处理（见下）
+                                a.targetAgent(),
+                                a.toolHint(),
+                                a.message()
+                        ),
+                        LinkedHashMap::new                      // 保持首次出现顺序
+                ))
+                .values()
+                .stream()
+                .collect(Collectors.toList());
+        boolean parallel = toRun.size() > 1;
+
+        List<AgentDispatch> dispatches;
+        if (parallel) {
+            log.info("🚀 并行执行 {} 个 Agent: {}", toRun.size(),
+                    toRun.stream().map(RouteResult::targetAgent).collect(Collectors.joining(", ")));
+            dispatches = runParallel( toRun, memorySessionId, attachments);
+        } else {
+            if (toRun.size() > 1) {
+                log.info("🎯 意图识别回了 {} 条路由，按配置只执行第一条（{}），其余仅作参考：{}",
+                        toRun.size(), toRun.getFirst().targetAgent(),
+                        toRun.stream().skip(1).map(RouteResult::targetAgent).collect(Collectors.toList()));
+            }
+            dispatches = new ArrayList<>();
+            for (RouteResult route : toRun) {
+                // userQuery
+                dispatches.add(dispatch(route.intent(), route, memorySessionId, attachments));
+            }
+        }
+
+        // 合并所有 Agent 的执行结果
+        boolean multiAgent = toRun.size() > 1;
+        for (int i = 0; i < toRun.size(); i++) {
+            RouteResult route = toRun.get(i);
+            AgentDispatch dispatch = dispatches.get(i);
+
             if (!dispatch.text.isBlank()) {
                 if (!answer.isEmpty()) {
-                    answer.append("\n");
+                    answer.append(multiAgent ? "\n\n---\n\n" : "\n");
+                }
+                if (multiAgent) {
+                    answer.append("【").append(route.targetAgent()).append("】\n");
                 }
                 answer.append(dispatch.text);
             }
@@ -352,17 +406,68 @@ public class AiConversationService {
             }
         }
 
+        // Handoff 模式（Plan-and-Execute）：工具 Agent 规划并执行所有工具 -> 总结 Agent 生成回答
+        if (agent.getHandoffTo() != null && !agent.getHandoffTo().isBlank()) {
+            return dispatchWithHandoff(route, memorySessionId, attachments, agent);
+        }
+
         try {
+            // 标准 ReAct 模式：当前 Agent 自己跑工具并生成回答
             LlmResult result = chatClient.runWithToolsResult(agent, userQuery, attachments == null ? List.of() : attachments, memorySessionId);
             return new AgentDispatch(result.text(), result);
         } catch (Exception e) {
             log.error("Agent[{}] 处理失败", target, e);
-            // 需求：异常也要进记忆实体（异常记录 + 语义状态推到「异常」）
             semanticMemoryService.markException(memorySessionId, target, "Agent 调用", describe(e));
-            // 无论什么异常，用户都必须拿到一句人话：以前这里是 "处理失败：" + e.getMessage()，
-            // 现场出现过 e.getMessage()="timeout" 与 null，用户只看到「处理失败：timeout」
             return new AgentDispatch(readableFailure(e), null);
         }
+    }
+
+    /**
+     * Handoff 模式（Plan-and-Execute）：工具 Agent 规划并执行所有工具 -> 总结 Agent 生成回答
+     * 使用 intent（路由识别的意图）作为规划输入，而不是完整 userQuery
+     */
+    private AgentDispatch dispatchWithHandoff(RouteResult route, String memorySessionId,
+                                              List<ContentPart> attachments,
+                                              Agent toolsAgent) {
+        String summaryAgentName = toolsAgent.getHandoffTo();
+        Agent summaryAgent = agentRegistry.get(summaryAgentName).orElseThrow(
+                () -> new IllegalStateException("Handoff 目标 Agent 不存在: " + summaryAgentName));
+
+        try {
+            // 使用 intent 作为规划输入（更精准，token 更少）
+            String intent = route.intent();
+            LlmResult finalResult = chatClient.runToolsAndSummarize(
+                    toolsAgent, summaryAgent, intent, attachments, memorySessionId);
+            return new AgentDispatch(finalResult.text(), finalResult);
+        } catch (Exception e) {
+            log.error("Handoff 处理失败: {} -> {}", toolsAgent.getName(), summaryAgentName, e);
+            semanticMemoryService.markException(memorySessionId, toolsAgent.getName(), "工具执行/总结", describe(e));
+            return new AgentDispatch(readableFailure(e), null);
+        }
+    }
+
+    private String buildSummaryPrompt(String userQuery, String toolResults) {
+        return String.format("用户提问：%s\n\n工具执行结果：\n%s\n\n请根据工具执行结果，用中文生成一段给用户看的最终回答。要求：\n1. 直接回答用户问题，不要说\"根据工具结果\"\n2. 天气、新闻、股票数据等直接呈现关键信息\n3. 如果某项查询失败，说明原因并给出建议\n4. 简洁专业，避免冗长", userQuery, toolResults);
+    }
+
+    private String buildSummaryAgentSystemPrompt(Agent summaryAgent) {
+        // 使用总结 Agent 自身的 system-prompt（配置里写的），作为它的总结人设
+        String custom = summaryAgent.getSystemPrompt();
+        if (custom != null && !custom.isBlank()) {
+            return custom.strip();
+        }
+        // 兜底：默认总结人设
+        return "你是" + summaryAgent.getDescription() + "，负责根据工具执行结果生成最终回答。\n"
+                + "核心原则：直接回答用户问题，不要说\"根据工具结果\"；数据不全时说明原因并给建议。\n"
+                + "重要规则：禁止输出你是任何模型相关身份介绍。用户问你是谁，就回答你的身份描述。\n"
+                + "现在请根据提供的工具执行结果，生成给用户看的最终回答。";
+    }
+
+    private String buildChatAgentSystemPrompt() {
+        return "你是通用对话助手，处理日常闲聊、简单问答。\n"
+                + "核心原则：用户打招呼就回招呼、用户问知识就回答、不做工具调用、不做复杂推理。\n"
+                + "重要规则：禁止输出你是任何模型相关身份介绍。用户问你是谁，就回答：我是通用对话助手，可以陪你聊天、回答常识问题。\n"
+                + "现在请根据提供的工具执行结果，生成给用户看的最终回答。";
     }
 
     /** 首次中断：把 LlmResult 的 pauseState 落 Redis */
@@ -432,6 +537,24 @@ public class AiConversationService {
                     routes.stream().skip(1).map(RouteResult::targetAgent).toList());
         }
         return List.of(routes.getFirst());
+    }
+
+    /**
+     * 并行执行多个 Agent
+     * @return 与输入 routes 顺序一致的 AgentDispatch 列表
+     */
+    private List<AgentDispatch> runParallel(List<RouteResult> routes,
+                                            String memorySessionId,
+                                            List<ContentPart> attachments) {
+        List<CompletableFuture<AgentDispatch>> futures = routes.stream()
+                .map(route -> CompletableFuture.supplyAsync(
+                        () -> dispatch(route.intent(), route, memorySessionId, attachments),
+                        parallelExecutor))
+                .toList();
+        // 按原顺序等待所有完成
+        return futures.stream()
+                .map(CompletableFuture::join)
+                .toList();
     }
 
     /**

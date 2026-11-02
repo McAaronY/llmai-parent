@@ -63,7 +63,7 @@ public class AuditLogHook implements AgentHook {
     @Override
     public void preLlmCall(HookContext ctx) {
         llmStartTime.set(System.currentTimeMillis());
-        log.debug("📤 LLM 请求发送: agent={}, session={}, round={}, messages={}, tools={}",
+        log.debug("📤 LLM 请求发送preLLMCall: agent={}, session={}, round={}, messages={}, tools={}",
                 ctx.getAgent().getName(), ctx.getSessionId(), ctx.getRound(),
                 ctx.getMessages() != null ? ctx.getMessages().size() : 0,
                 ctx.getLlmTools() != null ? ctx.getLlmTools().size() : 0);

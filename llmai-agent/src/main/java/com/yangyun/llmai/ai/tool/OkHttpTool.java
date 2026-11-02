@@ -140,7 +140,7 @@ public class OkHttpTool {
             },
             "required": ["url"]
           }
-          """, agents = {"chatAgent", "blogAgent"})
+          """, agents = {"chatAgent", "blogAgent", "toolsAgent"})
   public ToolOutcome httpGet(String url, Map<String, Object> headers, Map<String, Object> queryParams) {
     return send(TOOL_GET, "GET", url, queryParams, headers, null, null);
   }
@@ -185,7 +185,7 @@ public class OkHttpTool {
             },
             "required": ["url", "method"]
           }
-          """, agents = {"chatAgent"},
+          """, agents = {"chatAgent", "toolsAgent"},
       // 写操作的结果绝不能被缓存复用
       cacheable = false)
   public ToolOutcome httpRequest(String url, String method, Map<String, Object> headers,

@@ -327,8 +327,8 @@ public class SchemaInitializer {
         Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
         if (total != null && total == 0) {
             jdbcTemplate.update(
-                    "INSERT INTO users(username, password, role) VALUES (?, ?, 'admin12345')",
-                    "xiaoyang", passwordEncoder.encode("admin12345"));
+                    "INSERT INTO users(username, password, role) VALUES (?, ?, ?)",
+                    "xiaoyang", passwordEncoder.encode("admin12345"), "admin");
             log.info("已插入默认管理员 xiaoyang");
         }
     }

@@ -33,6 +33,8 @@ public class AgentConfigProperties {
     private Log log = new Log();
     /** 工具（functionCall）调用循环配置：{@code llm.tool.*} */
     private Tool tool = new Tool();
+    /** 流式响应配置：{@code llm.stream.*} */
+    private StreamConfig stream = new StreamConfig();
 
     private Map<String, AgentInstance> agents = new HashMap<>();
 
@@ -214,6 +216,32 @@ public class AgentConfigProperties {
         public void setMaxResultChars(int maxResultChars) { this.maxResultChars = maxResultChars; }
     }
 
+    /**
+     * 流式响应配置：{@code llm.stream.*}
+     */
+    public static class Stream {
+        /** 总开关：是否启用流式响应（SSE） */
+        private boolean enabled = true;
+        /** 探测失败时自动降级到非流式 */
+        private boolean autoFallback = true;
+        /** 探测超时（秒） */
+        private int probeTimeoutSeconds = 5;
+        /** 增量解析工具调用（流式时实时检测 tool_calls） */
+        private boolean incrementalParse = true;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+        public boolean isAutoFallback() { return autoFallback; }
+        public void setAutoFallback(boolean autoFallback) { this.autoFallback = autoFallback; }
+
+        public int getProbeTimeoutSeconds() { return probeTimeoutSeconds; }
+        public void setProbeTimeoutSeconds(int probeTimeoutSeconds) { this.probeTimeoutSeconds = probeTimeoutSeconds; }
+
+        public boolean isIncrementalParse() { return incrementalParse; }
+        public void setIncrementalParse(boolean incrementalParse) { this.incrementalParse = incrementalParse; }
+    }
+
     public static class AgentInstance {
         private String baseUrl;
         private String apiKey;
@@ -253,6 +281,15 @@ public class AgentConfigProperties {
          * 在用户问题涉及相关知识时优先路由到本 Agent。</p>
          */
         private Map<String, Object> ragMetadata = new HashMap<>();
+        /**
+         * Handoff 模式：工具执行完成后，把结果交给指定 Agent 总结生成最终回答。
+         * <p>为空（默认）= 标准 ReAct 模式，当前 Agent 自己生成回答。</p>
+         * <p>配置目标 Agent 名称（如 {@code chatAgent}），则：
+         *   1. 当前 Agent 以 {@code toolsOnly=true} 跑工具循环
+         *   2. 工具结果喂给目标 Agent 生成最终回答
+         * </p>
+         */
+        private String handoffTo;
 
         // ==================== 手动 getter/setter ====================
         public String getBaseUrl() { return baseUrl; }
@@ -285,6 +322,8 @@ public class AgentConfigProperties {
         public void setRouteExample(String routeExample) { this.routeExample = routeExample; }
         public Map<String, Object> getRagMetadata() { return ragMetadata; }
         public void setRagMetadata(Map<String, Object> ragMetadata) { this.ragMetadata = ragMetadata; }
+        public String getHandoffTo() { return handoffTo; }
+        public void setHandoffTo(String handoffTo) { this.handoffTo = handoffTo; }
     }
 
     // ==================== 外部类 getter/setter ====================
@@ -333,6 +372,9 @@ public class AgentConfigProperties {
 
     public Tool getTool() { return tool; }
     public void setTool(Tool tool) { this.tool = tool; }
+
+    public StreamConfig getStream() { return stream; }
+    public void setStream(StreamConfig stream) { this.stream = stream; }
 
     public Map<String, AgentInstance> getAgents() { return agents; }
     public void setAgents(Map<String, AgentInstance> agents) { this.agents = agents; }

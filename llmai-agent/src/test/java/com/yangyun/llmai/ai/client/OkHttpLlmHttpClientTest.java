@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.yangyun.llmai.ai.client.http.OkHttpLlmHttpClient;
 import com.yangyun.llmai.ai.client.model.ChatResponse;
+import com.yangyun.llmai.ai.config.AgentConfigProperties;
+import com.yangyun.llmai.ai.client.ModelStreamCapability;
+import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -73,7 +76,7 @@ class OkHttpLlmHttpClientTest {
     @Test
     @DisplayName("post: okhttp 发送 JSON 并解析响应；鉴权头正确")
     void postParsesChatResponse() throws Exception {
-        OkHttpLlmHttpClient client = new OkHttpLlmHttpClient(new ObjectMapper());
+        OkHttpLlmHttpClient client = new OkHttpLlmHttpClient(new ObjectMapper(), null, new AgentConfigProperties());
 
         var resp = client.post(baseUrl + "/chat/completions", "sk-test-123",
                 Map.of("model", "test-model"), ChatResponse.class);
@@ -87,10 +90,10 @@ class OkHttpLlmHttpClientTest {
     @Test
     @DisplayName("postStream: SSE 逐行解析，[DONE] 结束回调")
     void postStreamParsesSse() throws Exception {
-        OkHttpLlmHttpClient client = new OkHttpLlmHttpClient(new ObjectMapper());
+        OkHttpLlmHttpClient client = new OkHttpLlmHttpClient(new ObjectMapper(), null, new AgentConfigProperties());
 
-        List<String> chunks = new ArrayList<>();
-        List<Boolean> completed = new ArrayList<>();
+        List<String> chunks = new ArrayList();
+        List<Boolean> completed = new ArrayList();
         client.postStream(baseUrl + "/stream", "sk-test-123", Map.of(),
                 chunks::add, () -> completed.add(true), e -> {});
 

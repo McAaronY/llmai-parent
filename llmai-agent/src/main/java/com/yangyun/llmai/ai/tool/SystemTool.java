@@ -36,7 +36,7 @@ public class SystemTool {
               "required": ["command"]
             }
             """,
-            agents = {"systemAgent"} // 直接声明绑定给哪个 Agent
+            agents = {"systemAgent", "toolsAgent"} // 直接声明绑定给哪个 Agent
     )
      public String ProcessSystem(List<String> command) throws IOException, InterruptedException {
         if (command == null || command.isEmpty()) {

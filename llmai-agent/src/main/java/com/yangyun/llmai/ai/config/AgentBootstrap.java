@@ -83,7 +83,9 @@ public class AgentBootstrap {
                     .tools(instance.getTools()).routeExample(instance.getRouteExample())
                     .memoryEnabled(
                             instance.getMemoryEnabled() == null || instance.getMemoryEnabled())
-                    .configKey(resolveConfigKey(key, instance.getProvider())).build();
+                    .configKey(resolveConfigKey(key, instance.getProvider()))
+                    .handoffTo(instance.getHandoffTo())
+                    .build();
             registry.registerOrReplace(agent);
         });
 

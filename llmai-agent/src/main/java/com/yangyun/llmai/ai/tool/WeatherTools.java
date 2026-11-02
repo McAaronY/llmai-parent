@@ -74,7 +74,7 @@ public class WeatherTools {
             },
             "required": ["city", "cityCn"]
           }
-          """, agents = {"chatAgent"} // 直接声明绑定给哪些 Agent
+          """, agents = {"chatAgent", "toolsAgent"} // 直接声明绑定给哪些 Agent
   )
   public String queryWeather(String city, String cityCn, Integer seq, String admin1) {
     if (city == null || city.isBlank()) {
@@ -132,7 +132,7 @@ public class WeatherTools {
             "required": ["category"]
           }
           """,
-      agents = {"chatAgent"} // 直接声明绑定给哪些 Agent
+      agents = {"chatAgent", "toolsAgent"} // 直接声明绑定给哪些 Agent
   )
   public String dayNews(String category, String content) {
     return Tools.getNew(httpClient, category);

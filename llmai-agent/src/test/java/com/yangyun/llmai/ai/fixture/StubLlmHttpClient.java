@@ -91,4 +91,16 @@ public class StubLlmHttpClient implements LlmHttpClient {
                            Consumer<String> onChunk, Runnable onComplete, Consumer<Throwable> onError) {
         throw new UnsupportedOperationException("测试桩不支持流式");
     }
+
+    @Override
+    public <T> T postAuto(String url, String apiKey, Object body, Class<T> responseType,
+                          Consumer<String> onChunk, Runnable onComplete, Consumer<Throwable> onError) throws Exception {
+        // 测试桩不支持流式，直接走普通 post
+        return post(url, apiKey, body, responseType);
+    }
+
+    @Override
+    public boolean supportsStream(String modelKey, String baseUrl, String apiKey) {
+        return false;
+    }
 }

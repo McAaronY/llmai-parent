@@ -28,6 +28,9 @@ import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.ai.tool.ToolMeta;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
 import com.yangyun.llmai.ai.goal.GoalJudge;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import com.yangyun.llmai.ai.goal.GoalJudgement;
 import com.yangyun.llmai.ai.goal.GoalProperties;
 import com.yangyun.llmai.ai.todo.TodoItem;
@@ -226,7 +229,7 @@ public class LlmChatClient {
         boolean useMemory = agent.isMemoryEnabled() && config.memoryEnabled();
         Turn turn = new Turn(sessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId,
                 userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
-
+        // 构建上下文
         List<ChatMessage> messages = buildMessageList(agent, turn, useMemory, config);
 
         var metas = toolFactory.getToolsForAgent(agent.getName(), namesOf(agent.getTools()));
@@ -250,10 +253,10 @@ public class LlmChatClient {
 
             do {
                 result = runToolLoop(agent, turn, config, currentMessages, llmTools, new ArrayList<>(usedTools),
-                        TokenUsage.EMPTY, config.model(), 0, useMemory);
+                        TokenUsage.EMPTY, config.model(), 0, useMemory, false);
                 currentMessages = result.pauseState() != null ? result.pauseState().messages() : messages;
 
-                // 检查是否暂停等待前端
+                // 检查是否暂停等待前端,
                 if (result.pauseState() != null) {
                     return result;
                 }
@@ -312,6 +315,55 @@ public class LlmChatClient {
     }
 
     /**
+     * 仅执行工具循环，不做最终总结。
+     * 用于 toolsAgent 等执行型 Agent：跑完工具后直接返回工具结果，
+     * 由上层（如 AiConversationService）交给 chatAgent 做最终总结。
+     *
+     * @return LlmResult.text() 包含工具执行结果摘要
+     */
+    public LlmResult runToolsOnly(Agent agent, String userPrompt, String sessionId) throws Exception {
+        return runToolsOnly(agent, userPrompt, List.of(), sessionId);
+    }
+
+    /**
+     * {@link #runToolsOnly} 的带附件版本。
+     */
+    public LlmResult runToolsOnly(Agent agent, String userPrompt,
+                                       List<ContentPart> attachments, String sessionId) throws Exception {
+        String agentKey = agent.getConfigKey();
+        ResolvedConfig config = modelRouter.select(agentKey);
+        boolean useMemory = agent.isMemoryEnabled() && config.memoryEnabled();
+        Turn turn = new Turn(sessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId,
+                userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
+
+        List<ChatMessage> messages = buildMessageList(agent, turn, useMemory, config);
+
+        var metas = toolFactory.getToolsForAgent(agent.getName(), namesOf(agent.getTools()));
+        List<Map<String, Object>> llmTools = new ArrayList<>(toolFactory.convertToLlmTools(metas));
+        skillService.enrichAgentTools(agent.getName(), llmTools);
+        List<String> usedTools = metas.stream().map(ToolMeta::funcName).toList();
+        log.info("Agent[{}] 仅执行工具模式: {} (session={}) ", agent.getName(),
+                metas.stream().map(ToolMeta::funcName).toList(), turn.sessionId());
+
+        HookContext startCtx = new HookContext(agent, turn.sessionId(), 0);
+        hookRegistry.fireOnAgentStart(startCtx);
+
+        try {
+            // 复用 runToolLoop，但传入标记：工具执行完直接返回，不做总结
+            LlmResult result = runToolLoop(agent, turn, config, messages, llmTools, new ArrayList<>(usedTools),
+                    TokenUsage.EMPTY, config.model(), 0, useMemory, true);
+            return result;
+        } catch (Exception e) {
+            HookContext errCtx = new HookContext(agent, turn.sessionId(), 0);
+            hookRegistry.fireOnError(errCtx, e);
+            throw e;
+        } finally {
+            HookContext endCtx = new HookContext(agent, turn.sessionId(), 0);
+            hookRegistry.fireOnAgentEnd(endCtx);
+        }
+    }
+
+    /**
      * 从「已恢复的会话中间态」继续 LLM 推理（默认会话）。
      */
     public LlmResult continueToolLoop(Agent agent,
@@ -353,7 +405,7 @@ public class LlmChatClient {
         Turn turn = new Turn(memorySessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : memorySessionId,
                 originalQuery, List.of(), /*firstTurn*/ false);
         return runToolLoop(agent, turn, config, messages, resumeTools, usedTools,
-                carriedUsage, lastModel, startRound, useMemory);
+                carriedUsage, lastModel, startRound, useMemory, false);
     }
 
     /**
@@ -363,6 +415,99 @@ public class LlmChatClient {
      * <p>遇到任一 FRONTEND 工具时立即返回，把当前中间态（messages / config / llmTools / usage / round）
      * 交给上层存入 Redis，待前端回喂后再由 {@link #continueToolLoop} 接入。</p>
      */
+    /**
+     * Plan-and-Execute 模式：
+     * 1. 一次性让模型规划所有工具调用（不生成回答）
+     * 2. 执行所有工具
+     * 3. 把工具结果 + 原始意图喂给总结 Agent，生成最终回答
+     * <p>
+     * 适用于配置了 handoff-to 的 Agent：专业 Agent 只跑工具，总结 Agent 生成回答
+     * </p>
+     */
+    public LlmResult runToolsAndSummarize(Agent planningAgent,
+                                          Agent summaryAgent,
+                                          String intent,
+                                          List<ContentPart> attachments,
+                                          String memorySessionId) throws Exception {
+        // 1. 构建规划上下文
+        String planningPrompt = buildPlanningPrompt(intent);
+        Turn turn = new Turn(memorySessionId, intent, attachments == null ? List.of() : attachments, true);
+        ResolvedConfig config = modelRouter.select(planningAgent.getConfigKey());
+        boolean useMemory = planningAgent.isMemoryEnabled() && config.memoryEnabled();
+        List<ChatMessage> messages = buildMessageList(planningAgent, turn, useMemory, config);
+        
+        var metas = toolFactory.getToolsForAgent(planningAgent.getName(), namesOf(planningAgent.getTools()));
+        List<Map<String, Object>> llmTools = new ArrayList<>(toolFactory.convertToLlmTools(metas));
+        skillService.enrichAgentTools(planningAgent.getName(), llmTools);
+        List<String> usedTools = metas.stream().map(ToolMeta::funcName).toList();
+
+        // 2. 第一次 LLM 调用：获取工具调用计划（不带工具执行，只拿 plan）
+        // 这里直接用 requestExecutor 拿到原始响应，解析 tool_calls
+        ChatResponse planResp = requestExecutor.chat(config, messages, llmTools);
+        TokenUsage totalUsage = LlmRequestExecutor.toUsage(planResp.usage());
+        String model = config.model();
+        
+        // 提取工具调用
+        ChatMessage assistantMsg = planResp.choices().getFirst().message();
+        if (assistantMsg.toolCalls() == null || assistantMsg.toolCalls().isEmpty()) {
+            // 模型没给工具调用，直接用总结 Agent 生成回答
+            String summaryPrompt = buildSummaryPrompt(intent, List.of("模型未识别出需要调用的工具"));
+            LlmResult finalResult = simpleChatResult(summaryAgent.getConfigKey(),
+                    buildSummarySystemPrompt(summaryAgent), summaryPrompt);
+            totalUsage = totalUsage.add(finalResult.usage());
+            return LlmResult.of(finalResult.text(), finalResult.model(), totalUsage, List.of());
+        }
+
+        // 3. 执行所有工具调用
+        ToolRound toolRound = invokeToolRoundInternal(planningAgent, assistantMsg.toolCalls(),
+                new HashSet<>(), new HashMap<>(), new ArrayList<>(), memorySessionId, 0);
+        List<String> toolResults = toolRound.results();
+        
+        // 检查是否有 FRONTEND 工具需要暂停
+        if (!toolResults.isEmpty()) {
+            // 简化：如果有工具结果，继续总结；实际 FRONTEND 由 ReAct 循环处理
+        }
+
+        // 4. 总结 Agent 生成最终回答
+        String summaryPrompt = buildSummaryPrompt(intent, toolResults);
+        LlmResult finalResult = simpleChatResult(summaryAgent.getConfigKey(),
+                buildSummarySystemPrompt(summaryAgent), summaryPrompt);
+        totalUsage = totalUsage.add(finalResult.usage());
+        return LlmResult.of(finalResult.text(), finalResult.model(), totalUsage, List.of());
+    }
+
+    private String buildPlanningPrompt(String intent) {
+        return "用户意图：" + intent + "\n\n" +
+                "请分析需要调用哪些工具，直接输出工具调用。不要生成任何正文回答。"
+                + "如果不需要工具，直接返回空工具列表。";
+    }
+
+    private String buildSummaryPrompt(String intent, List<String> toolResults) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("用户意图：").append(intent).append("\n\n");
+        sb.append("工具执行结果：\n");
+        for (int i = 0; i < toolResults.size(); i++) {
+            sb.append("工具 ").append(i + 1).append(":\n").append(toolResults.get(i)).append("\n\n");
+        }
+        sb.append("请根据以上工具执行结果，生成给用户看的最终回答。要求：\n")
+          .append("1. 直接回答用户问题，不要说\"根据工具结果\"\n")
+          .append("2. 数据不全/报错时说明原因并给建议\n")
+          .append("3. 简洁专业\n");
+        return sb.toString();
+    }
+
+    private String buildSummarySystemPrompt(Agent summaryAgent) {
+        String custom = summaryAgent.getSystemPrompt();
+        if (custom != null && !custom.isBlank()) {
+            return custom.strip();
+        }
+        return "你是" + summaryAgent.getDescription() + "，负责根据工具执行结果生成最终回答。\n"
+                + "核心原则：直接回答用户问题，数据不全时说明原因并给建议。\n"
+                + "禁止输出模型身份介绍。\n"
+                + "现在请根据提供的工具执行结果，生成给用户看的最终回答。";
+    }
+
+    // ========== 现有 ReAct 循环（保留给未配置 handoff 的 Agent） ==========
     private LlmResult runToolLoop(Agent agent,
                                   Turn turn,
                                   ResolvedConfig config,
@@ -372,7 +517,8 @@ public class LlmChatClient {
                                   TokenUsage carriedUsage,
                                   String startModel,
                                   int startRound,
-                                  boolean useMemory) throws Exception {
+                                  boolean useMemory,
+                                  boolean toolsOnly) throws Exception {
         TokenUsage totalUsage = carriedUsage;
         String lastModel = startModel;
         List<PendingToolCall> pending = new ArrayList<>();
@@ -382,7 +528,6 @@ public class LlmChatClient {
         // 每个工具本次提问内被调了几次（含换了参数的），挡住「换个参数但本质同一次查询」的循环
         Map<String, Integer> callsPerTool = executedToolCountsOf(messages);
         int blankRetries = 0;
-
         for (int round = startRound; round < maxRounds; round++) {
             // P0 Harness: 触发 PRE_LLM_CALL
             HookContext preLlmCtx = new HookContext(agent, turn.sessionId(), round);
@@ -454,9 +599,9 @@ public class LlmChatClient {
 
                 List<ToolCall> calls = assistantMsg.toolCalls();
                 for (int i = 0; i < calls.size(); i++) {
-                    log.info("🔧 工具 {}({}) => {}", calls.get(i).function().name(),
+                    log.info("🔧 工具 {}({}) => {}\n", calls.get(i).function().name(),
                             calls.get(i).function().arguments(), abbreviate(results.get(i)));
-                    // P0 Harness: 触发 POST_TOOL_USE
+                    // P0 Harness: 触发 POST_TOOL_USE 执行agen functionCall
                     if (i < calls.size()) {
                         HookContext postToolCtx = new HookContext(agent, turn.sessionId(), round);
                         postToolCtx.setToolCall(calls.get(i));
@@ -473,7 +618,15 @@ public class LlmChatClient {
                     return wrapUpAfterTerminalTools(agent, turn, config, useMemory, lastModel,
                             totalUsage, pending, messages);
                 }
-                continue;
+                // toolsOnly 模式：工具执行完直接返回，不再请求 LLM 做总结
+                if (toolsOnly) {
+                    log.info("🛑 toolsOnly 模式：工具执行完毕，直接返回工具结果，不做最终总结 (session={})", turn.sessionId());
+                    StringBuilder toolSummary = new StringBuilder();
+                    for (String result : results) {
+                        toolSummary.append(result).append("\n");
+                    }
+                    return LlmResult.of(toolSummary.toString(), lastModel, totalUsage, pending);
+                }
             }
 
             // 情况2：只有正文 → 终答，写记忆并返回
@@ -498,6 +651,7 @@ public class LlmChatClient {
             return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
                     "模型连续 " + (BLANK_ANSWER_RETRIES + 1) + " 次没有返回正文");
         }
+        // 兜底：极少数情况撞上上限（正常流程不会走到这里）
         return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
                 "工具调用达到最大轮次(" + maxRounds + ")仍未得到最终回答");
     }

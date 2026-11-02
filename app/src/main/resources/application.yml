@@ -90,8 +90,14 @@ llm:
   # 配合 llm.fallback-models（备用模型）做失败重试。
   http:
     connect-timeout-seconds: 15
-    read-timeout-seconds: 120
+    read-timeout-seconds: 300
     write-timeout-seconds: 30
+
+  # ----- 工具（functionCall）调用循环配置 -----
+  tool:
+    max-result-chars: 2000      # 单条工具结果截断上限（防 prompt 爆炸）
+    max-calls-per-tool: 3       # 单工具单次提问最多调用次数
+    block-duplicate-calls: true
 
   # ----- HTTP functionCall（httpGet / httpRequest）边界 -----
   # 代码默认值已是安全侧，这里写出来是为了让运维一眼看到能控什么。

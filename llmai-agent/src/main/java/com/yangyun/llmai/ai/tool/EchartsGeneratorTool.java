@@ -109,7 +109,7 @@ public class EchartsGeneratorTool {
                       "required": ["chartType", "data"]
                     }
                     """,
-            agents = {"financeAgent", "chatAgent", "blogAgent"},
+            agents = {"financeAgent", "chatAgent", "blogAgent", "toolsAgent"},
             sync = true,
             cacheable = false)
     public ToolOutcome generateEcharts(
