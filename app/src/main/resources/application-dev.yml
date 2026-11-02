@@ -148,7 +148,7 @@ llm:
     max-examples-per-agent: 1        # 每个 Agent 最多贡献几条
     format-retry: true               # 模型回了正文而不是 JSON 时，补一句格式要求重问一次再降级
     include-tools: false             # false = 路由不需要工具名，只靠描述和分类规则判断
-    execute-multi-routes: false      # false = 只执行置信度最高的一条路由
+    execute-multi-routes: true       # true = 并行执行多条路由（支持混合查询）
     example-query-max-chars: 30      # 示例里用户问题最多多少字
     history-rounds: 3                # 路由历史最多回带几轮
     history-query-max-chars: 40      # 路由历史里问题最多多少字
