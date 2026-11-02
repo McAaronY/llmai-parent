@@ -227,6 +227,9 @@ llm:
     # 工具执行 Agent：专门负责执行所有 function calling 工具
     toolsAgent:
       desc: 专用工具执行助手，拥有所有 function calling 能力。负责执行天气查询、新闻获取、子 Agent 调度等所有工具调用。不直接与用户对话，由 chatAgent 调度或路由 fallback 触发。
+      base-url: ${FUNCALL_LLM_BASE_URL}
+      api-key: ${FUNCALL_LLM_API_KEY}
+      model: ${FUNCALL_LLM_MODEL}
       route-example: |
         查一下北京天气=>queryWeather
         今天有什么热点新闻=>dayNews
