@@ -406,17 +406,18 @@ public class IntentRouter {
 
     /**
      * 根据 Agent 名称和工具提示推断 intent（用于 few-shot 示例）
-     * intent 表示用户想要做的事，不是路由标签
+     * intent = 这个 Agent 要干什么（自然语言描述），给下游 Handoff/总结用
+     * targetAgent 已经明确知道找谁，intent 只做人类可读的任务描述
      */
     private static String inferIntentFromAgentAndTool(String agentName, String toolHint) {
         return switch (agentName) {
-            case "chatAgent" -> "chat";
-            case "toolsAgent" -> toolHint.equals("queryWeather") ? "query_weather" : "query_news";
-            case "financeAgent" -> toolHint.equals("generateEcharts") ? "analyze_stock" : "query_finance";
-            case "imageAgent" -> "generate_image";
-            case "blogAgent" -> "write_blog";
-            case "systemAgent" -> "system_operation";
-            default -> agentName.replace("Agent", "").toLowerCase();
+            case "chatAgent" -> "日常闲聊与问答";
+            case "toolsAgent" -> toolHint.equals("queryWeather") ? "查询天气" : "查询热点新闻";
+            case "financeAgent" -> toolHint.equals("generateEcharts") ? "分析股票并生成图表" : "查询金融数据";
+            case "imageAgent" -> "生成图片";
+            case "blogAgent" -> "写作博客/文章/推文";
+            case "systemAgent" -> "执行系统操作";
+            default -> agentName.replace("Agent", "");
         };
     }
 
