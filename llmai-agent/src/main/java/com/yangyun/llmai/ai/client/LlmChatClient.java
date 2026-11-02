@@ -507,7 +507,7 @@ public class LlmChatClient {
                 + "现在请根据提供的工具执行结果，生成给用户看的最终回答。";
     }
 
-    // ========== 现有 ReAct 循环（保留给未配置 handoff 的 Agent） ==========
+    // ========== 单次执行：一次 LLM 调用 + 工具执行 + 回到自身继续，直到拿到终答 ==========
     private LlmResult runToolLoop(Agent agent,
                                   Turn turn,
                                   ResolvedConfig config,
@@ -528,7 +528,10 @@ public class LlmChatClient {
         // 每个工具本次提问内被调了几次（含换了参数的），挡住「换个参数但本质同一次查询」的循环
         Map<String, Integer> callsPerTool = executedToolCountsOf(messages);
         int blankRetries = 0;
-        for (int round = startRound; round < maxRounds; round++) {
+        int round = startRound;
+
+        // 状态驱动：在单次 runToolLoop 调用内完成「LLM→工具→LLM→…→终答」的闭环
+        while (round < maxRounds) {
             // P0 Harness: 触发 PRE_LLM_CALL
             HookContext preLlmCtx = new HookContext(agent, turn.sessionId(), round);
             preLlmCtx.setMessages(messages);
@@ -560,8 +563,7 @@ public class LlmChatClient {
             postLlmCtx.setLlmResponse(resp);
             hookRegistry.firePostLlmCall(postLlmCtx);
 
-            // 情况1：要求调用工具 → 先执行工具（模型同一条回答里既写正文又要求调用工具时，
-            // 正文不当终答：它会跟着 assistant 消息一起留在上下文里，之前这样会被静默丢掉整轮工具结果）
+            // 情况1：要求调用工具 → 执行工具，然后把结果写进 messages，继续下一轮问模型
             if (hasToolCalls) {
                 if (hasText) {
                     log.info("🔀 Agent[{}] 第 {} 轮同时返回了正文与工具调用，按工具优先处理（正文长度 {} 字）",
@@ -572,18 +574,15 @@ public class LlmChatClient {
                         callsPerTool, pending, turn.sessionId());
                 List<String> results = toolRound.results();
 
-                // 如果本轮有需前端执行的工具调用，调用循环必须在此刻停住：
-                //  前端还没回喂结果，不能再送下一轮 LLM。
+                // 如果本轮有需前端执行的工具调用，暂停推理等待前端回喂
                 if (!pending.isEmpty()) {
                     List<String> frontendTools = pending.stream().map(PendingToolCall::name).toList();
                     log.info("⏸️ Agent[{}] 本轮包含 {} 个前端工具调用，暂停推理等待前端回喂 (round={}, session={})",
                             agent.getName(), pending.size(), round, turn.sessionId());
                     if (useMemory) {
-                        // 任务还没完，语义记忆状态推到「处理中」，并记下在等哪些工具
                         semanticMemoryService.markProcessing(turn.sessionId(), agent.getName(),
                                 "等待前端执行工具: " + String.join(", ", frontendTools));
                     }
-                    // 构造中间态：下一轮 = round+1
                     LlmResult.PauseState pauseState = new LlmResult.PauseState(
                             config,
                             List.copyOf(messages),
@@ -599,26 +598,22 @@ public class LlmChatClient {
 
                 List<ToolCall> calls = assistantMsg.toolCalls();
                 for (int i = 0; i < calls.size(); i++) {
-                    log.info("🔧 工具 {}({}) => {}\n", calls.get(i).function().name(),
+                    log.info("🔧 工具 {}({}) => {}", calls.get(i).function().name(),
                             calls.get(i).function().arguments(), abbreviate(results.get(i)));
-                    // P0 Harness: 触发 POST_TOOL_USE 执行agen functionCall
-                    if (i < calls.size()) {
-                        HookContext postToolCtx = new HookContext(agent, turn.sessionId(), round);
-                        postToolCtx.setToolCall(calls.get(i));
-                        postToolCtx.setToolOutcome(ToolOutcome.ok(results.get(i)));
-                        hookRegistry.firePostToolUse(postToolCtx);
-                    }
+                    // P0 Harness: 触发 POST_TOOL_USE
+                    HookContext postToolCtx = new HookContext(agent, turn.sessionId(), round);
+                    postToolCtx.setToolCall(calls.get(i));
+                    postToolCtx.setToolOutcome(ToolOutcome.ok(results.get(i)));
+                    hookRegistry.firePostToolUse(postToolCtx);
                     messages.add(new ChatMessage("tool", results.get(i), calls.get(i).id()));
                 }
 
-                // 本轮工具全部是「不可重试」的失败（域名不存在 / 被安全策略拦下 / 参数不合法 / 超次数拦截）：
-                // 继续问模型只会让它换个姿势再试一次（2026-09-16 那次绕了 9 轮），
-                // 所以这里直接掐掉工具循环，强制收尾成一段给用户看的回答。
+                // 本轮工具全部是「不可重试」的失败，强制收尾问模型给最终回答
                 if (toolRound.allTerminal()) {
                     return wrapUpAfterTerminalTools(agent, turn, config, useMemory, lastModel,
                             totalUsage, pending, messages);
                 }
-                // toolsOnly 模式：工具执行完直接返回，不再请求 LLM 做总结
+                // toolsOnly 模式：工具执行完直接返回，不做总结
                 if (toolsOnly) {
                     log.info("🛑 toolsOnly 模式：工具执行完毕，直接返回工具结果，不做最终总结 (session={})", turn.sessionId());
                     StringBuilder toolSummary = new StringBuilder();
@@ -627,6 +622,9 @@ public class LlmChatClient {
                     }
                     return LlmResult.of(toolSummary.toString(), lastModel, totalUsage, pending);
                 }
+                // 工具执行成功，把结果写进 messages，继续下一轮问模型（round++ 由 while 控制）
+                round++;
+                continue;
             }
 
             // 情况2：只有正文 → 终答，写记忆并返回
@@ -646,6 +644,7 @@ public class LlmChatClient {
                         agent.getName(), round, finishReason);
                 messages.add(new ChatMessage("user",
                         "（系统提示）上一条回答正文为空。请直接把要给用户看的中文正文写出来，不要写进思考里。"));
+                round++;
                 continue;
             }
             return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
