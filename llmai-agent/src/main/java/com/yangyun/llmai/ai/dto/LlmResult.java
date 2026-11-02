@@ -27,14 +27,19 @@ public record LlmResult(
         TokenUsage usage,
         List<PendingToolCall> pendingToolCalls,
         PauseState pauseState,
-        String sessionId
+        String sessionId,
+        List<ChatMessage> finalMessages
 ) {
+    public LlmResult withFinalMessages(List<ChatMessage> msgs) {
+        return new LlmResult(text, model, usage, pendingToolCalls, pauseState, sessionId, msgs);
+    }
+
     public static LlmResult of(String text) {
-        return new LlmResult(text, null, TokenUsage.EMPTY, List.of(), null, null);
+        return new LlmResult(text, null, TokenUsage.EMPTY, List.of(), null, null, null);
     }
 
     public static LlmResult of(String text, String model, TokenUsage usage) {
-        return new LlmResult(text, model, usage == null ? TokenUsage.EMPTY : usage, List.of(), null, null);
+        return new LlmResult(text, model, usage == null ? TokenUsage.EMPTY : usage, List.of(), null, null, null);
     }
 
     public static LlmResult of(String text, String model, TokenUsage usage,
@@ -42,11 +47,20 @@ public record LlmResult(
         return new LlmResult(text, model,
                 usage == null ? TokenUsage.EMPTY : usage,
                 pendingToolCalls == null ? List.of() : List.copyOf(pendingToolCalls),
-                null, null);
+                null, null, null);
+    }
+
+    public static LlmResult of(String text, String model, TokenUsage usage,
+                                List<PendingToolCall> pendingToolCalls,
+                                List<ChatMessage> finalMessages) {
+        return new LlmResult(text, model,
+                usage == null ? TokenUsage.EMPTY : usage,
+                pendingToolCalls == null ? List.of() : List.copyOf(pendingToolCalls),
+                null, null, finalMessages);
     }
 
     public LlmResult withSessionId(String sessionId) {
-        return new LlmResult(text, model, usage, pendingToolCalls, pauseState, sessionId);
+        return new LlmResult(text, model, usage, pendingToolCalls, pauseState, sessionId, finalMessages);
     }
 
     public static LlmResult ofPaused(String text, String model, TokenUsage usage,
@@ -55,7 +69,17 @@ public record LlmResult(
         return new LlmResult(text, model,
                 usage == null ? TokenUsage.EMPTY : usage,
                 pendingToolCalls == null ? List.of() : List.copyOf(pendingToolCalls),
-                pauseState, null);
+                pauseState, null, null);
+    }
+
+    public static LlmResult ofPaused(String text, String model, TokenUsage usage,
+                                     List<PendingToolCall> pendingToolCalls,
+                                     PauseState pauseState,
+                                     List<ChatMessage> finalMessages) {
+        return new LlmResult(text, model,
+                usage == null ? TokenUsage.EMPTY : usage,
+                pendingToolCalls == null ? List.of() : List.copyOf(pendingToolCalls),
+                pauseState, null, finalMessages);
     }
 
     public boolean hasPendingToolCalls() {

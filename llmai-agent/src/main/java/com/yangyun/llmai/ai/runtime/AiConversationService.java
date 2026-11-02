@@ -389,7 +389,7 @@ public class AiConversationService {
             return null;
         }
         return new LlmResult(result.text(), ModelNames.mask(result.model()), result.usage(),
-                result.pendingToolCalls(), null, result.sessionId());
+                result.pendingToolCalls(), null, result.sessionId(), result.finalMessages());
     }
 
     private AgentDispatch dispatch(String userQuery, RouteResult route, String memorySessionId, List<ContentPart> attachments) {

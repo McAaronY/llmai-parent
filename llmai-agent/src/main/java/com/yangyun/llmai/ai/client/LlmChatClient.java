@@ -254,7 +254,7 @@ public class LlmChatClient {
             do {
                 result = runToolLoop(agent, turn, config, currentMessages, llmTools, new ArrayList<>(usedTools),
                         TokenUsage.EMPTY, config.model(), 0, useMemory, false);
-                currentMessages = result.pauseState() != null ? result.pauseState().messages() : messages;
+                currentMessages = result.pauseState() != null ? result.pauseState().messages() : result.finalMessages();
 
                 // 检查是否暂停等待前端,
                 if (result.pauseState() != null) {
@@ -593,7 +593,7 @@ public class LlmChatClient {
                             round + 1,
                             turn.userQuery()
                     );
-                    return LlmResult.ofPaused("", lastModel, totalUsage, pending, pauseState);
+                    return LlmResult.ofPaused("", lastModel, totalUsage, pending, pauseState, messages);
                 }
 
                 List<ToolCall> calls = assistantMsg.toolCalls();
@@ -620,7 +620,7 @@ public class LlmChatClient {
                     for (String result : results) {
                         toolSummary.append(result).append("\n");
                     }
-                    return LlmResult.of(toolSummary.toString(), lastModel, totalUsage, pending);
+                    return LlmResult.of(toolSummary.toString(), lastModel, totalUsage, pending, messages);
                 }
                 // 工具执行成功，把结果写进 messages，继续下一轮问模型（round++ 由 while 控制）
                 round++;
@@ -633,7 +633,7 @@ public class LlmChatClient {
                 if (useMemory) {
                     content = saveMemory(agent, turn, config, content);
                 }
-                return LlmResult.of(content, lastModel, totalUsage, pending);
+                return LlmResult.of(content, lastModel, totalUsage, pending, messages);
             }
 
             // 情况3：既无正文也无工具调用。部分供应商会把内容全写进 reasoning_content、正文交空，
@@ -714,7 +714,7 @@ public class LlmChatClient {
             if (useMemory) {
                 content = saveMemory(agent, turn, attempt.config(), content);
             }
-            return LlmResult.of(content, attempt.config().model(), totalUsage, pending);
+            return LlmResult.of(content, attempt.config().model(), totalUsage, pending, messages);
         } catch (Exception e) {
             log.error("❌ Agent[{}] 收尾请求也失败了: {}", agent.getName(), briefError(e), e);
             return degradeToAnswer(agent, turn, config, useMemory, lastModel, totalUsage, pending, messages,
@@ -752,7 +752,7 @@ public class LlmChatClient {
         if (useMemory) {
             saveMemory(agent, turn, config, answer);
         }
-        return LlmResult.of(answer, lastModel, totalUsage, pending);
+        return LlmResult.of(answer, lastModel, totalUsage, pending, messages);
     }
 
     /** 取最后一条 tool 消息的内容（降级时把已有信息回给用户的价值最大的那一段） */
