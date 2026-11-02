@@ -42,6 +42,7 @@ public class IntentRouter {
 
     public static final String DEFAULT_AGENT = "chatAgent";
     private static final String FUNCALL_CONFIG_KEY = "funcallAgent";
+    private static final String ROUTER_CONFIG_KEY = "routerAgent";
 
     /** 函数调用识别级"记忆"专用 key，与业务 agent 的记忆隔离 */
     public static final String FUNCALL_MEMORY_KEY = "__funcall_agent__";
@@ -124,8 +125,9 @@ public class IntentRouter {
             AgentConfigProperties.Router router = props.getRouter();
             // 只给「有哪些 Agent」：名字 + 一句话能力，不塞 RAG 说明/人设规则/模型配置
             // 清单里不放 funcallAgent 自己：避免模型把识别任务当成执行任务
+            // 清单里不放 routerAgent：它是路由功能本身，不是目标执行 Agent，排第一易被当兜底
             String agentList = registry.describeAll(router.getAgentDescMaxChars(),
-                    router.isIncludeKnowledgeBases(), List.of(FUNCALL_CONFIG_KEY), router.isIncludeTools());
+                    router.isIncludeKnowledgeBases(), List.of(FUNCALL_CONFIG_KEY, ROUTER_CONFIG_KEY), router.isIncludeTools());
             String functionBindingTable = buildFunctionBindingTable();
             String systemPrompt = SYSTEM_PROMPT_TEMPLATE
                     .replace("{{AGENT_LIST}}", agentList)
