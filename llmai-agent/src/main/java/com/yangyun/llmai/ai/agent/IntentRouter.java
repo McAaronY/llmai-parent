@@ -324,8 +324,9 @@ public class IntentRouter {
                 }
                 count++;
                 usedByThisAgent++;
+                String intent = inferIntentFromAgentAndTool(agent.getName(), toolHint);
                 sb.append("用户：").append(cut(query, router.getExampleQueryMaxChars())).append('\n')
-                  .append("返回：[{\"intent\":\"agent_route\",\"confidence\":0.95,\"targetAgent\":\"")
+                  .append("返回：[{\"intent\":\"").append(intent).append("\",\"confidence\":0.95,\"targetAgent\":\"")
                   .append(agent.getName()).append("\",\"toolHint\":\"").append(toolHint)
                   .append("\",\"message\":\"\"}]\n");
                 // 不再无条件 break：每个 Agent 可多给几行示例（总数仍受 max-examples 限制）
@@ -401,6 +402,22 @@ public class IntentRouter {
         } catch (Exception e) {
             log.warn("写入路由历史失败: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 根据 Agent 名称和工具提示推断 intent（用于 few-shot 示例）
+     * intent 表示用户想要做的事，不是路由标签
+     */
+    private static String inferIntentFromAgentAndTool(String agentName, String toolHint) {
+        return switch (agentName) {
+            case "chatAgent" -> "chat";
+            case "toolsAgent" -> toolHint.equals("queryWeather") ? "query_weather" : "query_news";
+            case "financeAgent" -> toolHint.equals("generateEcharts") ? "analyze_stock" : "query_finance";
+            case "imageAgent" -> "generate_image";
+            case "blogAgent" -> "write_blog";
+            case "systemAgent" -> "system_operation";
+            default -> agentName.replace("Agent", "").toLowerCase();
+        };
     }
 
     /** 超长按字符数裁短（<=0 不裁），用于控制路由 prompt 体量 */
