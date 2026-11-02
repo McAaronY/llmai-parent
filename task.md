@@ -312,3 +312,37 @@ LlmResult result = chatClient.runWithToolsResult(agent, userQuery, ...);
 LlmResult result = chatClient.runWithToolsResult(agent, effectiveQuery, ...);
 ```
 - Commit: `6aec935`
+
+---
+
+## 2026-11-02 16:32 修复验证：multi_query_route 分类标签回退 + toolsAgent 模型优化生效
+
+### 现象
+16:31 再次发送相同问题（"查一下珠海市和中山的天气..."），routerAgent 返回意图 `multi_query_route`（混合查询分类标签）。
+`resolveEffectiveQuery()` 正确检测为分类标签并回退到原始中文 query，toolsAgent 使用 agnes-2.5-flash 模型在 9.3s 内完成响应。
+
+### 日志关键证据
+```
+WARN  ⚠️ 路由意图 'multi_query_route' 疑似分类标签而非问题，回退到原始用户 query
+DEBUG 🔍 路由意图解析: raw=multi_query_route effective=查一下珠海市和中山的天气...
+[LLM response] code=200 cost=9339ms model=agnes-2.5-flash
+```
+
+### 修复验证结果
+| 指标 | 修复前 | 修复后 |
+|------|--------|--------|
+| 模型 | DeepSeek-V4.1-Flash (radeon-global) | agnes-2.5-flash (apihub.agnes-ai.cn) |
+| LLM 耗时 | SocketTimeoutException (60s+) | 9339ms ✅ |
+| user content | `"agent_route"` / `"multi_query_route"` | 原始中文 query ✅ |
+| 工具调用 | 无（agent不认识标签） | queryWeather + dayNews×3 ✅ |
+| financeAgent K线图 | 未执行 | 正确返回"无工具支持"提示 ✅ |
+
+### 根因总结
+1. **路由意图分类标签 bug**（commit `6aec935`）：`dispatch()` 使用 `route.intent()`（即 `"agent_route"`/`"multi_query_route"`）而非 `effectiveQuery` 调用 `runWithToolsResult`
+2. **toolsAgent 超时**（commit `c5036a3`）：toolsAgent 使用慢速 DeepSeek-V4.1-Flash via radeon-global，改为 agnes-2.5-flash via apihub.agnes-ai.cn
+3. **分类标签检测**（commit `4dc5158`）：`resolveEffectiveQuery()` 使用通用启发式规则检测所有分类标签（含下划线/连字符+全小写+无空格），不限于 `agent_route`
+
+### Commit 记录
+- `4dc5158` fix: 路由意图为分类标签时回退原始 query（通用启发式检测）
+- `6aec935` fix: dispatch() 使用 effectiveQuery 而非原始 intent 调用 runWithToolsResult
+- `c5036a3` fix: toolsAgent 改用快速模型，解决 DeepSeek-V4.1-Flash 偶发超时
