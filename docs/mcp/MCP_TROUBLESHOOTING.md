@@ -496,4 +496,4 @@ curl -i -X GET https://host/mcp --max-redirs 0
 - [MCP_ARCHITECTURE.md](./MCP_ARCHITECTURE.md) —— 架构图与数据流向
 - [MCP_INTEGRATION_GUIDE.md](./MCP_INTEGRATION_GUIDE.md) —— 第三方 MCP 服务对接指南
 - [README_MCP.md](./README_MCP.md) —— 从零部署 + 调优 + 排错
-- [TROUBLESHOOTING_BUILD_ERRORS.md](./TROUBLESHOOTING_BUILD_ERRORS.md) —— 构建错误排查
+- [TROUBLESHOOTING_BUILD_ERRORS.md](../troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md) —— 构建错误排查

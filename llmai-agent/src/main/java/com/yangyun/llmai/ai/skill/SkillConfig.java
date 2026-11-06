@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Configuration;
  * 都在 {@code com.yangyun.llmai.ai.skill} 包下由组件扫描装配，这里只负责 properties。</p>
  *
  * @see SkillProperties
- * @see <a href="file:../../../../../../docs/llmai-skills.md">docs/llmai-skills.md</a>
+ * @see <a href="file:../../../../../../docs/modules/llmai-skills.md">docs/modules/llmai-skills.md</a>
  */
 @Configuration
 @EnableConfigurationProperties(SkillProperties.class)

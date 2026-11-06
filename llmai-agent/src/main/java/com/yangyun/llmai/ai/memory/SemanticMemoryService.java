@@ -11,7 +11,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * 语义记忆服务：把「整场对话的累计语义怎么进 prompt、怎么从回复里取回来并累加、没写就补」这条链路收口。
  *
- * <p>对应 {@code docs/LLM_Memory.md} 的开发需求：</p>
+ * <p>对应 {@code docs/design/LLM_Memory.md} 的开发需求：</p>
  * <ol>
  *   <li>需求1：在原有滑动窗口记忆之外增加语义记忆 —— {@link SemanticMemory}（累计）+ {@link MemoryRecord}</li>
  *   <li>需求2：提问前先判断有没有语义记忆，有就连同需求一起提交 —— {@link #prepareForQuestion}

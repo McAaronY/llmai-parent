@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI 记忆系统入口（滑动窗口历史 + 语义记忆 + 异常记录，见 docs/LLM_Memory.md）。
+ * AI 记忆系统入口（滑动窗口历史 + 语义记忆 + 异常记录，见 docs/design/LLM_Memory.md）。
  *
  * <p>记忆按 {@code (sessionId, agentName)} 存成一条实体记录，所以这里的查询都支持
  * 「按 Agent 查」和「按会话查」两个维度，方便追踪一次多 Agent 协作的完整上下文。</p>

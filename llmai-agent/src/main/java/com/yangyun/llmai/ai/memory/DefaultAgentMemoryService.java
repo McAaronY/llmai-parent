@@ -105,7 +105,7 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         }
         int maxEntries = Math.max(1, props.getMemoryMaxRounds()) * 2;
         String session = sessionOf(sessionId);
-        // 同步写入：滑动窗口历史是下一轮提问的输入，异步写会让下一轮读少一条（见 docs/LLM_Memory.md 需求3）
+        // 同步写入：滑动窗口历史是下一轮提问的输入，异步写会让下一轮读少一条（见 docs/design/LLM_Memory.md 需求3）
         try {
             store.update(session, agentKey, record -> record.appendHistory(role, content, maxEntries));
             log.debug("📝 记忆[{}][{}] 追加 {} 消息：{}", agentKey, session, role, abbreviate(content));
@@ -190,7 +190,7 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         SemanticMemoryBudget budget = semanticProps.budget();
         SemanticMemory semanticCopy = semantic.copy();
 
-        // 同步落库（对应 docs/LLM_Memory.md 需求4）：语义记忆是下一轮提问的输入，
+        // 同步落库（对应 docs/design/LLM_Memory.md 需求4）：语义记忆是下一轮提问的输入，
         // 必须「写完了接口才返回」。试过只让 SYSTEM 兜底同步、模型提炼异步，结果是：
         // 模型当轮回带的提炼版还没落地，下一轮 beginRound 读到旧记录，历史消息与刚存下的
         // 语义对不上（轮次不递增 / 历史缺本轮），所以两种来源统一同步。

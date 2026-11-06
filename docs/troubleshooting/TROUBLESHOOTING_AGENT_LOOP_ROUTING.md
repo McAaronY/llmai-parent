@@ -5,7 +5,7 @@
 > 必须如实记录。
 > **状态（2026-09-18）：F1~F13 已全部落地，`mvn -o test` 全绿（llmai-agent 291、app 70）；
 > F14（HTML 正文抽取）与 response_format 两项待确认。** 框架层的设计调整见
-> [AGENT_RUNTIME_DESIGN.md](./AGENT_RUNTIME_DESIGN.md)。
+> [AGENT_RUNTIME_DESIGN.md](../design/AGENT_RUNTIME_DESIGN.md)。
 
 ## 0. 量级（先看是不是"感觉很慢"）
 
@@ -181,7 +181,7 @@ content-type: text/html; charset=utf-8｜用时 603ms
 |---|---|---|
 | P0 | F1 额度 512→2048 + 启动自检；F2 `content` 空时用 `reasoning_content` 兜底；F5 解析失败拆成独立文案且禁止绕路；F7 重定向不再给 GET 挂 body | 已完成 |
 | P1 | F3 括号平衡抠 JSON + 控制 token 清洗；F10 清单带 `[工具: …]`；F13 默认只执行首条 route；F11 历史只做指代消解；F12 toolHint 校验；F8 超时切 `fallback-models` 重试 + 异常翻译成人话 + `llm.http.*` 超时配置化 | 已完成 |
-| 结构性新增 | `ToolOutcome(content/error/terminate)` + 批内全 terminate 就掐循环并强制收尾（对齐 pi agent-core，见 docs/AGENT_RUNTIME_DESIGN.md） | 已完成 |
+| 结构性新增 | `ToolOutcome(content/error/terminate)` + 批内全 terminate 就掐循环并强制收尾（对齐 pi agent-core，见 docs/design/AGENT_RUNTIME_DESIGN.md） | 已完成 |
 | 待确认 | F9 chatAgent 的 `desc` 与工具对齐（纯配置，需你确认措辞）；F4 `extra-body`→`response_format`；F6 HTML 正文抽取 | 未做 |
 
 > F9 说明：路由误判的根因之一是「清单看不出谁能打开网址」。代码侧已经用 F10（带工具名）补上了，

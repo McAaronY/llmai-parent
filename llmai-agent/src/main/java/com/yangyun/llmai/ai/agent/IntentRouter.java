@@ -21,7 +21,7 @@ import java.util.Map;
  * <ul>
  *   <li>收集系统里已注册的全部 Agent（建造者/配置/HTTP 新建的都在内）</li>
  *   <li>提示词只发「Agent 名 + 一句话能力」清单（外加少量示例与最近几轮路由），
- *       不把人设规则、RAG 说明、系统提示词、模型配置发给路由模型，详见 docs/LLM_PROMPT_TOOL_CACHE_LOG.md</li>
+ *       不把人设规则、RAG 说明、系统提示词、模型配置发给路由模型，详见 docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md</li>
  *   <li>返回目标 Agent 与工具提示，并附带本次消耗的 model / token 用量</li>
  * </ul>
  *

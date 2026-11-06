@@ -17,7 +17,7 @@ import com.yangyun.llmai.annotation.AgentTool;
 /**
  * WeatherTools 回归测试。
  *
- * <p>覆盖三次线上事故（详见 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）：</p>
+ * <p>覆盖三次线上事故（详见 docs/troubleshooting/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）：</p>
  * <ul>
  *   <li>21:58「珠海」：工具只回一句「以下多个城市…哪一个是你需要的呢？」，而唯一入参是拼音，
  *       大模型没有任何能改变结果的参数，同参数重发 6 次；</li>

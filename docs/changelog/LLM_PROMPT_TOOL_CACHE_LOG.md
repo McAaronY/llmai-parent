@@ -58,10 +58,10 @@ llm:
 
 
   skills:
-    max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/llmai-skills.md）
+    max-prompt-chars: 1000      # 第 1 层技能目录提示词上限（详见 docs/modules/llmai-skills.md）
     catalog-desc-max-chars: 120
 
-  http-tool:                    # HTTP functionCall 边界（详见 docs/HTTP_TOOL_AND_BLOG_AGENT.md）
+  http-tool:                    # HTTP functionCall 边界（详见 docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md）
     enabled: true
     max-response-chars: 4000    # 回喂正文上限，必须 <= tool.max-result-chars
     max-response-bytes: 2000000
@@ -236,7 +236,7 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | 说"结果是旧的" | 搜 `♻️ [缓存命中]`；把 `llm.tool-cache.ttl-seconds` 调小或把工具加进 `exclude-tools` |
 | 日志太大 | prod `llm.log.max-payload-chars: 2000`，或临时把 MCP 工具很多的 Agent 降级日志级别 |
 | 技能没被用上 | 搜 `🧰 Agent[...] 注入技能工具`，再看是否被压缩掉了（`技能提示词...已压缩到`） |
-| 一个提问里同一个工具被调了好几次、还没结果 | 搜 `♻️ [缓存命中]` 与 `🚫 ... 重复调用工具`；说明工具返回了歧义但没给消歧参数，见 `docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md` |
+| 一个提问里同一个工具被调了好几次、还没结果 | 搜 `♻️ [缓存命中]` 与 `🚫 ... 重复调用工具`；说明工具返回了歧义但没给消歧参数，见 `docs/troubleshooting/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md` |
 | 天气工具让用户选编号 | 搜 `🌏 天气查询[拼音\|中文]有 N 个...`；清单每行都带 `（seq=N）`，模型应原样转述并带 `seq` 再调一次 |
 | 天气查出来是别的城市 | 搜 `🌏 天气查询[...]锁定地点`；多半是模型没把用户原文写进 `cityCn`，看 `📤 [LLM请求` 里的 `arguments` |
 | 模型漏传 cityCn | 搜 `🌏 天气查询[...]缺 cityCn`；工具会回 `【请补全参数】` 让它照抄用户原文重调一次（见复盘文档 9.1） |
@@ -244,10 +244,10 @@ dev 全量后日志体积会明显上涨（一次带 MCP 工具列表的请求�
 | 模型只说「我先查一下…」就没下文 | 搜 `🔀 ... 同时返回了正文与工具调用`；现在按工具优先执行，不再静默丢弃工具调用 |
 | 工具结果被截断 | 搜 `✂️ 工具结果 N字 超过上限`；需要更多数据就调大 `llm.tool.max-result-chars`（或改工具只返回必要字段） |
 | 用户看到「这次没能查出确定结果」 | 搜 `🛑 ... 走统一降级出口` 与 `❌ 异常记录`；这是唯一的不可收敛出口，原因写在括号里 |
-| HTTP 工具说「访问不通」但手动 curl 正常 | 搜 `🚫 httpGet 被安全策略拦下`：多半是内网/黑名单，见 `llm.http-tool.*`（docs/HTTP_TOOL_AND_BLOG_AGENT.md） |
+| HTTP 工具说「访问不通」但手动 curl 正常 | 搜 `🚫 httpGet 被安全策略拦下`：多半是内网/黑名单，见 `llm.http-tool.*`（docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md） |
 | 写类工具（httpRequest）结果像旧的 | 确认注解上有 `cacheable=false`；日志 `✅ 注册工具: httpRequest (... cache=false)` |
 | Agent 回答不像配置里写的人设 | 搜 `📝 Agent[x] 人设来自配置`；显示「使用默认文案」就是 `system-prompt` 这个 key 没写对 |
-| 写博客/写文章没命中 blogAgent | 搜 `🧭 意图识别没按 JSON 格式回答` 与 `🎯 意图:`；先看 `📥 [LLM响应` 里路由模型是不是把文章自己写了（docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）；调用方明确场景时直接给 `/ai/chat` 传 `agent=blogAgent` |
+| 写博客/写文章没命中 blogAgent | 搜 `🧭 意图识别没按 JSON 格式回答` 与 `🎯 意图:`；先看 `📥 [LLM响应` 里路由模型是不是把文章自己写了（docs/troubleshooting/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）；调用方明确场景时直接给 `/ai/chat` 传 `agent=blogAgent` |
 | 路由模型答题而不是分类 | routerAgent 的 `temperature` 必须 ≤0.1、`max_tokens` 给几百就够；确认 `llm.router.format-retry=true` |
 
 ---

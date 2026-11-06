@@ -5,7 +5,7 @@
 > 的 `src/agent-loop.ts`、`src/types.ts`、README 的 Tools / Event Flow / Error Handling 章节。
 > 相关代码：`ai/tool/ToolOutcome.java`、`ai/tool/ToolFactory.java`、`ai/client/LlmChatClient.java`、
 > `ai/client/ModelText.java`、`ai/agent/IntentRouter.java`、`ai/runtime/AiConversationService.java`。
-> 排障背景见 [TROUBLESHOOTING_AGENT_LOOP_ROUTING.md](./TROUBLESHOOTING_AGENT_LOOP_ROUTING.md)。
+> 排障背景见 [TROUBLESHOOTING_AGENT_LOOP_ROUTING.md](../troubleshooting/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md)。
 
 ## 1. 为什么要参考它
 
@@ -90,7 +90,7 @@ ToolOutcome.terminal(text)  // 失败且明确不该再试（域名不存在、�
 | pi | 我们 | 原因 |
 |---|---|---|
 | 事件流（`tool_execution_start/end`、`message_update`） | 日志 + `pendingToolCalls` | 我们是服务端一次性返回，没有前端事件通道 |
-| `AgentMessage` / `convertToLlm` / `transformContext` | 语义记忆 + 滑动窗口（`docs/LLM_Memory.md`） | 上下文压缩我们已经在记忆层做了 |
+| `AgentMessage` / `convertToLlm` / `transformContext` | 语义记忆 + 滑动窗口（`docs/design/LLM_Memory.md`） | 上下文压缩我们已经在记忆层做了 |
 | `afterToolCall` 任意改写结果 | 只做截断与缓存判定 | 暂不需要业务级后处理钩子，先不加可配置面 |
 | `shouldStopAfterTurn`（每轮前决定是否压缩） | 固定 `max-rounds` + 全部 terminate 时收尾 | 语义记忆已在每轮后累计，不需要额外压缩钩子 |
 | tool 结果多模态分块 `content[]` | 纯文本 | OpenAI 兼容链路里 `tool` 消息我们只放文本 |

@@ -39,7 +39,7 @@ import org.springframework.beans.factory.ObjectProvider;
  * 测试夹具：手工装配整条对象图（不启动 Spring 容器），
  * 供意图识别 / 完整流程测试复用。
  *
- * <p>记忆系统按 {@code docs/LLM_Memory.md} 的结构装配：
+ * <p>记忆系统按 {@code docs/design/LLM_Memory.md} 的结构装配：
  * MemoryStore（实体存储）→ AgentMemoryService（历史/语义/异常）→ SemanticMemoryService（提示词与异步补写）。</p>
  *
  * <p>注意：{@link #semanticProps} 默认把语义记忆关掉，避免既有流程测试里

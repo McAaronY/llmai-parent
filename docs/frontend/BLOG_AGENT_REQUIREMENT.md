@@ -1,7 +1,7 @@
 # 前端开发需求文档：博客写作 Agent（blogAgent）
 
 > 面向前端。后端版本：2026-09-16。
-> 后端配置说明见 [../HTTP_TOOL_AND_BLOG_AGENT.md](../HTTP_TOOL_AND_BLOG_AGENT.md)。
+> 后端配置说明见 [../HTTP_TOOL_AND_BLOG_AGENT.md](../changelog/HTTP_TOOL_AND_BLOG_AGENT.md)。
 > 本次后端**没有新增接口**：博客 Agent 复用现有 `POST /ai/chat` 链路，由意图识别自动选中。
 
 ## 1. 背景与目标
@@ -42,7 +42,7 @@ agent       = 可选，指定执行本次提问的 Agent；博客编辑器这类
 > 为什么必须有这个参数：2026-09-16 事故里，前端把 1.4K 字的写作模板当提问发出，
 > 意图识别模型直接替用户把文章写完（而不是输出路由 JSON），整轮降级到 `chatAgent`，
 > 博客人设全部丢失、还多烧 16.6 秒。场景已经明确就别让模型去猜。
-> 复盘见 [../TROUBLESHOOTING_INTENT_ROUTER_JSON.md](../TROUBLESHOOTING_INTENT_ROUTER_JSON.md)。
+> 复盘见 [../TROUBLESHOOTING_INTENT_ROUTER_JSON.md](../troubleshooting/TROUBLESHOOTING_INTENT_ROUTER_JSON.md)。
 
 博客场景建议的默认提问模板（前端「一键开始」按钮可直接填入，便于路由命中）：
 

@@ -107,7 +107,7 @@
             <optional>true</optional>
         </dependency>
 
-        <!-- ===== 架构文档要求的依赖（docs/devolper.md）===== -->
+        <!-- ===== 架构文档要求的依赖（docs/archive/tech-eval-draft.md）===== -->
         <!-- 实时通信：Spring Boot WebSocket -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

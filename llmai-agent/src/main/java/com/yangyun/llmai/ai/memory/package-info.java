@@ -1,5 +1,5 @@
 /**
- * Agent 记忆系统（滑动窗口 + 语义记忆），实现 {@code docs/LLM_Memory.md}。
+ * Agent 记忆系统（滑动窗口 + 语义记忆），实现 {@code docs/design/LLM_Memory.md}。
  *
  * <h2>两套记忆</h2>
  * <ul>

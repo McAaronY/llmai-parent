@@ -416,7 +416,7 @@ Telegram 专有语义，与当前基于 `ai_chat_session` 的 Web 会话体系**
    （改密会自增 `password_version`，顶掉所有旧 JWT）。
 
 生产部署时建议把初始密码改为从环境变量读取，而不是硬编码在源码中——**这是一个待办项，
-当前版本尚未实现**，部署文档 `docs/DEPLOY.md` 已将其列为上线检查项。
+当前版本尚未实现**，部署文档 `docs/deploy/DEPLOY.md` 已将其列为上线检查项。
 
 ---
 

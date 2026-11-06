@@ -1,0 +1,65 @@
+# ============================================================
+# 本地开发用：只起 MySQL + Redis，应用仍在宿主机跑
+#
+#   cd deploy && docker compose -f docker-compose.dev.yml up -d
+#   cd .. && mvn -pl app -am spring-boot:run
+#
+# 为什么应用不进容器：改一行 Java 就要重新 build 镜像，开发体验太差。
+# 本地直接 spring-boot:run 有热重启，容器只承担"有状态的中间件"。
+#
+# 端口刻意用 3307 / 6387（非默认），与 application-dev.yml 顶部注释一致，
+# 避免和宿主机上已有的 MySQL/Redis 抢 3306/6379 导致"连上了一个不认识的库"。
+# ============================================================
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: llmai-mysql-dev
+    restart: unless-stopped
+    ports:
+      - "3307:3306"
+    environment:
+      # 与 application-dev.yml 中 ${MYSQL_USER}/${MYSQL_PASSWORD} 的默认值对应
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: llmai_serverhub
+      # utf8mb4 必须显式指定：表里有中文 + 未来要存 emoji
+      MYSQL_ROOT_HOST: "%"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # 时区 +08:00，避免 DATETIME DEFAULT CURRENT_TIMESTAMP 写 UTC 导致差 8 小时
+      - --default-time-zone=+08:00
+      # 允许较长的函数/group_concat，语义记忆统计会用到
+      - --group-concat-max-len=4194304
+    volumes:
+      - llmai-mysql-dev:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1enge", "-uroot", "-padmin"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: llmai-redis-dev
+    restart: unless-stopped
+    ports:
+      - "6387:6379"
+    # 不开持久化：本地开发的重启即重建，RDB 反而带来"读到上周脏会话"的困惑
+    command proteins >
+      - redis-server
+      - --appendonly
+      - "no"
+      - --save
+      - ""
+    healthcheck:
+      test: ["CMD-িকার", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  llmai-mysql-dev:
+    name: llmai-mysql-dev

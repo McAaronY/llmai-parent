@@ -55,7 +55,7 @@ llm:
   # 记忆存储：生产用 redis，保证多实例共享同一份语义记忆
   memory-store: ${LLM_MEMORY_STORE:memory}
   memory-ttl-seconds: ${LLM_MEMORY_TTL_SECONDS}
-  # 语义记忆（docs/LLM_Memory.md）：整场对话的累计语义 + 逐轮问答要点 + 异步提炼
+  # 语义记忆（docs/design/LLM_Memory.md）：整场对话的累计语义 + 逐轮问答要点 + 异步提炼
   semantic-memory:
     enabled: ${LLM_SEMANTIC_MEMORY_ENABLED}
     async-enabled: ${LLM_SEMANTIC_MEMORY_ASYNC}
@@ -91,7 +91,7 @@ llm:
     history-rounds: 3
     history-query-max-chars: 40
 
-  # ===== Skills（技能，详见 docs/llmai-skills.md）=====
+  # ===== Skills（技能，详见 docs/modules/llmai-skills.md）=====
   skills:
     enabled: ${LLM_SKILLS_ENABLED}
     # 生产环境把技能目录放在部署包外，改文档只需 reload，不用重新发版

@@ -274,7 +274,7 @@ curl -X POST <url> \
 - Java SDK GitHub：https://github.com/modelcontextprotocol/java-sdk
 - 本项目架构文档：[MCP_ARCHITECTURE.md](./MCP_ARCHITECTURE.md)
 - 本项目 MCP 部署/配置：[README_MCP.md](./README_MCP.md)
-- 故障排查：[TROUBLESHOOTING_BUILD_ERRORS.md](./TROUBLESHOOTING_BUILD_ERRORS.md)
+- 故障排查：[TROUBLESHOOTING_BUILD_ERRORS.md](../troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md)
 
 ---
 

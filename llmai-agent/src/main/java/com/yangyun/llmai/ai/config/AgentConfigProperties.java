@@ -21,7 +21,7 @@ public class AgentConfigProperties {
     private long memoryTtlSeconds = 604800L;
     private List<String> fallbackModels = new ArrayList<>();
 
-    /** LLM HTTP 客户端实现类型：jdk / okhttp（可撤换，见 docs/llmai-agent.md） */
+    /** LLM HTTP 客户端实现类型：jdk / okhttp（可撤换，见 docs/modules/llmai-agent.md） */
     private String httpClientType = "jdk";
 
 

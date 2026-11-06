@@ -92,7 +92,7 @@ llm:
   # 记忆实体在 Redis 里的存活时间（秒），仅 memory-store=redis 时生效（默认 7 天）
   memory-ttl-seconds: 604800
 
-  # ===== 语义记忆（docs/LLM_Memory.md）=====
+  # ===== 语义记忆（docs/design/LLM_Memory.md）=====
   # 语义记忆是「整场对话的累计总结」：每轮只给大模型三条消息
   #   system（人设+技能+协议指令）/ assistant（之前所有轮次的用户与助手语义）/ user（本轮提问）
   # 大模型回带的本轮语义由后端累加进会话记忆，当轮没总结时先按原文兜底、再异步提炼。
@@ -170,7 +170,7 @@ llm:
     probe-timeout-seconds: 5         # 探测超时（秒）
     incremental-parse: true          # 增量解析工具调用（流式时实时检测 tool_calls）
 
-  # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/llmai-skills.md =====
+  # ===== Skills（技能）：官方 Agent Skills 协议，详见 docs/modules/llmai-skills.md =====
   skills:
     enabled: true
     # 文件系统技能目录（绝对或相对进程工作目录）；不存在只告警不报错

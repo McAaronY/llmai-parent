@@ -4,7 +4,7 @@ package com.yangyun.llmai.ai.memory;
 /**
  * 任务状态（语义记忆必填字段）。
  *
- * <p>按 {@code docs/LLM_Memory.md} 的约定，状态只能沿下面这条链路流转：</p>
+ * <p>按 {@code docs/design/LLM_Memory.md} 的约定，状态只能沿下面这条链路流转：</p>
  * <pre>
  *   开始 ──→ 处理中 ──→ 已完成
  *     │        │  ↖        │

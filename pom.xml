@@ -19,7 +19,7 @@
         <!-- JWT：jjwt（llmai-common 的 JwtService 使用） -->
         <jjwt.version>0.12.6</jjwt.version>
 
-        <!-- ===== 架构文档(docs/devolper.md)要求的组件版本 ===== -->
+        <!-- ===== 架构文档(docs/archive/tech-eval-draft.md)要求的组件版本 ===== -->
         <!-- ORM 框架：MyBatis-Plus（Boot 4 专用 starter） -->
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
         <!-- 数据库驱动：MySQL -->
@@ -111,7 +111,7 @@
                 <version>${project.version}</version>
             </dependency>
             <!-- ===== 架构文档要求的三方依赖版本管理 ===== -->
-            <!-- OSHI 官方 BOM（获取系统信息，见 docs/devolper.md） -->
+            <!-- OSHI 官方 BOM（获取系统信息，见 docs/archive/tech-eval-draft.md） -->
             <dependency>
                 <groupId>com.github.oshi</groupId>
                 <artifactId>oshi-parent</artifactId>

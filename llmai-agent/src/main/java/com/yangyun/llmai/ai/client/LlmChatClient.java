@@ -56,7 +56,7 @@ import java.util.concurrent.ThreadPoolExecutor;
  *   <li>每次调用都返回 {@link LlmResult}：text + 命中的 model + 累计 token usage</li>
  * </ul>
  *
- * <p><b>记忆链路（见 docs/LLM_Memory.md）</b>：</p>
+ * <p><b>记忆链路（见 docs/design/LLM_Memory.md）</b>：</p>
  * <ol>
  *   <li>提问前：{@link SemanticMemoryService#prepareForQuestion} 判断是否已有语义记忆，
  *       每轮只提交三条消息：system（人设 + 技能 + 协议指令）、
@@ -1113,7 +1113,7 @@ public class LlmChatClient {
         final ResolvedConfig finalConfig = config;
         final boolean semanticEnabled = semanticMemoryService.isEnabled();
 
-        // 落库分两段（对应 docs/LLM_Memory.md 需求3/需求4）：
+        // 落库分两段（对应 docs/design/LLM_Memory.md 需求3/需求4）：
         //   1) 「本轮记忆」是下一轮提问的输入，必须同步写完再返回。若异步写，下一轮可能读不到：
         //      历史流水缺失 → 语义记忆为空 → 历史消息退化成滑动窗口原话；
         //      兜底语义缺失 → 下一轮没有 assistant 历史消息，多轮上下文直接断掉。

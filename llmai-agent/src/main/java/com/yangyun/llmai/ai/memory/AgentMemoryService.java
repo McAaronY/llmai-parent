@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Agent 记忆服务：滑动窗口历史 + 语义记忆 + 异常记录（见 {@code docs/LLM_Memory.md}）。
+ * Agent 记忆服务：滑动窗口历史 + 语义记忆 + 异常记录（见 {@code docs/design/LLM_Memory.md}）。
  *
  * <p>记忆按 {@code (sessionId, agentName)} 存成一条 {@link MemoryRecord} 实体：</p>
  * <ul>

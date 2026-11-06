@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * 记忆存储实体：一个 {@code (sessionId, agentName)} 一条记录。
  *
- * <p>按 {@code docs/LLM_Memory.md} 的要求，memoryStore 用实体记录三样东西：</p>
+ * <p>按 {@code docs/design/LLM_Memory.md} 的要求，memoryStore 用实体记录三样东西：</p>
  * <ol>
  *   <li>{@link #history} —— Agent 对应的<b>历史记录</b>（原始对话流水，只供接口查询与
  *       语义记忆关闭时的滑动窗口；语义记忆开启时不再直接提交给大模型）</li>

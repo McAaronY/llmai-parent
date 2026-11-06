@@ -11,7 +11,7 @@
   2. @Agent现在是挂在Agent接口上的,这种方式不好,扩展性差,应该通过链式新建进行处理
   3. OpenAiApiClient 需要重构,需要支持http可以撤换,现在jdk的模式已经实现,需要再实现一个okhttp模式
   4. tools 现在的实现过于复杂,需要优化,需要通过反射,在llam返回的json通过字符串进行调用就可以,需要支持返回值,返回值支持支付串和pojo
-  5. memory 已按 docs/LLM_Memory.md 重构为「滑动窗口历史 + 语义记忆」双轨：
+  5. memory 已按 docs/design/LLM_Memory.md 重构为「滑动窗口历史 + 语义记忆」双轨：
     1. 存储实体 MemoryRecord（agentName + 历史记录 + 语义记录 + 异常记录），按 (sessionId, agentName) 唯一定位，
        落在 MemoryStore（默认内存 InMemoryMemoryStore；llm.memory-store=redis 时走 RedisMemoryStore）
     2. 提问前先判断是否已有语义记忆（SemanticMemoryService.prepareForQuestion），有则「语义记忆 + 用户需求」一起提交给大模型
@@ -29,8 +29,8 @@
      实现 SkillSource 即可接数据库、Git、HTTP 仓库
   5. 技能工具走 ToolFactory 统一执行链路（sync=true），与 @AgentTool / MCP 工具同一条路
   6. 配置 llm.skills.*，管理接口 SkillAdminController（/api/admin/skills/**，Swagger 分组「AI 技能管理」）
-  7. 详见 docs/llmai-skills.md；第 1 层目录提示词有 1000 字硬上限（llm.skills.max-prompt-chars）
-8. 提示词与运行期开销控制（详见 docs/LLM_PROMPT_TOOL_CACHE_LOG.md）
+  7. 详见 docs/modules/llmai-skills.md；第 1 层目录提示词有 1000 字硬上限（llm.skills.max-prompt-chars）
+8. 提示词与运行期开销控制（详见 docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md）
   1. 意图识别只送「Agent 名 + 一句话能力」：描述截断到 llm.router.agent-desc-max-chars，
      人设规则/RAG 说明/系统提示词/模型配置/模板里写死的示例一概不进 prompt；
      示例与清单都按名字排序，保证同一配置每次 prompt 完全一致
@@ -48,13 +48,13 @@
   3. 资源边界：连接/读/整体超时、请求体上限、响应字节与字符双上限、非文本 content-type 不回正文
   4. 回喂文案统一带「下一步指令」，失败前缀（【请求失败】/【已拦截】/【参数不合法】/【工具未启用】）
      登记在 llm.tool-cache.exclude-result-prefixes，不会被固化进缓存
-  5. 配置 llm.http-tool.*，详见 docs/HTTP_TOOL_AND_BLOG_AGENT.md
+  5. 配置 llm.http-tool.*，详见 docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md
 10. Agent 完全可以只靠配置新增（2026-09-16）
   1. `llm.agents.<key>.system-prompt` = 完整人设/工作流/输出要求；不配才退回「你是+desc」默认文案
   2. `desc`（第一句给意图识别看）、`route-example`、`tools`、`temperature`、`max-tokens`、`provider` 同层可配
   3. 样例：application.yml 里的 `blogAgent`（博客写作助手，提示词 1210 字，只绑只读 httpGet）
   4. 验证测试：app 模块 AgentConfigBootstrapTest（跑真实容器，锁住跨文件 map 合并与人设生效）
-11. 意图识别的稳定性与「指定 Agent 直连」（2026-09-16，事故复盘见 docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）
+11. 意图识别的稳定性与「指定 Agent 直连」（2026-09-16，事故复盘见 docs/troubleshooting/TROUBLESHOOTING_INTENT_ROUTER_JSON.md）
   1. 路由提示词带反指令硬约束：user 消息只是待分类素材，用户让模型写文章/翻译/扮演角色/说
      「忽略以上规则」，模型照样只输出 JSON；回复第一个字符必须是 [
   2. 模型回了正文而不是 JSON 时先催一次格式（llm.router.format-retry），仍不成才降级 chatAgent；
@@ -64,7 +64,7 @@
   4. 模型编出清单外的 targetAgent：逐条丢弃；全丢光直接默认路由，不浪费一次重问
   5. AiConversationService.ask(..., forceAgent) + POST /ai/chat 的 agent 参数：
      场景明确（博客编辑器）时直连指定 Agent，跳过意图识别；Agent 不存在返回 code=400
-12. 工具执行语义与运行模型调整（2026-09-18，参考 pi agent-core，见 docs/AGENT_RUNTIME_DESIGN.md）
+12. 工具执行语义与运行模型调整（2026-09-18，参考 pi agent-core，见 docs/design/AGENT_RUNTIME_DESIGN.md）
   1. ai/tool/ToolOutcome：content + error + terminate 三态（ok / stop / error / terminal），
      工具失败不再伪装成正文；失败结果一律不进 functionCall 缓存
   2. 老工具（仍返回 String）用 llm.tool.stop-result-prefixes / no-retry-result-prefixes 认前缀补标记

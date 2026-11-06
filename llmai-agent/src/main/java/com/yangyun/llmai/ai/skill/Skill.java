@@ -20,7 +20,7 @@ import java.util.Map;
  *
  * <p>字段与官方 frontmatter 一一对应；{@code metadata} 里额外支持本项目扩展键
  * {@code agents}（绑定到哪些 Agent）与 {@code auto-load}（正文直接注入提示词），
- * 详见 docs/llmai-skills.md。</p>
+ * 详见 docs/modules/llmai-skills.md。</p>
  *
  * @param name         技能名（官方约束：小写字母/数字/连字符，最长 64，且与目录名一致）
  * @param description  技能描述（官方约束：非空、最长 1024，说明"做什么 + 什么时候用"）

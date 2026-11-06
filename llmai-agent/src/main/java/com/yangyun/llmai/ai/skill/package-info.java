@@ -40,6 +40,6 @@
  * <h2>配置</h2>
  * <p>见 {@link com.yangyun.llmai.ai.skill.SkillProperties}（{@code llm.skills.*}），
  * 管理接口在 app 模块的 {@code SkillAdminController}（{@code /api/admin/skills/**}）。
- * 设计与排查文档：{@code docs/llmai-skills.md}。</p>
+ * 设计与排查文档：{@code docs/modules/llmai-skills.md}。</p>
  */
 package com.yangyun.llmai.ai.skill;

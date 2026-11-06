@@ -103,7 +103,7 @@ llm:
 
   # ----- HTTP functionCall（httpGet / httpRequest）边界 -----
   # 代码默认值已是安全侧，这里写出来是为了让运维一眼看到能控什么。
-  # 详情与示例：docs/HTTP_TOOL_AND_BLOG_AGENT.md
+  # 详情与示例：docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md
   http-tool:
     enabled: true
     connect-timeout-seconds: 10

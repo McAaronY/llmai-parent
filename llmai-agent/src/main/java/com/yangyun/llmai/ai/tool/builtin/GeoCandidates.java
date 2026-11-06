@@ -17,7 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  * 输入 {@code xinyi} 甚至会把「新安(江苏，拼音 xinan)」也带进来。以前天气工具只看
  * 「返回条数是不是 1」，于是任何同名/近似名都只退回一句「以下多个城市 …… 哪一个是你需要的呢？」，
  * 而工具唯一的入参 {@code city} 又是拼音 —— 大模型再怎么换说法都还原不出同一串拼音，
- * 只能反复重发同一个调用，形成结构性死循环（见 docs/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）。</p>
+ * 只能反复重发同一个调用，形成结构性死循环（见 docs/troubleshooting/TROUBLESHOOTING_WEATHER_TOOL_LOOP.md）。</p>
  *
  * <p>本类把候选整理成一个<b>有出口、且编号稳定</b>的决策：</p>
  * <ol>

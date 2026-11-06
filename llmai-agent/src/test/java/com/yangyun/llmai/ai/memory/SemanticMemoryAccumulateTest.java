@@ -11,7 +11,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 语义记忆「累计」行为测试（对应 docs/LLM_Memory.md 需求1/需求3/需求4）。
+ * 语义记忆「累计」行为测试（对应 docs/design/LLM_Memory.md 需求1/需求3/需求4）。
  *
  * <p>要验证的核心事实：语义记忆记录的是<b>整场对话</b>，不是一次一次被替换掉的「最后一次总结」——
  * 每一轮问答都会留下一条逐轮要点，累计总结只增不减。</p>

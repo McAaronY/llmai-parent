@@ -16,7 +16,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 端到端验证「大模型每轮只收到三条消息」+「语义记忆累计整场对话」（docs/LLM_Memory.md 需求2/3/4）。
+ * 端到端验证「大模型每轮只收到三条消息」+「语义记忆累计整场对话」（docs/design/LLM_Memory.md 需求2/3/4）。
  *
  * <p>用 StubLlmHttpClient 捕获真实发出的请求体，断言的就是大模型实际收到的消息结构：</p>
  * <ul>

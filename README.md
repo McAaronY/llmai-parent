@@ -34,21 +34,21 @@ llmai-parent/
 | 文档 | 说明 |
 |---|---|
 | [AGENTS.md](./AGENTS.md) | **项目开发规范**（强制阅读）：响应规范、安全配置、Swagger 分组等 |
-| [docs/devolper.md](./docs/devolper.md) | 技术架构与依赖选型 |
-| [docs/llmai-agent.md](./docs/llmai-agent.md) | llmai-agent 模块设计 |
-| [docs/llmai-skills.md](./docs/llmai-skills.md) | Skills（技能）模块：三层渐进式披露与配置 |
-| [docs/LLM_Memory.md](./docs/LLM_Memory.md) | 记忆系统（滑动窗口历史 + 语义记忆）设计 |
-| [docs/LLM_PROMPT_TOOL_CACHE_LOG.md](./docs/LLM_PROMPT_TOOL_CACHE_LOG.md) | 提示词瘦身 / functionCall 缓存 / 日志全量（含配置与排障速查） |
-| [docs/AGENT_RUNTIME_DESIGN.md](./docs/AGENT_RUNTIME_DESIGN.md) | **🆕 Agent 运行模型**：ToolOutcome(错误/不可重试) + 批内终止收尾 + 异常一律给人话（参考 pi agent-core） |
-| [docs/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md](./docs/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md) | **🆕 排障：多轮循环 / JSON 解析失败 / 选错 Agent 的 6 条根因与修复** |
-| [docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md](./docs/TROUBLESHOOTING_INTENT_ROUTER_JSON.md) | **🆕 事故复盘：写博客没命中 blogAgent**（路由模型答题而不是分类 → 降级），含修复与预防清单 |
-| [docs/HTTP_TOOL_AND_BLOG_AGENT.md](./docs/HTTP_TOOL_AND_BLOG_AGENT.md) | **🆕 HTTP functionCall 安全加固** 与 **只靠配置新增 Agent（blogAgent 博客写作助手）** |
+| [docs/archive/tech-eval-draft.md](./docs/archive/tech-eval-draft.md) | 技术架构与依赖选型 |
+| [docs/modules/llmai-agent.md](./docs/modules/llmai-agent.md) | llmai-agent 模块设计 |
+| [docs/modules/llmai-skills.md](./docs/modules/llmai-skills.md) | Skills（技能）模块：三层渐进式披露与配置 |
+| [docs/design/LLM_Memory.md](./docs/design/LLM_Memory.md) | 记忆系统（滑动窗口历史 + 语义记忆）设计 |
+| [docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md](./docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md) | 提示词瘦身 / functionCall 缓存 / 日志全量（含配置与排障速查） |
+| [docs/design/AGENT_RUNTIME_DESIGN.md](./docs/design/AGENT_RUNTIME_DESIGN.md) | **🆕 Agent 运行模型**：ToolOutcome(错误/不可重试) + 批内终止收尾 + 异常一律给人话（参考 pi agent-core） |
+| [docs/troubleshooting/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md](./docs/troubleshooting/TROUBLESHOOTING_AGENT_LOOP_ROUTING.md) | **🆕 排障：多轮循环 / JSON 解析失败 / 选错 Agent 的 6 条根因与修复** |
+| [docs/troubleshooting/TROUBLESHOOTING_INTENT_ROUTER_JSON.md](./docs/troubleshooting/TROUBLESHOOTING_INTENT_ROUTER_JSON.md) | **🆕 事故复盘：写博客没命中 blogAgent**（路由模型答题而不是分类 → 降级），含修复与预防清单 |
+| [docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md](./docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md) | **🆕 HTTP functionCall 安全加固** 与 **只靠配置新增 Agent（blogAgent 博客写作助手）** |
 | [docs/frontend/BLOG_AGENT_REQUIREMENT.md](./docs/frontend/BLOG_AGENT_REQUIREMENT.md) | **🆕 博客写作 Agent 前端开发需求**（渲染、续写、标题/摘要/标签提取） |
-| [docs/llmai-bot.md](./docs/llmai-bot.md) | llmai-bot 模块设计 |
-| [docs/DEPLOY.md](./docs/DEPLOY.md) | 部署指南 |
-| [docs/TROUBLESHOOTING_BUILD_ERRORS.md](./docs/TROUBLESHOOTING_BUILD_ERRORS.md) | 编译错误排查 |
-| [docs/MCP_ARCHITECTURE.md](./docs/MCP_ARCHITECTURE.md) | **🆕 MCP 架构图与数据流向** |
-| [docs/README_MCP.md](./docs/README_MCP.md) | **🆕 MCP 接入指南**（3 分钟上手 + 配置 + 调优 + FAQ）|
+| [docs/modules/llmai-bot.md](./docs/modules/llmai-bot.md) | llmai-bot 模块设计 |
+| [docs/deploy/DEPLOY.md](./docs/deploy/DEPLOY.md) | 部署指南 |
+| [docs/troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md](./docs/troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md) | 编译错误排查 |
+| [docs/mcp/MCP_ARCHITECTURE.md](./docs/mcp/MCP_ARCHITECTURE.md) | **🆕 MCP 架构图与数据流向** |
+| [docs/mcp/README_MCP.md](./docs/mcp/README_MCP.md) | **🆕 MCP 接入指南**（3 分钟上手 + 配置 + 调优 + FAQ）|
 
 ## MCP 接入速览
 
@@ -64,7 +64,7 @@ export FUYAO_API_KEY=<你的 fuyao key>
 mvn -pl app spring-boot:run
 ```
 
-详见 [docs/README_MCP.md](./docs/README_MCP.md)。
+详见 [docs/mcp/README_MCP.md](./docs/mcp/README_MCP.md)。
 
 ## 开发规范
 
