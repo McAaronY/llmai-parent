@@ -189,12 +189,12 @@ public class AsyncChatHistoryService {
     }
 
     static String agentNameOf(AiConversationService.ConversationAnswer answer) {
-        if (answer.intents() != null && !answer.intents().isEmpty()) {
-            return answer.intents().getFirst().targetAgent();
-        }
-        if (answer.calls() != null && !answer.calls().isEmpty()) {
-            return answer.calls().get(answer.calls().size() - 1).targetAgent();
-        }
+//        if (answer.intents() != null && !answer.intents().isEmpty()) {
+//            return answer.intents().getFirst().targetAgent();
+//        }
+//        if (answer.calls() != null && !answer.calls().isEmpty()) {
+//            return answer.calls().get(answer.calls().size() - 1).targetAgent();
+//        }
         return null;
     }
 

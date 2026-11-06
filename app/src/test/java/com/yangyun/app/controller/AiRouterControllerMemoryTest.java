@@ -4,7 +4,7 @@ import com.yangyun.app.module.chat.ChatHistoryService;
 import com.yangyun.app.module.chat.ChatHistoryService.ChatUser;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.agent.IntentRouter;
-import com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap;
+import com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap;
 import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolFactory;

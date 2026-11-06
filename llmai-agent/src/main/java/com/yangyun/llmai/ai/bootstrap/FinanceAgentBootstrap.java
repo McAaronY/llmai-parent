@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.agent.bootstrap;
+package com.yangyun.llmai.ai.bootstrap;
 
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentRegistry;

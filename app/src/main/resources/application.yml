@@ -299,6 +299,12 @@ llm:
     judge-model: ""
     max-auto-continues: 10
     check-interval-rounds: 1
+    # 仅在工具调用后评估 Goal；纯文本终答直接结束（避免简单问候多轮判断）
+    only-on-tool-use: true
+    # 停滞检测：连续 N 轮「回答 + 工具签名」都没变就停止续轮（防模型重复空转把额度烧完）
+    max-no-progress-rounds: 2
+    # Goal Loop 总时间预算（ms）：次数限不住单次超时/重试，再用墙钟兜一层。默认 3 分钟
+    max-auto-continue-millis: 180000
 
 
 # ===== SpringDoc OpenAPI 配置 =====

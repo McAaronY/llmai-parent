@@ -361,12 +361,12 @@ public class ChatHistoryService {
 
     /** 本轮实际处理请求的 Agent 名：优先取意图识别结果，退回最后一条调用明细。 */
     static String agentNameOf(AiConversationService.ConversationAnswer answer) {
-        if (answer.intents() != null && !answer.intents().isEmpty()) {
-            return answer.intents().getFirst().targetAgent();
-        }
-        if (answer.calls() != null && !answer.calls().isEmpty()) {
-            return answer.calls().get(answer.calls().size() - 1).targetAgent();
-        }
+//        if (answer.intents() != null && !answer.intents().isEmpty()) {
+//            return answer.intents().getFirst().targetAgent();
+//        }
+//        if (answer.calls() != null && !answer.calls().isEmpty()) {
+//            return answer.calls().get(answer.calls().size() - 1).targetAgent();
+//        }
         return null;
     }
 

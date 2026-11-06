@@ -224,7 +224,9 @@ public class ToolCallCache {
                 return true;
             }
         }
-        List<String> configured = props.getExcludeTools();
+        // 注意：这里读的是「结果前缀」黑名单（exclude-result-prefixes），
+        // 不是「排除工具」名单（exclude-tools）。两者混用会导致错误结论被缓存。
+        List<String> configured = props.getExcludeResultPrefixes();
         if (configured != null) {
             for (String prefix : configured) {
                 if (prefix != null && !prefix.isBlank() && result.startsWith(prefix.trim())) {

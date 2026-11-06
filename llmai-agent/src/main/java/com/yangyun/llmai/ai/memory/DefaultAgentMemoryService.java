@@ -41,12 +41,44 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
     /** 异步写入执行器：core=4, max=16, queue=200, prefix=async-memory- */
     private final Executor asyncExecutor;
 
+    /**
+     * Spring 注入入口（生产用这个）。
+     *
+     * <p>必须标 {@code @Autowired}：本类有两个构造器（3 参 / 4 参），
+     * Spring 面对重载构造器无法自己选，会退回去找无参构造器，
+     * 找不到就报 {@code No default constructor found} 启动失敗。
+     * 显式标在 3 参构造器上，表示容器只用它，4 参的留给测试。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     public DefaultAgentMemoryService(MemoryStore store, AgentConfigProperties props,
                                      SemanticMemoryProperties semanticProps) {
+        this(store, props, semanticProps, defaultAsyncExecutor());
+    }
+
+    /**
+     * 允许外部指定异步执行器。
+     *
+     * <p>主要给测试用：语义记忆的补写是异步的，而 {@link MemoryRecord#beginRound} 靠
+     * 「当前轮是否已有要点」决定要不要把轮号 +1。如果上一轮的异步写入还没落地就开始下一轮，
+     * 轮号会原地不动、上一轮的要点被当成同一轮覆盖掉。测试里传 {@code Runnable::run} 即同步执行，
+     * 断言才看得到真实的累计结果。</p>
+     *
+     * @param asyncExecutor 执行异步写入的线程池；传同步执行器则退化为单线程同步写
+     */
+    public DefaultAgentMemoryService(MemoryStore store, AgentConfigProperties props,
+                                     SemanticMemoryProperties semanticProps, Executor asyncExecutor) {
         this.store = store;
         this.props = props;
         this.semanticProps = semanticProps;
-        // 内部创建异步执行器（避免依赖 app 模块的 AsyncConfig，防止循环依赖）
+        this.asyncExecutor = asyncExecutor;
+
+        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮 语义记忆累计上限={} 轮 异步执行器={}",
+                store.name(), props.getMemoryMaxRounds(), semanticProps.getMaxTurns(),
+                asyncExecutor == null ? "同步" : "async-memory-");
+    }
+
+    /** 默认异步执行器：与业务线程池隔离，避免记忆补写拖慢主回答 */
+    private static Executor defaultAsyncExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(4);
         executor.setMaxPoolSize(16);
@@ -56,10 +88,7 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(5);
         executor.initialize();
-        this.asyncExecutor = executor;
-
-        log.info("🧠 记忆服务已装配：store={} 滑动窗口={} 轮 语义记忆累计上限={} 轮 异步执行器=async-memory-",
-                store.name(), props.getMemoryMaxRounds(), semanticProps.getMaxTurns());
+        return executor;
     }
 
     // ==================== 历史记录 ====================
@@ -76,14 +105,13 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         }
         int maxEntries = Math.max(1, props.getMemoryMaxRounds()) * 2;
         String session = sessionOf(sessionId);
-        CompletableFuture.runAsync(() -> {
-            try {
-                store.update(session, agentKey, record -> record.appendHistory(role, content, maxEntries));
-                log.debug("📝 记忆[{}][{}] 追加 {} 消息（异步）：{}", agentKey, session, role, abbreviate(content));
-            } catch (Exception e) {
-                log.warn("⚠️ 记忆异步追加失败: session={} agent={} role={}", session, agentKey, role, e);
-            }
-        }, asyncExecutor);
+        // 同步写入：滑动窗口历史是下一轮提问的输入，异步写会让下一轮读少一条（见 docs/LLM_Memory.md 需求3）
+        try {
+            store.update(session, agentKey, record -> record.appendHistory(role, content, maxEntries));
+            log.debug("📝 记忆[{}][{}] 追加 {} 消息：{}", agentKey, session, role, abbreviate(content));
+        } catch (Exception e) {
+            log.warn("⚠️ 记忆追加失败: session={} agent={} role={}", session, agentKey, role, e);
+        }
     }
 
     @Override
@@ -162,27 +190,37 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
         SemanticMemoryBudget budget = semanticProps.budget();
         SemanticMemory semanticCopy = semantic.copy();
 
-        CompletableFuture.runAsync(() -> {
-            try {
-                SemanticMemory[] holder = new SemanticMemory[1];
-                store.update(sessionId, agentName,
-                        record -> {
-                            record.mergeSemantic(semanticCopy, budget);
-                            holder[0] = record.getSemantic();
-                        });
-                SemanticMemory merged = holder[0];
-                log.info("🧩 累计语义记忆(异步): session={} agent={} 状态={} 第{}轮 已累计{}轮要点 事实{}条 版本={} 来源={}",
-                        sessionId, agentName,
-                        merged == null ? semantic.getStatus() : merged.getStatus(),
-                        semantic.getRound(),
-                        merged == null ? 0 : merged.getTurns().size(),
-                        merged == null ? 0 : merged.getFacts().size(),
-                        merged == null ? semantic.getVersion() : merged.getVersion(),
-                        semantic.getSource() == null ? "-" : semantic.getSource().label());
-            } catch (Exception e) {
-                log.warn("⚠️ 语义记忆异步保存失败: session={} agent={}", sessionId, agentName, e);
-            }
-        }, asyncExecutor);
+        // 同步落库（对应 docs/LLM_Memory.md 需求4）：语义记忆是下一轮提问的输入，
+        // 必须「写完了接口才返回」。试过只让 SYSTEM 兜底同步、模型提炼异步，结果是：
+        // 模型当轮回带的提炼版还没落地，下一轮 beginRound 读到旧记录，历史消息与刚存下的
+        // 语义对不上（轮次不递增 / 历史缺本轮），所以两种来源统一同步。
+        // 这里本来就只有本地 / Redis 的一次 update，开销可以忽略；真正耗时的是
+        // summarizeLater 那条额外 LLM 调用，它由调用方丢到异步线程池里跑。
+        writeSemantic(sessionId, agentName, semanticCopy, budget);
+    }
+
+    /** 语义记忆落库：把本版合并进已有记录 */
+    private void writeSemantic(String sessionId, String agentName, SemanticMemory semanticCopy,
+                               SemanticMemoryBudget budget) {
+        try {
+            SemanticMemory[] holder = new SemanticMemory[1];
+            store.update(sessionId, agentName,
+                    record -> {
+                        record.mergeSemantic(semanticCopy, budget);
+                        holder[0] = record.getSemantic();
+                    });
+            SemanticMemory merged = holder[0];
+            log.info("🧩 累计语义记忆: session={} agent={} 状态={} 第{}轮 已累计{}轮要点 事实{}条 版本={} 来源={}",
+                    sessionId, agentName,
+                    merged == null ? semanticCopy.getStatus() : merged.getStatus(),
+                    semanticCopy.getRound(),
+                    merged == null ? 0 : merged.getTurns().size(),
+                    merged == null ? 0 : merged.getFacts().size(),
+                    merged == null ? semanticCopy.getVersion() : merged.getVersion(),
+                    semanticCopy.getSource() == null ? "-" : semanticCopy.getSource().label());
+        } catch (Exception e) {
+            log.warn("⚠️ 语义记忆保存失败: session={} agent={}", sessionId, agentName, e);
+        }
     }
 
     @Override
@@ -206,30 +244,29 @@ public class DefaultAgentMemoryService implements AgentMemoryService {
     @Override
     public void updateSemanticStatus(String sessionId, String agentKey, TaskStatus status, String note) {
         String session = sessionOf(sessionId);
-        CompletableFuture.runAsync(() -> {
-            try {
-                store.update(session, agentKey, record -> {
-                    SemanticMemory semantic = record.getSemantic();
-                    if (semantic == null) {
-                        record.initSemantic(SemanticMemory.startTask(session, agentKey, note));
-                        semantic = record.getSemantic();
+        // 同步写入：任务状态会被下一轮 prompt 读到（“等待前端执行工具”之类的提示），异步会读到旧状态
+        try {
+            store.update(session, agentKey, record -> {
+                SemanticMemory semantic = record.getSemantic();
+                if (semantic == null) {
+                    record.initSemantic(SemanticMemory.startTask(session, agentKey, note));
+                    semantic = record.getSemantic();
+                }
+                semantic.setStatus(status);
+                if (note != null && !note.isBlank()) {
+                    if (status == TaskStatus.EXCEPTION) {
+                        semantic.setError(note);
+                    } else {
+                        // 系统备注只留最新一条，避免多轮累积把 prompt 越写越长
+                        semantic.getNextActions().removeIf(action -> action.startsWith(SYSTEM_NOTE_PREFIX));
+                        semantic.getNextActions().add(SYSTEM_NOTE_PREFIX + note);
                     }
-                    semantic.setStatus(status);
-                    if (note != null && !note.isBlank()) {
-                        if (status == TaskStatus.EXCEPTION) {
-                            semantic.setError(note);
-                        } else {
-                            // 系统备注只留最新一条，避免多轮累积把 prompt 越写越长
-                            semantic.getNextActions().removeIf(action -> action.startsWith(SYSTEM_NOTE_PREFIX));
-                            semantic.getNextActions().add(SYSTEM_NOTE_PREFIX + note);
-                        }
-                    }
-                    semantic.setUpdatedAt(LocalDateTime.now());
-                });
-            } catch (Exception e) {
-                log.warn("⚠️ 语义状态异步更新失败: session={} agent={} status={}", session, agentKey, status, e);
-            }
-        }, asyncExecutor);
+                }
+                semantic.setUpdatedAt(LocalDateTime.now());
+            });
+        } catch (Exception e) {
+            log.warn("⚠️ 语义状态更新失败: session={} agent={} status={}", session, agentKey, status, e);
+        }
     }
 
     // ==================== 异常记录 ====================

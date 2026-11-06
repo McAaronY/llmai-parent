@@ -205,7 +205,7 @@ class ToolExecutorTest {
         // stub: 1) 意图 → chatAgent  2) chatAgent 第1轮要求前端执行
         g.http.script(
                 """
-                [{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -223,11 +223,11 @@ class ToolExecutorTest {
         assertThat(answer.pendingToolCalls().get(0).name()).isEqualTo("fe_copy");
         assertThat(answer.pendingToolCalls().get(0).arguments()).isEqualTo("{\"text\":\"hello\"}");
 
-        // answer 文本包含"前端执行"提示
-        assertThat(answer.answer()).contains("前端执行");
-        // 调用明细：1 意图 + 1 chatAgent
+        // answer 文本说明「有工具需要前端执行、执行完回传」（有 pending 时跳过 chatAgent 汇总）
+        assertThat(answer.answer()).contains("前端");
+        // 调用明细：chatAgent(plan) + chatAgent 执行（含前端工具调用）= 2
         assertThat(answer.calls()).hasSize(2);
-        // LLM 实际只发了 2 次请求（意图 + chatAgent 第1轮），没有把占位再喂回去
+        // LLM 实际只发了 2 次请求：规划 + 子 Agent 第 1 轮（有 pending 时不再调 summarize）
         assertThat(g.http.capturedRequests).hasSize(2);
     }
 }

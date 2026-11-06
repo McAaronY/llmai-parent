@@ -66,7 +66,7 @@ public class FinanceDemoController {
      */
     private Result<AiConversationService.ConversationAnswer> ensureFinanceAgent() {
         return agentRegistry.get(
-                com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap.AGENT_NAME)
+                com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap.AGENT_NAME)
                 .<Result<AiConversationService.ConversationAnswer>>map(a -> null)
                 .orElseGet(() -> Resp.err(503,
                         "financeAgent 未注册：请检查 llm.mcp-servers 配置和 FUYAO_API_KEY 环境变量"));
@@ -145,7 +145,7 @@ public class FinanceDemoController {
     public Result<Map<String, Object>> status() {
         Map<String, Object> data = new LinkedHashMap<>();
         var opt = agentRegistry.get(
-                com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap.AGENT_NAME);
+                com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap.AGENT_NAME);
         if (opt.isEmpty()) {
             data.put("registered", false);
             data.put("hint", "financeAgent 未注册。请检查 FUYAO_API_KEY 环境变量、llm.mcp-servers 配置。");

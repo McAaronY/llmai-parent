@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;

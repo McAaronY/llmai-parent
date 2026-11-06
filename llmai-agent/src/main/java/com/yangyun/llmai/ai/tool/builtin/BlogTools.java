@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import com.yangyun.llmai.annotation.AgentTool;
 import com.yangyun.llmai.ai.tool.ToolOutcome;

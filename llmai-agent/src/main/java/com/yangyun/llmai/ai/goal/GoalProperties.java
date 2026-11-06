@@ -35,6 +35,23 @@ public class GoalProperties {
      */
     private boolean onlyOnToolUse = true;
 
+    /**
+     * 停滞检测：连续多少轮「回答内容 + 已执行工具签名」完全没变化就停止续轮。
+     *
+     * <p>阀值不能只看 {@link #maxAutoContinues}：模型有时会反复产出同样的空回答，
+     * 每轮都消耗一次 LLM 调用，直到把 10 轮额度烧完,用户要干等很久。
+     * 默认 2 表示「第一轮无进展只记下，第二轮还没进展就判死」。</p>
+     */
+    private int maxNoProgressRounds = 2;
+
+    /**
+     * 整个 Goal Loop 的时间预算（毫秒），超过就不再续轮。
+     *
+     * <p>续轮次数限住了 LLM 调用次数，但单次调用可以很慢（超时重试、大上下文），
+     * 光靠次数兜不住用户等待时长，所以再加一道墙。默认 3 分钟。</p>
+     */
+    private long maxAutoContinueMillis = 180_000L;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -73,5 +90,21 @@ public class GoalProperties {
 
     public void setOnlyOnToolUse(boolean onlyOnToolUse) {
         this.onlyOnToolUse = onlyOnToolUse;
+    }
+
+    public int getMaxNoProgressRounds() {
+        return maxNoProgressRounds;
+    }
+
+    public void setMaxNoProgressRounds(int maxNoProgressRounds) {
+        this.maxNoProgressRounds = maxNoProgressRounds;
+    }
+
+    public long getMaxAutoContinueMillis() {
+        return maxAutoContinueMillis;
+    }
+
+    public void setMaxAutoContinueMillis(long maxAutoContinueMillis) {
+        this.maxAutoContinueMillis = maxAutoContinueMillis;
     }
 }

@@ -1,10 +1,11 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.yangyun.llmai.ai.client.ModelNames;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import com.yangyun.llmai.annotation.AgentTool;
 import org.springframework.stereotype.Component;
 

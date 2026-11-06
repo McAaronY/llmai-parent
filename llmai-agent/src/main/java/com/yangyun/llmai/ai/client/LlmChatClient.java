@@ -224,11 +224,28 @@ public class LlmChatClient {
      */
     public LlmResult runWithToolsResult(Agent agent, String userPrompt,
                                        List<ContentPart> attachments, String sessionId) throws Exception {
+        return runWithToolsResult(agent, userPrompt, attachments, sessionId, null);
+    }
+
+    /**
+     * 完整一轮对话，且「历史读谁的」与「记忆写谁的」可以分开。
+     *
+     * <p>并行派发子 Agent 时用这个重载：子 Agent 写自己的子会话（{@code sessionId}），
+     * 但读主会话在本轮开始前的历史快照（{@code contextSessionId}）。
+     * 这样既保留了跨轮指代的上下文（“它的 K 线”里“它”是谁），
+     * 又不会把同轮其它子 Agent 的工具结果当成本轮依据。</p>
+     *
+     * @param contextSessionId 只读取历史时用的 session；null/blank 表示与 {@code sessionId} 相同
+     */
+    public LlmResult runWithToolsResult(Agent agent, String userPrompt,
+                                       List<ContentPart> attachments, String sessionId,
+                                       String contextSessionId) throws Exception {
         String agentKey = agent.getConfigKey();
         ResolvedConfig config = modelRouter.select(agentKey);
         boolean useMemory = agent.isMemoryEnabled() && config.memoryEnabled();
         Turn turn = new Turn(sessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId,
-                userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
+                contextSessionId, userPrompt, attachments == null ? List.of() : attachments,
+                /*firstTurn*/ true);
         // 构建上下文
         List<ChatMessage> messages = buildMessageList(agent, turn, useMemory, config);
 
@@ -248,6 +265,13 @@ public class LlmChatClient {
         try {
             // P2 Goal Loop: 目标驱动自动续轮
             int goalContinueCount = 0;
+            // Fix D：连轮的空转保护
+            // - loopStartMillis：墙钟预算起点（次数限不住单次慢、重试加超时）
+            // - stagnantRounds：连续多少轮「内容 + 工具签名」没变
+            // - loopStartFingerprint：上一轮的进展指纹
+            long loopStartMillis = System.currentTimeMillis();
+            int stagnantRounds = 0;
+            String loopStartFingerprint = null;
             LlmResult result;
             List<ChatMessage> currentMessages = messages;
 
@@ -256,18 +280,57 @@ public class LlmChatClient {
                         TokenUsage.EMPTY, config.model(), 0, useMemory, false);
                 currentMessages = result.pauseState() != null ? result.pauseState().messages() : result.finalMessages();
 
-                // 检查是否暂停等待前端,
+                // 检查是否暂停等待前端：暂停是终态，必须立刻返回，不能进入 Goal Judge 续轮
                 if (result.pauseState() != null) {
                     return result;
                 }
 
-                // Goal Judge 评估：仅在本轮有工具调用时评估（纯文本回答不评估）
-                // 关键修复：runToolLoop 正常返回（无 pauseState）时，最后一轮 LLM 响应必无 toolCalls；
-                // 只有遇到 FRONTEND 工具暂停时才会有 pauseState。
-                // 因此：hasToolCalls = (result.pauseState() != null)
-                boolean hasToolCalls = result.pauseState() != null;
-                boolean shouldRunGoalJudge = goalProperties.isEnabled() && (!goalProperties.isOnlyOnToolUse() || hasToolCalls);
-                if (shouldRunGoalJudge) {
+                // 关键修复：pauseState 非空的分支上面已经 return，走到这里说明本轮是正常终答。
+                // 原来的 `hasToolCalls = result.pauseState() != null` 恒为 false，导致
+                // onlyOnToolUse=true 时 Goal Judge 永远不运行；而 onlyOnToolUse=false 时又会对
+                // 每个正常终答都判一次「未达成」并无限续轮（max-auto-continues=10 → 10 倍 LLM 请求）。
+                // 现在改为依据本轮历史里是否真的出现过工具调用。
+                boolean hasToolCalls = executedToolCountsOf(currentMessages).size() > 0;
+                boolean hasAnswer = result.text() != null && !result.text().isBlank();
+
+                // 已经拿到正文终答 → 不再续轮，直接返回。
+                // Goal Loop 只在「空回答」这种异常情况下兜底，否则就是纯粹的空转。
+                if (hasAnswer || !hasToolCalls) {
+                    log.debug("Agent[{}] 本轮已得到终答(有工具调用={}, 有正文={})，结束 Goal Loop (续轮={})",
+                            agent.getName(), hasToolCalls, hasAnswer, goalContinueCount);
+                    return result;
+                }
+
+                // Fix D：续轮前先确认真的在前进。
+                // 只看「空回答 + 有工具调用」不够：模型可能每轮都重复同一句空话、
+                // 或反复调同一个工具，这种情况轮次在涨但事情没动，属于空转。
+                String fingerprint = GoalJudge.progressFingerprint(result.text(), currentMessages);
+                if (fingerprint.equals(loopStartFingerprint)) {
+                    stagnantRounds++;
+                    log.warn("⚠️ Agent[{}] 第 {} 次续轮无进展（内容与工具签名均未变），累计停滞 {} 轮",
+                            agent.getName(), goalContinueCount + 1, stagnantRounds);
+                    if (stagnantRounds >= goalProperties.getMaxNoProgressRounds()) {
+                        log.warn("🛑 Agent[{}] 连续 {} 轮无进展，停止续轮（max-no-progress-rounds={}）",
+                                agent.getName(), stagnantRounds, goalProperties.getMaxNoProgressRounds());
+                        return result;
+                    }
+                } else {
+                    if (stagnantRounds > 0) {
+                        log.info("✅ Agent[{}] 续轮出现新进展，停滞计数清零", agent.getName());
+                    }
+                    stagnantRounds = 0;
+                    loopStartFingerprint = fingerprint;
+                }
+
+                // Fix D：时间预算。次数兜不住「单次调用很慢」，用户感受到的是墙钟时间
+                long elapsedMillis = System.currentTimeMillis() - loopStartMillis;
+                if (elapsedMillis >= goalProperties.getMaxAutoContinueMillis()) {
+                    log.warn("⏱️ Agent[{}] Goal Loop 已耗时 {}ms，超过预算 {}ms，停止续轮",
+                            agent.getName(), elapsedMillis, goalProperties.getMaxAutoContinueMillis());
+                    return result;
+                }
+
+                if (goalProperties.isEnabled()) {
                     String status = summarizeStatus(currentMessages);
                     GoalJudgement judgement = goalJudge.judge(turn.userQuery(), currentMessages, status, goalContinueCount,
                             agent.getName(), agent.getDescription());
@@ -334,7 +397,7 @@ public class LlmChatClient {
         ResolvedConfig config = modelRouter.select(agentKey);
         boolean useMemory = agent.isMemoryEnabled() && config.memoryEnabled();
         Turn turn = new Turn(sessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : sessionId,
-                userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
+                null, userPrompt, attachments == null ? List.of() : attachments, /*firstTurn*/ true);
 
         List<ChatMessage> messages = buildMessageList(agent, turn, useMemory, config);
 
@@ -403,7 +466,7 @@ public class LlmChatClient {
         List<Map<String, Object>> resumeTools = new ArrayList<>(llmTools);
         skillService.enrichAgentTools(agent.getName(), resumeTools);
         Turn turn = new Turn(memorySessionId == null ? AgentMemoryService.DEFAULT_SESSION_ID : memorySessionId,
-                originalQuery, List.of(), /*firstTurn*/ false);
+                null, originalQuery, List.of(), /*firstTurn*/ false);
         return runToolLoop(agent, turn, config, messages, resumeTools, usedTools,
                 carriedUsage, lastModel, startRound, useMemory, false);
     }
@@ -431,7 +494,7 @@ public class LlmChatClient {
                                           String memorySessionId) throws Exception {
         // 1. 构建规划上下文
         String planningPrompt = buildPlanningPrompt(intent);
-        Turn turn = new Turn(memorySessionId, intent, attachments == null ? List.of() : attachments, true);
+        Turn turn = new Turn(memorySessionId, null, intent, attachments == null ? List.of() : attachments, true);
         ResolvedConfig config = modelRouter.select(planningAgent.getConfigKey());
         boolean useMemory = planningAgent.isMemoryEnabled() && config.memoryEnabled();
         List<ChatMessage> messages = buildMessageList(planningAgent, turn, useMemory, config);
@@ -546,7 +609,7 @@ public class LlmChatClient {
 
             // P0 Harness: 附加 Todo 状态到 user 消息（如果有待办）
             messages = appendTodoContext(messages, turn.sessionId());
-
+             // 发起LLM Tools 工具调用请求
             ChatAttempt attempt = requestWithFallback(agent, config, messages, llmTools, round, false);
             config = attempt.config();
             ChatResponse resp = attempt.response();
@@ -1050,27 +1113,33 @@ public class LlmChatClient {
         final ResolvedConfig finalConfig = config;
         final boolean semanticEnabled = semanticMemoryService.isEnabled();
 
-        // 异步部分：不阻塞主线程，火后即忘
-        CompletableFuture.runAsync(() -> {
-            try {
-                if (isFirstTurn) {
-                    memoryService.append(sessionId, agentName, "user", userQuery);
-                    memoryService.append(sessionId, agentName, "assistant", finalAnswer);
-                }
-                if (!finalApplied.updated() && semanticMemoryService.isEnabled()) {
-                    semanticMemoryService.recordFallbackRound(sessionId, agentName,
-                            userQuery, finalAnswer);
-                    semanticMemoryService.summarizeLater(sessionId, agentName, finalConfig,
-                            userQuery, finalAnswer);
-                } else if (finalApplied.updated()) {
-                    log.info("🧠 记忆已更新: session={} agent={} 历史流水={} 本轮语义=模型当轮回带（已累加）",
-                            sessionId, agentName, isFirstTurn);
-                }
-            } catch (Exception e) {
-                log.warn("⚠️ 异步记忆落库失败（不影响本次对话）: session={} agent={} err={}",
-                        sessionId, agentName, e.toString(), e);
+        // 落库分两段（对应 docs/LLM_Memory.md 需求3/需求4）：
+        //   1) 「本轮记忆」是下一轮提问的输入，必须同步写完再返回。若异步写，下一轮可能读不到：
+        //      历史流水缺失 → 语义记忆为空 → 历史消息退化成滑动窗口原话；
+        //      兜底语义缺失 → 下一轮没有 assistant 历史消息，多轮上下文直接断掉。
+        //   2) 纯提炼的额外 LLM 调用（summarizeLater）只优化措辞，晚到不影响正确性，保持异步。
+        try {
+            if (isFirstTurn) {
+                memoryService.append(sessionId, agentName, "user", userQuery);
+                memoryService.append(sessionId, agentName, "assistant", finalAnswer);
             }
-        }, asyncExecutor);
+
+            if (!finalApplied.updated() && semanticMemoryService.isEnabled()) {
+                // 模型本轮没回带语义记忆：按原文兜底落库（这一步在记忆服务内部同步完成）
+                semanticMemoryService.recordFallbackRound(sessionId, agentName,
+                        userQuery, finalAnswer);
+                // 兜底之后的提炼属于额外优化，异步进行，不阻塞主回答返回
+                CompletableFuture.runAsync(() -> semanticMemoryService.summarizeLater(
+                                sessionId, agentName, finalConfig, userQuery, finalAnswer),
+                        asyncExecutor);
+            } else if (finalApplied.updated()) {
+                log.info("🧠 记忆已更新: session={} agent={} 历史流水={} 本轮语义=模型当轮回带（已累加）",
+                        sessionId, agentName, isFirstTurn);
+            }
+        } catch (Exception e) {
+            log.warn("⚠️ 记忆落库失败（不影响本次对话）: session={} agent={} err={}",
+                    sessionId, agentName, e.toString(), e);
+        }
 
         return answer;
     }
@@ -1117,9 +1186,13 @@ public class LlmChatClient {
         int historyChars = 0;
         if (semanticMode) {
             // 2) 整场对话的累计语义作为一条 assistant 消息；下面再补 3) 本轮提问的 user 消息
-            String history = semanticMemoryService.historyMessage(semantic, turn.sessionId());
+            //
+            // 读历史用 readSessionId()：它是本轮开始前的快照。不能拿 turn.sessionId() 读，
+            // 否则并行派发的第 2、3 个子 Agent 会读到第 1 个刚写进去的工具结果，
+            // 把“别人查到的天气”当成自己要用的数据（这就是修复前的 2217字 → 5278字 膨胀）。
+            String history = semanticMemoryService.historyMessage(semantic, turn.readSessionId());
             // 统一会话、上下文共享：同 session 里其它 Agent 已确认的事实也带上（换助手不丢上下文）
-            String crossAgent = semanticMemoryService.crossAgentContext(turn.sessionId(), agent.getName());
+            String crossAgent = semanticMemoryService.crossAgentContext(turn.readSessionId(), agent.getName());
             String combined;
             if (history != null && !history.isBlank()) {
                 combined = crossAgent == null ? history : history + crossAgent;
@@ -1129,7 +1202,7 @@ public class LlmChatClient {
             if ((combined == null || combined.isBlank())) {
                 // 语义记忆为空（比如应用刚重启、或这是靠 DB 记录续聊的会话）时，
                 // 回退去读持久化到 MySQL 的会话流水，保证历史不被重启冲掉
-                combined = persistentHistoryFallback(turn.sessionId());
+                combined = persistentHistoryFallback(turn.readSessionId());
             }
             if (combined != null && !combined.isBlank()) {
                 messages.add(new ChatMessage("assistant", combined));
@@ -1182,9 +1255,23 @@ public class LlmChatClient {
     }
 
     /** 一次对话轮次的记忆上下文 */
-    private record Turn(String sessionId, String userQuery, List<ContentPart> attachments, boolean firstTurn) {
+    private record Turn(String sessionId, String contextSessionId, String userQuery,
+                        List<ContentPart> attachments, boolean firstTurn) {
         boolean hasAttachments() {
             return attachments != null && !attachments.isEmpty();
+        }
+
+        /**
+         * 读取历史（只读）用哪个 session。
+         *
+         * <p>普通对话里两者相同；并行派发子任务时不同：子 Agent
+         * 写入自己的子会话（{@code sessionId}），但历史取自主会话在本轮开始前
+         * 的快照（{@code contextSessionId}），于是既能理解“它 / 那只股”这类指代，
+         * 又看不到同轮其它子 Agent 的工具产出，不会拿别人的数据当自己的用。</p>
+         */
+        String readSessionId() {
+            return contextSessionId == null || contextSessionId.isBlank()
+                    ? sessionId : contextSessionId;
         }
     }
 

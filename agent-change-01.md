@@ -69,11 +69,30 @@
   "memorySessionId": "user-1-default"
 }
 ```
-2. routerAgent修改如下
-   1. 修改成funcationAgent
-   2. 提示词格式 
-   <br>你是函数调用识别器，只做一件事：分析用户输入，识别需要调用的函数，并路由到对应的执行 
-   <br> {agentList:{blogAgent:{tools:[]},toolsAgent:{tools:[]},finaceAgent:{tools:[]}}
-   <br> tools:[] 这个是一个动态参数，获取方式是 Toolfacory 获取
-   <br> 返回格式：和之前的格式不变
+2. llmai-agent修改如下
+```txt
+   用户提问： 查一下珠海市和中山的天气，已经知乎和微博的热点新闻以及 github和hack，  获取一个宇树科技的这个月的日k线图
+   assistant: [
+   {"intent: "查询一下珠海市和中山的天气"，“target":"toolsAgent","confident":0.95,"toolHint":"查询一下珠海市和中山的天气"},
+   {"intent: "查询知乎和微博以及 github和hack的热点新闻"，“target":"toolsAgent","confident":0.95,"toolHint":"查询知乎和微博以及 github和hack的热点新闻"},
+   {"intent: "查询宇树科技的这个月的日k线图"，“target":"finaceAgent","confident":0.95,"toolHint":"查询宇树科技的这个月的日k线图"},
+   ]
+```
+流程图下如下：
+```mermaid
+   graph TB;
+   A[用户提问]-->A1[LLM]
+   A1-->B1[funCallAgent]
+   B1-->|分发|C1[toolAgent]
+   B1-->|分发|D1[financeAgent]
+   B1-->|分发|E1[chatAgent]
+   D1-->|结合|E1[chatAgent]
+   C1-->|结合|E1[chatAgent]
+   C1-->|执行|F1[funtionCall]
+   D1-->|执行|F1
+   E1-->E2[输出给用户]
    
+```
+   
+3. 问题
+  1. 任务拆分的过细 "知乎和微博的热点新闻以及 github和hack" 这个问题拆分车工 4 次toolsAgent 请求合理，本来只需要一次及可以的，增加LLM的请求压力

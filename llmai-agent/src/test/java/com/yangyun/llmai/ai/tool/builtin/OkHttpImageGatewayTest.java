@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

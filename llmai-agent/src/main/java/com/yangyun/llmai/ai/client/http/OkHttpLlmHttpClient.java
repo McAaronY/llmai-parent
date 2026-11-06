@@ -90,8 +90,7 @@ public class OkHttpLlmHttpClient implements LlmHttpClient {
                         response.code(), cost,respBody);
                 throw new RuntimeException("LLM request failed code:" + response.code() + " body:" + respBody);
             }
-            log.info("[LLM response] code=200 cost={}ms body={}",
-                    cost, respBody);
+            log.info("[LLM response] code=200 cost={}ms body=\n{}", cost, respBody);
             return objectMapper.readValue(respBody, responseType);
         }
     }

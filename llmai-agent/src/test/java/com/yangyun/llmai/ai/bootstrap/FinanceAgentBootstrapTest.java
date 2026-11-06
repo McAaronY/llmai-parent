@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.agent.bootstrap;
+package com.yangyun.llmai.ai.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.agent.Agent;

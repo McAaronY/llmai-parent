@@ -1,10 +1,11 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yangyun.llmai.annotation.AgentTool;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;

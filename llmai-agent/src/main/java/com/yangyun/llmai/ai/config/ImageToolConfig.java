@@ -1,8 +1,8 @@
 package com.yangyun.llmai.ai.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yangyun.llmai.ai.tool.ImageGateway;
-import com.yangyun.llmai.ai.tool.OkHttpImageGateway;
+import com.yangyun.llmai.ai.tool.builtin.ImageGateway;
+import com.yangyun.llmai.ai.tool.builtin.OkHttpImageGateway;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

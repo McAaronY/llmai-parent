@@ -55,7 +55,7 @@ class ConversationSessionResumeTest {
         // stub: 1) 意图 → chatAgent  2) chatAgent 第1轮要求前端执行
         graph.http.script(
                 """
-                [{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -93,7 +93,7 @@ class ConversationSessionResumeTest {
         // stub 总共 3 段: 1) 意图  2) chatAgent 第1轮要前端  3) 回喂后的最终回答
         graph.http.script(
                 """
-                [{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -140,7 +140,7 @@ class ConversationSessionResumeTest {
         // stub: 1) 意图  2) 第1轮要 fe_copy  3) 回喂后第2轮要 fe_localStorage  4) 回喂后第3轮给最终回答
         graph.http.script(
                 """
-                [{"intent":"ops","confidence":0.9,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"ops","confidence":0.9,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -211,7 +211,7 @@ class ConversationSessionResumeTest {
     void discardSessionRemovesFromStore() {
         graph.http.script(
                 """
-                [{"intent":"copy","confidence":0.9,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"copy","confidence":0.9,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",

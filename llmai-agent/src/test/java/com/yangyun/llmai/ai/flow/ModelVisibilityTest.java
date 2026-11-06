@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>三件事各管一段，缺一不可：</p>
  * <ol>
- *   <li>HTTP 响应里的 {@code model} / 调用明细 / 意图列表 —— 全部换成「YYL 模型」；</li>
+ *   <li>HTTP 响应里的 {@code model} / 调用明细 / subAgent 列表 —— 全部换成「YYL 模型」；</li>
  *   <li>响应里不能带内部中间态（{@code pauseState} 里含 apiKey / baseUrl / 完整内部消息）；</li>
  *   <li>提示词里写死身份约束，避免模型自己在正文里报出真名（前两条只管字段）。</li>
  * </ol>
@@ -60,7 +60,7 @@ class ModelVisibilityTest {
     }
 
     @Test
-    @DisplayName("普通问答：model / 调用明细 / 意图列表都只出现「YYL 模型」")
+    @DisplayName("普通问答：model / 调用明细 / subAgent 都只出现「YYL 模型」")
     void plainAnswerMasksModelEverywhere() throws Exception {
         scriptIntentThenAnswer();
 
@@ -72,8 +72,12 @@ class ModelVisibilityTest {
         assertThat(answer.calls()).isNotEmpty();
         assertThat(answer.calls()).allSatisfy(call ->
                 assertThat(call.result().model()).isIn(null, ModelNames.PUBLIC_MODEL));
-        assertThat(answer.intents()).allSatisfy(route ->
-                assertThat(route.model()).isIn(null, ModelNames.PUBLIC_MODEL));
+        // subAgent 里的 calls 也要脱敏
+        for (var sub : answer.subAgent()) {
+            for (var call : sub.calls()) {
+                assertThat(call.result().model()).isIn(null, ModelNames.PUBLIC_MODEL);
+            }
+        }
 
         // 整体 JSON（等价于 HTTP 响应体）里不能出现任何真实模型名
         String json = new ObjectMapper().writeValueAsString(answer);
@@ -90,9 +94,10 @@ class ModelVisibilityTest {
                 List.of("chatAgent"), false, ToolExecutor.FRONTEND, args -> "should-never-run");
         graph.registry.registerOrReplace(Agent.builder("chatAgent")
                 .description("通用对话助手").systemPrompt("你是助手").tool("fe_copy").build());
+        // 新流程：chatAgent(plan) -> chatAgent(执行并暂停)
         graph.http.script(
                 """
-                [{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"复制文本","targetAgent":"chatAgent","toolHint":"fe_copy","confidence":0.95}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -126,9 +131,10 @@ class ModelVisibilityTest {
                 List.of("chatAgent"), false, ToolExecutor.FRONTEND, args -> "should-never-run");
         graph.registry.registerOrReplace(Agent.builder("chatAgent")
                 .description("通用对话助手").systemPrompt("你是助手").tool("fe_copy").build());
+        // 新流程：chatAgent(plan) -> chatAgent(执行并暂停) -> resume -> chatAgent(继续并汇总)
         graph.http.script(
                 """
-                [{"intent":"copy","confidence":0.95,"targetAgent":"chatAgent","toolHint":"fe_copy","message":""}]
+                {"direct":null,"plan":[{"intent":"复制文本","targetAgent":"chatAgent","toolHint":"fe_copy","confidence":0.95}]}
                 """,
                 """
                 {"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
@@ -136,6 +142,7 @@ class ModelVisibilityTest {
                   "function":{"name":"fe_copy","arguments":"{\\"text\\":\\"hello\\"}"}}]}}],
                  "usage":{"prompt_tokens":30,"completion_tokens":5,"total_tokens":35}}
                 """,
+                // resume 调用 continueToolLoop，继续工具循环
                 """
                 {"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
                   "content":"已经帮你复制好了。"}}],
@@ -160,7 +167,7 @@ class ModelVisibilityTest {
 
         graph.conversationService.ask("北京今天天气怎么样");
 
-        // 最后一次请求 = chatAgent 的请求（第一次是意图识别）
+        // 最后一次请求 = chatAgent(summarize) 的请求
         JsonNode body = graph.http.lastRequest();
         String system = "";
         for (JsonNode message : body.get("messages")) {
@@ -184,14 +191,10 @@ class ModelVisibilityTest {
     // ==================== 辅助 ====================
 
     private void scriptIntentThenAnswer() {
+        // 新流程：chatAgent(plan) 直接返回 direct
         graph.http.script(
                 """
-                [{"intent":"weather","confidence":0.9,"targetAgent":"chatAgent","toolHint":"none","message":""}]
-                """,
-                """
-                {"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
-                  "content":"北京今天晴。"}}],
-                 "usage":{"prompt_tokens":30,"completion_tokens":8,"total_tokens":38}}
+                {"direct":"北京今天晴。","plan":[]}
                 """);
     }
 }

@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;

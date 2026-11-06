@@ -160,6 +160,8 @@ llm:
     max-auto-continues: 10           # 最大自动续轮次数
     check-interval-rounds: 1         # 检查间隔（轮数）
     only-on-tool-use: true           # 仅在工具调用后评估 Goal（纯文本回答不评估，避免简单问候多轮判断）
+    max-no-progress-rounds: 2        # 停滞检测：连续 N 轮「回答 + 工具签名」都没变就停止续轮
+    max-auto-continue-millis: 180000 # Goal Loop 总时间预算（ms），次数限不住慢调用时用墙钟兜底
 
   # ===== 流式响应配置 =====
   stream:

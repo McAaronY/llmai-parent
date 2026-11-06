@@ -1,10 +1,11 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;

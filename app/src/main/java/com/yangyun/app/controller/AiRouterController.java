@@ -63,7 +63,7 @@ public class AiRouterController {
     private final AgentRegistry agentRegistry;
     private final ToolFactory toolFactory;
     private final com.yangyun.llmai.ai.agent.IntentRouter intentRouter;
-    private final com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
+    private final com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
     private final PathGuard pathGuard;
     private final TextDetector textDetector;
     private final ChatHistoryService chatHistoryService;
@@ -75,7 +75,7 @@ public class AiRouterController {
     public AiRouterController(AiConversationService conversationService,
             AgentRegistry agentRegistry, ToolFactory toolFactory,
             com.yangyun.llmai.ai.agent.IntentRouter intentRouter,
-            com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap financeAgentBootstrap,
+            com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap financeAgentBootstrap,
             PathGuard pathGuard, TextDetector textDetector, ChatHistoryService chatHistoryService) {
         this.conversationService = conversationService;
         this.agentRegistry = agentRegistry;
@@ -386,7 +386,7 @@ public class AiRouterController {
             return Resp.err(503, "financeAgent 重建失败：未发现 fuyao MCP server 工具");
         }
         var agent = agentRegistry
-                .require(com.yangyun.llmai.ai.agent.bootstrap.FinanceAgentBootstrap.AGENT_NAME);
+                .require(com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap.AGENT_NAME);
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("name", agent.getName());
         data.put("toolCount", agent.getTools().size());

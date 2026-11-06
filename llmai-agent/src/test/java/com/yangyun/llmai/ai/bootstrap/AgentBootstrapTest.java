@@ -1,8 +1,9 @@
-package com.yangyun.llmai.ai.config;
+package com.yangyun.llmai.ai.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.tool.AgentToolAnnotationProcessor;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import org.junit.jupiter.api.BeforeEach;

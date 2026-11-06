@@ -292,6 +292,11 @@ class SemanticMemoryConversationTest {
     }
 
     private void awaitNoPendingSummary() throws InterruptedException {
+        // 不能只看 pendingSummaryTasks()==0：summarizeLater 提交到线程池与 inFlight.add(key)
+        // 之间有一个微小的空窗期，此时队列为空、inFlight 也为空，立即返回会漏掉尚未真正
+        // 开始的那一次补写（表现为断言拿到兜底版本 SYSTEM 而不是提炼版本 MODEL_ASYNC）。
+        // 所以先让出一次调度，让已提交的任务拿到线程，再等它真正跑完。
+        Thread.sleep(50);
         for (int i = 0; i < 200; i++) {
             if (graph.semanticMemory.pendingSummaryTasks() == 0) {
                 return;

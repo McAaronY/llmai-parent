@@ -31,8 +31,9 @@ class SemanticMemoryAccumulateTest {
         props = new SemanticMemoryProperties();
         props.setEnabled(true);
         codec = new SemanticMemoryCodec(new ObjectMapper(), props);
+        // 同步执行：断言紧接着写操作读回，异步执行器会让上一轮要点还没落地就进下一轮
         memory = new DefaultAgentMemoryService(new InMemoryMemoryStore(),
-                new com.yangyun.llmai.ai.config.AgentConfigProperties(), props);
+                new com.yangyun.llmai.ai.config.AgentConfigProperties(), props, Runnable::run);
     }
 
     /** 模拟「第 round 轮大模型回带语义记忆」 */

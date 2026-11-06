@@ -44,8 +44,12 @@ public class GoalJudge {
                                String agentName, String agentDesc) {
         LlmChatClient chatClient = chatClientProvider.getIfAvailable();
         if (chatClient == null) {
-            log.warn("⚠️ GoalJudge: LlmChatClient 不可用，默认继续");
-            return GoalJudgement.continueWith("判断器不可用，默认继续", "继续执行");
+            // Fix C（fail-closed）：判断器不可用时不能默认续轮。
+            // “默认继续” 等于在本轮已经答完的基础上再发一次 LLM 请求，但没有任何标准
+            // 能判定它确实没答完——最坏情况下每轮都续，直到烧完 maxAutoContinues，
+            // 白白消耗 10 次调用且让用户多等。不知道就停下，把成本交还给用户。
+            log.warn("⚠️ GoalJudge: LlmChatClient 不可用，停止续轮（fail-closed）");
+            return GoalJudgement.stop("判断器不可用，不再自动续轮");
         }
 
         if (continueCount >= properties.getMaxAutoContinues()) {
@@ -63,9 +67,53 @@ public class GoalJudge {
 
             return parseJudgement(response);
         } catch (Exception e) {
-            log.error("❌ GoalJudge 判断失败", e);
-            return GoalJudgement.continueWith("判断器异常，默认继续: " + e.getMessage(), "继续执行");
+            // Fix C（fail-closed）：判断器异常不能变成“无脑续轮”的催化剂。
+            // 旧实现 return continueWith(...) 的后果：模型或网络一挂，每轮都“默认继续”，
+            // 徒加调用次数，用户端无法感知。异常时停止，把已有回答交给用户。
+            log.error("❌ GoalJudge 判断失败，停止续轮（fail-closed）", e);
+            return GoalJudgement.stop("判断器异常，停止自动续轮: " + e.getMessage());
         }
+    }
+
+    /**
+     * 本轮的「进展指纹」：回答正文 + 已执行工具签名。
+     *
+     * <p>用来判停滞（Fix D）。只要指纹变了，就说明模型真的在做新事情，
+     * 即使目标还没达成也允许继续；指纹没变说明它只是在原地重复。
+     */
+    public static String progressFingerprint(String answer, java.util.List<ChatMessage> history) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(answer == null ? "" : answer.strip());
+        if (history != null) {
+            for (ChatMessage msg : history) {
+                sb.append('\u0001').append(msg.role()).append(':').append(contentOf(msg.content()));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String contentOf(Object content) {
+        if (content == null) {
+            return "";
+        }
+        if (content instanceof String s) {
+            return s;
+        }
+        if (content instanceof List<?> list) {
+            StringBuilder sb = new StringBuilder();
+            for (Object part : list) {
+                if (part instanceof java.util.Map<?, ?> map) {
+                    String type = String.valueOf(map.get("type"));
+                    if ("text".equals(type)) {
+                        sb.append(map.get("content"));
+                    } else if ("tool_result".equals(type)) {
+                        sb.append("[工具结果]").append(map.get("content"));
+                    }
+                }
+            }
+            return sb.toString().trim();
+        }
+        return content.toString();
     }
 
     private String buildJudgePrompt(String originalGoal, List<ChatMessage> history,
@@ -120,7 +168,7 @@ public class GoalJudge {
             com.fasterxml.jackson.databind.JsonNode node =
                     new com.fasterxml.jackson.databind.ObjectMapper().readTree(cleaned);
 
-            boolean shouldContinue = node.path("shouldContinue").asBoolean(true);
+            boolean shouldContinue = node.path("shouldContinue").asBoolean(false);
             String reason = node.path("reason").asText("未提供理由");
             String nextActionHint = node.path("nextActionHint").asText("");
             boolean goalAchieved = node.path("goalAchieved").asBoolean(false);
@@ -131,8 +179,10 @@ public class GoalJudge {
             return new GoalJudgement(shouldContinue, reason, nextActionHint, goalAchieved, goalImpossible);
 
         } catch (Exception e) {
-            log.warn("⚠️ GoalJudge 解析响应失败，默认继续: {}", e.getMessage());
-            return GoalJudgement.continueWith("解析失败，默认继续", "继续执行");
+            // Fix C：解析失败也不续轮（模型回了非法 JSON 说明它没在认真判断，
+            // 不能把这种输出当成“还有事没做”的依据），旧实现默认继续。
+            log.warn("⚠️ GoalJudge 解析响应失败，停止续轮（fail-closed）: {}", e.getMessage());
+            return GoalJudgement.stop("判断器响应解析失败，不再自动续轮");
         }
     }
 

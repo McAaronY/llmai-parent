@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.tool;
+package com.yangyun.llmai.ai.tool.builtin;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import com.yangyun.llmai.annotation.AgentTool;
 import jakarta.annotation.PreDestroy;
 import okhttp3.FormBody;

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.fixture.TestGraph;
-import com.yangyun.llmai.ai.tool.GeoCandidates;
+import com.yangyun.llmai.ai.tool.builtin.GeoCandidates;
 
 /**
  * 工具调用循环的「重复调用拦截」流程测试。

@@ -1,4 +1,4 @@
-package com.yangyun.llmai.ai.config;
+package com.yangyun.llmai.ai.bootstrap;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentBuilder;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
+import com.yangyun.llmai.ai.config.AgentConfigProperties;
+import com.yangyun.llmai.ai.config.ModelProviderProperties;
+import com.yangyun.llmai.ai.config.ModelProviderRegistry;
 import com.yangyun.llmai.ai.memory.SemanticMemoryProperties;
 import com.yangyun.llmai.ai.tool.AgentToolAnnotationProcessor;
 import com.yangyun.llmai.ai.tool.ToolDefinition;

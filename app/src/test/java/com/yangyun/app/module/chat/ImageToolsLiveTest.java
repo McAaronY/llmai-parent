@@ -1,7 +1,7 @@
 package com.yangyun.app.module.chat;
 
 import com.yangyun.llmai.ai.config.ImageToolProperties;
-import com.yangyun.llmai.ai.tool.ImageTools;
+import com.yangyun.llmai.ai.tool.builtin.ImageTools;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
