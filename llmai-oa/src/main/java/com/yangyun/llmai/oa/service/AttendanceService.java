@@ -1,19 +1,20 @@
 package com.yangyun.llmai.oa.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.oa.AttendanceEntity;
 import com.yangyun.llmai.common.db.mapper.oa.AttendanceMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.oa.dto.AttendanceDtos;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Calendar;
 import java.util.Date;
-import java.util.List;
 
 /** 考勤记录业务服务。 */
 @Slf4j
@@ -21,10 +22,26 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AttendanceService {
 
+    /** 上班时间（时）。迟到判定基准。 */
+    private static final int WORK_START_HOUR = 9;
+
+    /** 下班时间（时）。早退判定基准。 */
+    private static final int WORK_END_HOUR = 18;
+
+    private static final int NOT_LATE = 0;
+    private static final int LATE = 1;
+    private static final int NOT_EARLY_LEAVE = 0;
+    private static final int EARLY_LEAVE = 1;
+    private static final int NOT_ABSENT = 0;
+    private static final int ABSENT = 1;
+
     private final AttendanceMapper attendanceMapper;
 
     /**
      * 创建考勤记录。
+     *
+     * <p>日期统一归零到当天 00:00:00，保证「一人一天一条」的等值匹配可用；
+     * 迟到/早退/缺勤由服务端依据打卡时间计算，忽略请求体中的同名伪造字段。</p>
      *
      * @return 新建考勤记录 ID
      */
@@ -32,29 +49,26 @@ public class AttendanceService {
     public Long createAttendance(AttendanceDtos.CreateAttendanceRequest req) {
         AttendanceEntity attendance = new AttendanceEntity();
         attendance.setUserId(req.getUserId());
-        attendance.setDate(new Date());
+        attendance.setDate(req.getDate() == null ? today() : truncateToDay(req.getDate()));
         attendance.setClockInTime(req.getClockInTime());
         attendance.setClockOutTime(req.getClockOutTime());
         attendance.setClockInLocation(req.getClockInLocation());
         attendance.setClockOutLocation(req.getClockOutLocation());
-        
-        // 计算迟到、早退、旷工状态
-        attendance.setIsLate(calculateIsLate(req.getClockInTime()));
-        attendance.setLateMinutes(calculateLateMinutes(req.getClockInTime()));
-        attendance.setIsEarlyLeave(calculateIsEarlyLeave(req.getClockOutTime()));
-        attendance.setEarlyLeaveMinutes(calculateEarlyLeaveMinutes(req.getClockOutTime()));
-        attendance.setIsAbsent(calculateIsAbsent(req.getClockInTime(), req.getClockOutTime()));
-        
+        applyAttendanceStatus(attendance, req.getClockInTime(), req.getClockOutTime());
         attendance.setRemark(req.getRemark());
         attendance.setCreatedAt(new Date());
         attendance.setUpdatedAt(new Date());
         attendanceMapper.insert(attendance);
-        log.info("[OA Attendance] 创建考勤记录 id={}", attendance.getId());
+        log.info("[OA Attendance] 创建考勤记录 id={}, userId={}, date={}",
+                attendance.getId(), attendance.getUserId(), attendance.getDate());
         return attendance.getId();
     }
 
     /**
      * 更新考勤记录。
+     *
+     * <p>请求体显式给出迟到/早退/缺勤字段时以管理员修正值为准；
+     * 否则打卡时间一有变化就按新时间重算，避免判定与打卡时间脱节。</p>
      */
     @Transactional
     public void updateAttendance(Long id, AttendanceDtos.UpdateAttendanceRequest req) {
@@ -63,11 +77,14 @@ public class AttendanceService {
             throw BusinessException.notFound("考勤记录不存在");
         }
 
+        boolean clockChanged = false;
         if (req.getClockInTime() != null) {
             attendance.setClockInTime(req.getClockInTime());
+            clockChanged = true;
         }
         if (req.getClockOutTime() != null) {
             attendance.setClockOutTime(req.getClockOutTime());
+            clockChanged = true;
         }
         if (req.getClockInLocation() != null) {
             attendance.setClockInLocation(req.getClockInLocation());
@@ -93,9 +110,24 @@ public class AttendanceService {
         if (req.getRemark() != null) {
             attendance.setRemark(req.getRemark());
         }
+
+        // 仅改了打卡时间且没显式给判定结果时，重算迟到/早退/缺勤
+        if (clockChanged && !hasExplicitStatus(req)) {
+            applyAttendanceStatus(attendance, attendance.getClockInTime(), attendance.getClockOutTime());
+        }
+
         attendance.setUpdatedAt(new Date());
         attendanceMapper.updateById(attendance);
         log.info("[OA Attendance] 更新考勤记录 id={}", id);
+    }
+
+    /** 请求体是否显式携带了任一判定字段。 */
+    private boolean hasExplicitStatus(AttendanceDtos.UpdateAttendanceRequest req) {
+        return req.getIsLate() != null
+                || req.getLateMinutes() != null
+                || req.getIsEarlyLeave() != null
+                || req.getEarlyLeaveMinutes() != null
+                || req.getIsAbsent() != null;
     }
 
     /**
@@ -125,39 +157,39 @@ public class AttendanceService {
     /**
      * 分页查询考勤记录列表（可过滤）。
      */
-    public AttendanceDtos.PageResult<AttendanceDtos.AttendanceResponse> listAttendances(
+    public PageResult<AttendanceDtos.AttendanceResponse> listAttendances(
             int page, int pageSize,
             Long userId,
             Date dateFrom,
             Date dateTo) {
-        
-        int p = Math.max(page, 1);
-        int s = Math.min(Math.max(pageSize, 1), 100);
-        
+
         LambdaQueryWrapper<AttendanceEntity> wrapper = new LambdaQueryWrapper<>();
         if (userId != null) {
             wrapper.eq(AttendanceEntity::getUserId, userId);
         }
         if (dateFrom != null) {
-            wrapper.ge(AttendanceEntity::getDate, dateFrom);
+            wrapper.ge(AttendanceEntity::getDate, truncateToDay(dateFrom));
         }
         if (dateTo != null) {
-            wrapper.le(AttendanceEntity::getDate, dateTo);
+            wrapper.le(AttendanceEntity::getDate, truncateToDay(dateTo));
         }
         wrapper.orderByDesc(AttendanceEntity::getDate);
-        
-        Page<AttendanceEntity> pageResult = attendanceMapper.selectPage(new Page<>(p, s), wrapper);
-        
-        AttendanceDtos.PageResult<AttendanceDtos.AttendanceResponse> response = new AttendanceDtos.PageResult<>();
-        response.setRecords(pageResult.getRecords().stream()
-                .map(this::toResponse)
-                .toList());
-        response.setTotal(pageResult.getTotal());
-        response.setCurrent(pageResult.getCurrent());
-        response.setSize(pageResult.getSize());
-        response.setPages(pageResult.getPages());
-        
-        return response;
+
+        Page<AttendanceEntity> pageResult = attendanceMapper.selectPage(
+                new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)), wrapper);
+
+        return PageQuery.toPageResult(pageResult, this::toResponse);
+    }
+
+    /**
+     * 获取指定员工某一天的考勤记录，不存在返回 {@code null}。
+     *
+     * <p>「今日考勤」等场景由本方法统一按日期零点查询，避免调用方各自
+     * 拼接零点导致查不到记录。</p>
+     */
+    public AttendanceDtos.AttendanceResponse getAttendanceByUserAndDate(Long userId, Date date) {
+        AttendanceEntity attendance = findEntityByUserAndDate(userId, date);
+        return attendance == null ? null : toResponse(attendance);
     }
 
     /**
@@ -184,132 +216,161 @@ public class AttendanceService {
     }
 
     // ============================================================
-    //  辅助方法：计算考勤状态
+    //  辅助方法：打卡状态计算
     // ============================================================
 
-    private Integer calculateIsLate(Date clockInTime) {
-        if (clockInTime == null) {
-            return 0;
-        }
-        // 简化逻辑：假设上班时间为09:00
-        // 实际应用中应从配置或用户班表中读取
-        return clockInTime.getHours() > 9 || (clockInTime.getHours() == 9 && clockInTime.getMinutes() > 0) ? 1 : 0;
-    }
+    /** 按打卡时间填写迟到/早退/缺勤相关字段。 */
+    private void applyAttendanceStatus(AttendanceEntity attendance, Date clockInTime, Date clockOutTime) {
+        int lateMinutes = calculateLateMinutes(clockInTime);
+        attendance.setIsLate(lateMinutes > 0 ? LATE : NOT_LATE);
+        attendance.setLateMinutes(lateMinutes);
 
-    private Integer calculateLateMinutes(Date clockInTime) {
-        if (clockInTime == null) {
-            return 0;
-        }
-        // 简化逻辑：假设上班时间为09:00
-        int hourDiff = clockInTime.getHours() - 9;
-        int minuteDiff = clockInTime.getMinutes();
-        if (hourDiff < 0) {
-            return 0;
-        }
-        return hourDiff * 60 + minuteDiff;
-    }
+        int earlyLeaveMinutes = calculateEarlyLeaveMinutes(clockOutTime);
+        attendance.setIsEarlyLeave(earlyLeaveMinutes > 0 ? EARLY_LEAVE : NOT_EARLY_LEAVE);
+        attendance.setEarlyLeaveMinutes(earlyLeaveMinutes);
 
-    private Integer calculateIsEarlyLeave(Date clockOutTime) {
-        if (clockOutTime == null) {
-            return 0;
-        }
-        // 简化逻辑：假设下班时间为18:00
-        return clockOutTime.getHours() < 18 || (clockOutTime.getHours() == 18 && clockOutTime.getMinutes() < 0) ? 1 : 0;
-    }
-
-    private Integer calculateEarlyLeaveMinutes(Date clockOutTime) {
-        if (clockOutTime == null) {
-            return 0;
-        }
-        // 简化逻辑：假设下班时间为18:00
-        int hourDiff = 18 - clockOutTime.getHours();
-        int minuteDiff = 0 - clockOutTime.getMinutes();
-        if (hourDiff < 0 && minuteDiff <= 0) {
-            return 0;
-        }
-        return Math.max(0, hourDiff * 60 + minuteDiff);
-    }
-
-    private Integer calculateIsAbsent(Date clockInTime, Date clockOutTime) {
-        // 简化逻辑：如果两次打卡都没有记录，则视为旷工
-        return (clockInTime == null && clockOutTime == null) ? 1 : 0;
+        attendance.setIsAbsent(calculateIsAbsent(clockInTime, clockOutTime));
     }
 
     /**
-     * 今日签到（上班打卡）。
+     * 以 {@code day} 当天 00:00:00 的零点时间作为查询键。
+     */
+    private AttendanceEntity findEntityByUserAndDate(Long userId, Date day) {
+        LambdaQueryWrapper<AttendanceEntity> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(AttendanceEntity::getUserId, userId);
+        wrapper.eq(AttendanceEntity::getDate, truncateToDay(day));
+        return attendanceMapper.selectOne(wrapper);
+    }
+
+    /** 取当天零点，秒与毫秒清零。 */
+    private static Date truncateToDay(Date time) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(time);
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        return calendar.getTime();
+    }
+
+    /** 今天的零点时间。 */
+    private static Date today() {
+        return truncateToDay(new Date());
+    }
+
+    /** 迟到分钟数：{@code 0} 表示未迟到。 */
+    private int calculateLateMinutes(Date clockInTime) {
+        if (clockInTime == null) {
+            return 0;
+        }
+        return minutesAfter(clockInTime, WORK_START_HOUR);
+    }
+
+    /** 早退分钟数：{@code 0} 表示未早退。 */
+    private int calculateEarlyLeaveMinutes(Date clockOutTime) {
+        if (clockOutTime == null) {
+            return 0;
+        }
+        return minutesBefore(clockOutTime, WORK_END_HOUR);
+    }
+
+    /** 某时间点晚于基准整点的分钟数，早于或等于基准返回 0。 */
+    private static int minutesAfter(Date time, int benchmarkHour) {
+        int hour = hourOf(time);
+        int minute = minuteOf(time);
+        if (hour > benchmarkHour) {
+            return (hour - benchmarkHour) * 60 + minute;
+        }
+        if (hour == benchmarkHour) {
+            return minute;
+        }
+        return 0;
+    }
+
+    /** 某时间点早于基准整点的分钟数，晚于或等于基准返回 0。 */
+    private static int minutesBefore(Date time, int benchmarkHour) {
+        int hour = hourOf(time);
+        int minute = minuteOf(time);
+        if (hour < benchmarkHour) {
+            return (benchmarkHour - hour) * 60 - minute;
+        }
+        return 0;
+    }
+
+    private static int hourOf(Date time) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(time);
+        return calendar.get(Calendar.HOUR_OF_DAY);
+    }
+
+    private static int minuteOf(Date time) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(time);
+        return calendar.get(Calendar.MINUTE);
+    }
+
+    /**
+     * 缺勤判定：上班与下班两次打卡**都**没有，才算缺勤。
+     *
+     * <p>原实现把该规则放在 createAttendance 里，而 clockIn/clockOut
+     * 必然至少写入一个时间，故缺勤恒为 0。现在改为可被「过期补录」等场景显式复用。</p>
+     */
+    private Integer calculateIsAbsent(Date clockInTime, Date clockOutTime) {
+        return (clockInTime == null && clockOutTime == null) ? ABSENT : NOT_ABSENT;
+    }
+
+    /**
+     * 今日签到（上班打卡）。已存在今日记录则覆盖签到时间。
      */
     @Transactional
     public Long clockIn(Long userId, String location) {
-        Date today = new Date();
-        // 设置为今日日期，时间清零
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        cal.setTime(today);
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
-        cal.set(java.util.Calendar.MINUTE, 0);
-        cal.set(java.util.Calendar.SECOND, 0);
-        cal.set(java.util.Calendar.MILLISECOND, 0);
-        Date todayDate = cal.getTime();
-
-        // 查询今日是否已有考勤记录
-        LambdaQueryWrapper<AttendanceEntity> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(AttendanceEntity::getUserId, userId);
-        wrapper.eq(AttendanceEntity::getDate, todayDate);
-        AttendanceEntity existing = attendanceMapper.selectOne(wrapper);
-        
-        if (existing == null) {
-            // 创建新记录
-            AttendanceDtos.CreateAttendanceRequest req = new AttendanceDtos.CreateAttendanceRequest();
-            req.setUserId(userId);
-            req.setDate(todayDate);
-            req.setClockInTime(new Date());
-            req.setClockInLocation(location);
-            return createAttendance(req);
-        } else {
-            // 更新打卡时间
-            AttendanceDtos.UpdateAttendanceRequest req = new AttendanceDtos.UpdateAttendanceRequest();
-            req.setClockInTime(new Date());
-            req.setClockInLocation(location);
-            updateAttendance(existing.getId(), req);
-            return existing.getId();
-        }
+        return clock(userId, location, true);
     }
 
     /**
-     * 今日签退（下班打卡）。
+     * 今日签退（下班打卡）。已存在今日记录则覆盖签退时间。
      */
     @Transactional
     public Long clockOut(Long userId, String location) {
-        Date today = new Date();
-        // 设置为今日日期，时间清零
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        cal.setTime(today);
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
-        cal.set(java.util.Calendar.MINUTE, 0);
-        cal.set(java.util.Calendar.SECOND, 0);
-        cal.set(java.util.Calendar.MILLISECOND, 0);
-        Date todayDate = cal.getTime();
+        return clock(userId, location, false);
+    }
 
-        // 查询今日是否已有考勤记录
-        LambdaQueryWrapper<AttendanceEntity> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(AttendanceEntity::getUserId, userId);
-        wrapper.eq(AttendanceEntity::getDate, todayDate);
-        AttendanceEntity existing = attendanceMapper.selectOne(wrapper);
-        
+    /**
+     * 打卡统一入口。
+     *
+     * @param isClockIn {@code true} 上班打卡，{@code false} 下班打卡
+     */
+    private Long clock(Long userId, String location, boolean isClockIn) {
+        if (userId == null) {
+            throw BusinessException.badRequest("打卡必须指定员工");
+        }
+
+        Date now = new Date();
+        AttendanceEntity existing = findEntityByUserAndDate(userId, now);
+
         if (existing == null) {
-            // 创建新记录（只有下班打卡）
             AttendanceDtos.CreateAttendanceRequest req = new AttendanceDtos.CreateAttendanceRequest();
             req.setUserId(userId);
-            req.setDate(todayDate);
-            req.setClockOutTime(new Date());
-            req.setClockOutLocation(location);
+            req.setDate(today());
+            if (isClockIn) {
+                req.setClockInTime(now);
+                req.setClockInLocation(location);
+            } else {
+                req.setClockOutTime(now);
+                req.setClockOutLocation(location);
+            }
             return createAttendance(req);
-        } else {
-            // 更新下班打卡时间
-            AttendanceDtos.UpdateAttendanceRequest req = new AttendanceDtos.UpdateAttendanceRequest();
-            req.setClockOutTime(new Date());
-            req.setClockOutLocation(location);
-            updateAttendance(existing.getId(), req);
-            return existing.getId();
         }
+
+        AttendanceDtos.UpdateAttendanceRequest req = new AttendanceDtos.UpdateAttendanceRequest();
+        if (isClockIn) {
+            req.setClockInTime(now);
+            req.setClockInLocation(location);
+        } else {
+            req.setClockOutTime(now);
+            req.setClockOutLocation(location);
+        }
+        updateAttendance(existing.getId(), req);
+        return existing.getId();
     }
 }

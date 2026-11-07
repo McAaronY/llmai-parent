@@ -2,6 +2,8 @@ package com.yangyun.llmai.oa.dto;
 
 import lombok.Data;
 
+import java.util.Date;
+
 /** 公告数据传输对象。 */
 public class AnnouncementDtos {
 
@@ -12,8 +14,8 @@ public class AnnouncementDtos {
         private String type; // normal, important, urgent
         private Long publisherId;
         private Integer isTop; // 0 or 1
-        private java.util.Date startTime;
-        private java.util.Date endTime;
+        private Date startTime;
+        private Date endTime;
     }
 
     @Data
@@ -22,8 +24,8 @@ public class AnnouncementDtos {
         private String content;
         private String type;
         private Integer isTop;
-        private java.util.Date startTime;
-        private java.util.Date endTime;
+        private Date startTime;
+        private Date endTime;
     }
 
     @Data
@@ -34,39 +36,10 @@ public class AnnouncementDtos {
         private String type;
         private Long publisherId;
         private Integer isTop;
-        private java.util.Date startTime;
-        private java.util.Date endTime;
+        private Date startTime;
+        private Date endTime;
         private Integer viewCount;
-        private java.util.Date createdAt;
-        private java.util.Date updatedAt;
-    }
-
-    @Data
-    public static class PageResult<T> {
-        private java.util.List<T> records;
-        private long total;
-        private long current;
-        private long size;
-        private long pages;
-
-        public java.util.List<T> getRecords() {
-            return records;
-        }
-
-        public long getTotal() {
-            return total;
-        }
-
-        public long getCurrent() {
-            return current;
-        }
-
-        public long getSize() {
-            return size;
-        }
-
-        public long getPages() {
-            return pages;
-        }
+        private Date createdAt;
+        private Date updatedAt;
     }
 }

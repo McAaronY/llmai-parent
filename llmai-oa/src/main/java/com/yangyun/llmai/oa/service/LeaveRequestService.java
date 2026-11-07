@@ -1,11 +1,12 @@
 package com.yangyun.llmai.oa.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.oa.LeaveRequestEntity;
 import com.yangyun.llmai.common.db.mapper.oa.LeaveRequestMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.oa.dto.LeaveRequestDtos;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,13 +14,30 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
-import java.util.List;
+import java.util.Set;
 
 /** 请假申请业务服务。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class LeaveRequestService {
+
+    /** 待审批。 */
+    private static final String STATUS_PENDING = "pending";
+    /** 已批准。 */
+    private static final String STATUS_APPROVED = "approved";
+    /** 已拒绝。 */
+    private static final String STATUS_REJECTED = "rejected";
+    /** 已撤销。 */
+    private static final String STATUS_CANCELLED = "cancelled";
+
+    /** 合法状态集合，拦截拼写错误导致的脏数据。 */
+    private static final Set<String> VALID_STATUSES =
+            Set.of(STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED, STATUS_CANCELLED);
+
+    /** 已结束审批的终态：不允许再次批准/拒绝。 */
+    private static final Set<String> FINAL_STATUSES =
+            Set.of(STATUS_APPROVED, STATUS_REJECTED, STATUS_CANCELLED);
 
     private final LeaveRequestMapper leaveRequestMapper;
 
@@ -37,7 +55,7 @@ public class LeaveRequestService {
         leaveRequest.setEndTime(req.getEndTime());
         leaveRequest.setDays(req.getDays());
         leaveRequest.setReason(req.getReason());
-        leaveRequest.setStatus("pending"); // 默认待审批
+        leaveRequest.setStatus(STATUS_PENDING); // 默认待审批
         leaveRequest.setCreatedAt(new Date());
         leaveRequest.setUpdatedAt(new Date());
         leaveRequestMapper.insert(leaveRequest);
@@ -71,8 +89,17 @@ public class LeaveRequestService {
             leaveRequest.setReason(req.getReason());
         }
         if (req.getStatus() != null) {
-            leaveRequest.setStatus(req.getStatus());
-            if ("approved".equalsIgnoreCase(req.getStatus()) || "rejected".equalsIgnoreCase(req.getStatus())) {
+            String targetStatus = req.getStatus().toLowerCase();
+            if (!VALID_STATUSES.contains(targetStatus)) {
+                throw BusinessException.badRequest("非法请假状态：" + req.getStatus());
+            }
+            String currentStatus = leaveRequest.getStatus() == null
+                    ? null : leaveRequest.getStatus().toLowerCase();
+            if (FINAL_STATUSES.contains(currentStatus) && !targetStatus.equals(currentStatus)) {
+                throw BusinessException.badRequest("请假申请已结束，状态不可再变更");
+            }
+            leaveRequest.setStatus(targetStatus);
+            if (STATUS_APPROVED.equals(targetStatus) || STATUS_REJECTED.equals(targetStatus)) {
                 leaveRequest.setApproveTime(new Date());
             }
         }
@@ -111,15 +138,12 @@ public class LeaveRequestService {
     /**
      * 分页查询请假申请列表（可过滤）。
      */
-    public LeaveRequestDtos.PageResult<LeaveRequestDtos.LeaveRequestResponse> listLeaveRequests(
+    public PageResult<LeaveRequestDtos.LeaveRequestResponse> listLeaveRequests(
             int page, int pageSize,
             Long applicantId,
             String status,
             Date startTimeFrom,
             Date startTimeTo) {
-        
-        int p = Math.max(page, 1);
-        int s = Math.min(Math.max(pageSize, 1), 100);
         
         LambdaQueryWrapper<LeaveRequestEntity> wrapper = new LambdaQueryWrapper<>();
         if (applicantId != null) {
@@ -136,18 +160,10 @@ public class LeaveRequestService {
         }
         wrapper.orderByDesc(LeaveRequestEntity::getCreatedAt);
         
-        Page<LeaveRequestEntity> pageResult = leaveRequestMapper.selectPage(new Page<>(p, s), wrapper);
-        
-        LeaveRequestDtos.PageResult<LeaveRequestDtos.LeaveRequestResponse> response = new LeaveRequestDtos.PageResult<>();
-        response.setRecords(pageResult.getRecords().stream()
-                .map(this::toResponse)
-                .toList());
-        response.setTotal(pageResult.getTotal());
-        response.setCurrent(pageResult.getCurrent());
-        response.setSize(pageResult.getSize());
-        response.setPages(pageResult.getPages());
-        
-        return response;
+        Page<LeaveRequestEntity> pageResult = leaveRequestMapper.selectPage(
+                new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)), wrapper);
+
+        return PageQuery.toPageResult(pageResult, this::toResponse);
     }
 
     /**
@@ -180,10 +196,10 @@ public class LeaveRequestService {
         if (leaveRequest == null) {
             throw BusinessException.notFound("请假申请不存在");
         }
-        if (!"pending".equals(leaveRequest.getStatus())) {
+        if (!STATUS_PENDING.equals(leaveRequest.getStatus())) {
             throw BusinessException.badRequest("只能批准待审批的请假申请");
         }
-        leaveRequest.setStatus("approved");
+        leaveRequest.setStatus(STATUS_APPROVED);
         leaveRequest.setApproverId(approverId);
         leaveRequest.setApproveTime(new Date());
         leaveRequest.setApprovalComment(comment);
@@ -201,10 +217,10 @@ public class LeaveRequestService {
         if (leaveRequest == null) {
             throw BusinessException.notFound("请假申请不存在");
         }
-        if (!"pending".equals(leaveRequest.getStatus())) {
+        if (!STATUS_PENDING.equals(leaveRequest.getStatus())) {
             throw BusinessException.badRequest("只能拒绝待审批的请假申请");
         }
-        leaveRequest.setStatus("rejected");
+        leaveRequest.setStatus(STATUS_REJECTED);
         leaveRequest.setApproverId(approverId);
         leaveRequest.setApproveTime(new Date());
         leaveRequest.setApprovalComment(comment);

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.yangyun.app.security.SecurityUtils;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.oa.dto.AnnouncementDtos;
@@ -73,7 +74,7 @@ public class AnnouncementController {
 
     @GetMapping
     @Operation(summary = "查询公告列表")
-    public Result<AnnouncementDtos.PageResult<AnnouncementDtos.AnnouncementResponse>> list(
+    public Result<PageResult<AnnouncementDtos.AnnouncementResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) String type,

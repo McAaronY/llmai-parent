@@ -7,9 +7,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.oa.AnnouncementEntity;
 import com.yangyun.llmai.common.db.mapper.oa.AnnouncementMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.oa.dto.AnnouncementDtos;
 
 import lombok.RequiredArgsConstructor;
@@ -107,15 +109,12 @@ public class AnnouncementService {
     /**
      * 分页查询公告列表（可过滤）。
      */
-    public AnnouncementDtos.PageResult<AnnouncementDtos.AnnouncementResponse> listAnnouncements(
+    public PageResult<AnnouncementDtos.AnnouncementResponse> listAnnouncements(
             int page, int pageSize,
             String type,
             Integer isTop,
             Date startTimeFrom,
             Date startTimeTo) {
-
-        int p = Math.max(page, 1);
-        int s = Math.min(Math.max(pageSize, 1), 100); // 最大100条/页
 
         LambdaQueryWrapper<AnnouncementEntity> wrapper = new LambdaQueryWrapper<>();
         if (type != null) {
@@ -132,18 +131,10 @@ public class AnnouncementService {
         }
         wrapper.orderByDesc(AnnouncementEntity::getCreatedAt);
 
-        Page<AnnouncementEntity> pageResult = announcementMapper.selectPage(new Page<>(p, s), wrapper);
+        Page<AnnouncementEntity> pageResult = announcementMapper.selectPage(
+                new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)), wrapper);
 
-        AnnouncementDtos.PageResult<AnnouncementDtos.AnnouncementResponse> response = new AnnouncementDtos.PageResult<>();
-        response.setRecords(pageResult.getRecords().stream()
-                .map(this::toResponse)
-                .toList());
-        response.setTotal(pageResult.getTotal());
-        response.setCurrent(pageResult.getCurrent());
-        response.setSize(pageResult.getSize());
-        response.setPages(pageResult.getPages());
-
-        return response;
+        return PageQuery.toPageResult(pageResult, this::toResponse);
     }
 
     /**

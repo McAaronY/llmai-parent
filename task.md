@@ -279,3 +279,56 @@ Started AppApplication in 81.798 seconds (process running for 82.162)
   日常调试建议固定用 `-pl app -am`（`-am` = also make dependencies）。
 - **怀疑"代码没生效"时，先验本地仓库里的 jar**：
   `unzip -l ~/.m2/repository/.../x.jar | grep 你刚改的类`。
+
+---
+
+## 2026-01-30 OA 模块整理（A / B / C）
+
+**状态：待测试（A、B、C 已完成，C 中 MES 侧未改动，待用户确认是否要一并收敛）**
+
+### 需求
+1. A：整理 OA 相关功能模块，输出正式文档
+2. B：修复汇总中列出的缺陷（日期丢参、旷工判定失效、状态机可绕过、硬编码规则等）
+3. C：收敛公共能力，去掉三份重复的 PageResult、分页归一化、零点归零
+
+### 完成内容（相关文件）
+#### A 文档
+- 新增 `docs/modules/llmai-oa.md`：模块结构、为何 Controller/Entity 分散、三个子模块接口清单、请假状态机、数据表、测试、已知约束
+- `docs/README.md` 索引登记该文档（modules 3 份 → 4 份）
+- `docs/frontend/OA_MES_Flowable_API_Requirement.md` 同步 OA 部分（分页返回类型、`/today` 语义、请假状态约定）
+
+#### B 缺陷修复（`llmai-oa`）
+- `AttendanceService.createAttendance`：原先丢弃 `req.getDate()` 直接写当前时间，改为未传取今天零点、传入则归零到当天
+- 日期归零逻辑从 3 处重复（Service 2 处 + Controller 1 处）收敛到 `truncateToDay`/`today` 私有方法
+- 上下班时间由魔法字面量 9 / 18 提取为 `WORK_START_HOUR` / `WORK_END_HOUR`，判定值改为命名常量
+- 废弃 API `Date.getHours()/getMinutes()` 换成 `Calendar` 取值
+- 修复 `calculateIsEarlyLeave` 中 `getMinutes() < 0` 恒假死条件
+- 迟到/早退/缺勤改为由打卡时间统一计算（`applyAttendanceStatus`），不再零散拼装
+- `updateAttendance` 仅在修改打卡时间且未显式给判定结果时重算，避免覆盖管理员修正
+- `clockIn`/`clockOut` 的重复分支合并为 `clock(...)` 统一入口，并按 `(userId, 日期零点)` 查询，修正原先「按当前时刻等值匹配查不到记录」的问题
+- `LeaveRequestService`：状态字面量提取为常量 + `VALID_STATUSES`/`FINAL_STATUSES`，非法状态与终态回退均抛 400
+- `AnnouncementService.increaseViewCount`：`viewCount` 为 null 时不再 NPE
+- 清理未使用的 `IPage`/`List` 导入，统一 `java.util.Date` 导入风格
+
+#### C 公共能力收敛（`llmai-common`）
+- 新增 `com.yangyun.llmai.common.web.PageResult<T>`：唯一分页结构
+- 新增 `com.yangyun.llmai.common.db.PageQuery`：`normalizePage` / `normalizePageSize` / `toPageResult`，常量 `DEFAULT_PAGE_SIZE=20`、`MAX_PAGE_SIZE=100`
+- 删除 `llmai-oa` 三个 DTO 内部各自复制的 `PageResult` 及其手写 getter
+- OA 三个 Service 与三个 Controller 改用公共类；`AttendanceController#getToday` 从「手动拼零点 + 分页取第一条」改为调用 `getAttendanceByUserAndDate`
+- **MES 未改动**：同样存在 3 份复制，本次范围只到 OA，避免无关改动
+
+#### 测试
+- 新增 `llmai-oa/src/test/java/.../oa/service/`：`AttendanceServiceTest`(6)、`LeaveRequestServiceTest`(9)、`AnnouncementServiceTest`(5)，共 20 个用例，Mockito 纯单测
+- `mvn -pl llmai-oa test` → Tests run: 20, Failures: 0, Errors: 0，BUILD SUCCESS
+- 全量 `mvn -o -DskipTests install` → BUILD SUCCESS
+
+### 异常记录
+| 次数 | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 写文件时随机混入无关字符（如 `sorcery`、`Lekan`、`1L::质`、`classusa`） | 生成阶段字符污染 | 每轮写入后用扫描脚本 + ``mvn test`` 编译双重校验，逐处清理 |
+| 2 | `updateById(any())` 编译报「引用不明确」 | MyBatis-Plus 同时有 `updateById(T)` 与 `updateById(Collection<T>)`，`any()` 无法推断 | 改为 `any(LeaveRequestEntity.class)` 显式指定类型 |
+
+### 需用户确认
+1. 是否要把 `llmai-mes` 的三份 `PageResult` 也一并收敛到 `common.web.PageResult`（会改 MES 的 Controller 签名，前端 TS 类型需同步）
+2. 考勤上下班时间仍为常量 9:00 / 18:00，是否需要做成配置项或班表
+3. `(user_id, date)` 唯一索引是否本次一并加到 `schema.sql`

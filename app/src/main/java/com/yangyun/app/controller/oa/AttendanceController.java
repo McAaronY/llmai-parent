@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.oa;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.oa.dto.AttendanceDtos;
@@ -58,7 +59,7 @@ public class AttendanceController {
 
     @GetMapping
     @Operation(summary = "查询考勤记录列表")
-    public Result<AttendanceDtos.PageResult<AttendanceDtos.AttendanceResponse>> list(
+    public Result<PageResult<AttendanceDtos.AttendanceResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) Long userId,
@@ -84,21 +85,8 @@ public class AttendanceController {
     }
 
     @GetMapping("/today/{userId}")
-    @Operation(summary = "获取今日考勤记录")
+    @Operation(summary = "获取今日考勤记录", description = "当天无记录时 data 为 null")
     public Result<AttendanceDtos.AttendanceResponse> getToday(@PathVariable Long userId) {
-        java.util.Date today = new Date();
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        cal.setTime(today);
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
-        cal.set(java.util.Calendar.MINUTE, 0);
-        cal.set(java.util.Calendar.SECOND, 0);
-        cal.set(java.util.Calendar.MILLISECOND, 0);
-        java.util.Date todayDate = cal.getTime();
-        
-        return Resp.ok(attendanceService.listAttendances(1, 1, userId, todayDate, todayDate)
-                .getRecords()
-                .stream()
-                .findFirst()
-                .orElse(null));
+        return Resp.ok(attendanceService.getAttendanceByUserAndDate(userId, new Date()));
     }
 }

@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.oa;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.oa.dto.LeaveRequestDtos;
@@ -57,7 +58,7 @@ public class LeaveRequestController {
 
     @GetMapping
     @Operation(summary = "查询请假申请列表")
-    public Result<LeaveRequestDtos.PageResult<LeaveRequestDtos.LeaveRequestResponse>> list(
+    public Result<PageResult<LeaveRequestDtos.LeaveRequestResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) Long applicantId,

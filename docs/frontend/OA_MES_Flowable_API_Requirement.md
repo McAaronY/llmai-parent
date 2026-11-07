@@ -37,7 +37,7 @@
 | PUT | `/{id}` | 更新公告 | Path: `id` (Long)<br>Body: `AnnouncementDtos.UpdateAnnouncementRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除公告 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取公告详情 | Path: `id` (Long) | `AnnouncementDtos.AnnouncementResponse` |
-| GET | `/` | 查询公告列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `type` (String, 可选)<br>- `isTop` (Integer, 可选)<br>- `startTimeFrom` (Date, 可选)<br>- `startTimeTo` (Date, 可选) | `AnnouncementDtos.PageResult<AnnouncementDtos.AnnouncementResponse>` |
+| GET | `/` | 查询公告列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `type` (String, 可选)<br>- `isTop` (Integer, 可选)<br>- `startTimeFrom` (Date, 可选)<br>- `startTimeTo` (Date, 可选) | `common.web.PageResult<AnnouncementDtos.AnnouncementResponse>` |
 | POST | `/{id}/view` | 增加公告查看次数 | Path: `id` (Long) | 无数据（仅 message） |
 
 ### 考勤管理
@@ -49,10 +49,10 @@
 | PUT | `/{id}` | 更新考勤记录 | Path: `id` (Long)<br>Body: `AttendanceDtos.UpdateAttendanceRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除考勤记录 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取考勤记录详情 | Path: `id` (Long) | `AttendanceDtos.AttendanceResponse` |
-| GET | `/` | 查询考勤记录列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `userId` (Long, 可选)<br>- `dateFrom` (Date, 可选)<br>- `dateTo` (Date, 可选) | `AttendanceDtos.PageResult<AttendanceDtos.AttendanceResponse>` |
+| GET | `/` | 查询考勤记录列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `userId` (Long, 可选)<br>- `dateFrom` (Date, 可选)<br>- `dateTo` (Date, 可选) | `common.web.PageResult<AttendanceDtos.AttendanceResponse>` |
 | POST | `/clock-in` | 上班打卡 | Query:<br>- `userId` (Long)<br>- `location` (String, 可选) | `{ "id": Long }` |
 | POST | `/clock-out` | 下班打卡 | Query:<br>- `userId` (Long)<br>- `location` (String, 可选) | `{ "id": Long }` |
-| GET | `/today/{userId}` | 获取今日考勤记录 | Path: `userId` (Long) | `AttendanceDtos.AttendanceResponse` |
+| GET | `/today/{userId}` | 获取今日考勤记录 | Path: `userId` (Long) | `AttendanceDtos.AttendanceResponse`；当天无记录时 `data` 为 `null` |
 
 ### 请假管理
 基础路径：`/api/oa/leave-requests`
@@ -63,9 +63,22 @@
 | PUT | `/{id}` | 更新请假申请 | Path: `id` (Long)<br>Body: `LeaveRequestDtos.UpdateLeaveRequestRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除请假申请 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取请假申请详情 | Path: `id` (Long) | `LeaveRequestDtos.LeaveRequestResponse` |
-| GET | `/` | 查询请假申请列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `applicantId` (Long, 可选)<br>- `status` (String, 可选)<br>- `startTimeFrom` (Date, 可选)<br>- `startTimeTo` (Date, 可选) | `LeaveRequestDtos.PageResult<LeaveRequestDtos.LeaveRequestResponse>` |
+| GET | `/` | 查询请假申请列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `applicantId` (Long, 可选)<br>- `status` (String, 可选)<br>- `startTimeFrom` (Date, 可选)<br>- `startTimeTo` (Date, 可选) | `common.web.PageResult<LeaveRequestDtos.LeaveRequestResponse>` |
 | POST | `/{id}/approve` | 批准请假申请 | Path: `id` (Long)<br>Query:<br>- `approverId` (Long)<br>- `comment` (String, 可选) | 无数据（仅 message） |
 | POST | `/{id}/reject` | 拒绝请假申请 | Path: `id` (Long)<br>Query:<br>- `approverId` (Long)<br>- `comment` (String, 可选) | 无数据（仅 message） |
+
+**状态约定**
+
+| 状态 | 含义 | 是否终态 |
+|------|------|----------|
+| `pending` | 待审批，创建后的初始值 | 否 |
+| `approved` | 已批准 | 是 |
+| `rejected` | 已拒绝 | 是 |
+| `cancelled` | 已撤销 | 是 |
+
+- 只有 `pending` 可以调用 `/approve` 或 `/reject`，否则返回 `code=400`。
+- 终态不可再改回其他状态；通过 `PUT /{id}` 提交的 `status` 会校验，非法值返回 `code=400`。
+- 前端如需「撤销」入口，向 `PUT /{id}` 提交 `status=cancelled`。
 
 ---
 
