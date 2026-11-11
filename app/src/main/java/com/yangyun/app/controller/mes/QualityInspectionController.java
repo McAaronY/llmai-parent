@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.mes;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.mes.dto.QualityInspectionDtos;
@@ -58,7 +59,7 @@ public class QualityInspectionController {
 
     @GetMapping
     @Operation(summary = "查询质量检验记录列表")
-    public Result<QualityInspectionDtos.PageResult<QualityInspectionDtos.QualityInspectionResponse>> list(
+    public Result<PageResult<QualityInspectionDtos.QualityInspectionResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) Long workOrderId,
@@ -82,7 +83,7 @@ public class QualityInspectionController {
 
     @GetMapping("/summary/{workOrderId}")
     @Operation(summary = "获取工单质量检验汇总")
-    public Result<Map<String, Object>> getQualitySummary(@PathVariable Long workOrderId) {
+    public Result<QualityInspectionDtos.QualitySummaryResponse> getQualitySummary(@PathVariable Long workOrderId) {
         return Resp.ok(qualityInspectionService.getQualitySummaryByWorkOrder(workOrderId));
     }
 }

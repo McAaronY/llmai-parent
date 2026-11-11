@@ -74,12 +74,13 @@
 | `AGENT_RUNTIME_DESIGN.md` | Agent 运行模型：`ToolOutcome`（错误/不可重试）+ 批内终止收尾，参考 pi agent-core |
 | `LLM_Memory.md` | 记忆系统：滑动窗口 + 语义记忆、累计需求、存储抽象、查询接口 |
 
-### `modules/` — 模块实现（4 份）
+### `modules/` — 模块实现（5 份）
 
 | 文档 | 对应模块 |
 |---|---|
 | `llmai-agent.md` | `llmai-agent` — 意图识别、Agent 建造、functionCall 工厂、技能加载、工具调用 |
 | `llmai-bot.md` | `llmai-bot` — 热数据迁移 Redis、禁言与私聊、内置游戏 |
+| `llmai-mes.md` | `llmai-mes` — 生产计划/工单/质量检验三个子模块、状态机、接口清单与已知约束 |
 | `llmai-oa.md` | `llmai-oa` — 公告/考勤/请假三个子模块、状态机、接口清单与已知约束 |
 | `llmai-skills.md` | `llmai-agent/.../skill/` — Agent Skills 协议、三层渐进式披露、暴露模式 |
 

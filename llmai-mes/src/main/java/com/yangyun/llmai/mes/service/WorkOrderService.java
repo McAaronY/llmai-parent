@@ -1,11 +1,13 @@
 package com.yangyun.llmai.mes.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.mes.WorkOrderEntity;
+import com.yangyun.llmai.common.db.mapper.mes.ProductionPlanMapper;
 import com.yangyun.llmai.common.db.mapper.mes.WorkOrderMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.dto.WorkOrderDtos;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
-import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /** 工单业务服务。 */
 @Slf4j
@@ -21,7 +24,30 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WorkOrderService {
 
+    /** 待排程。 */
+    private static final String STATUS_PENDING = "pending";
+    /** 已下达。 */
+    private static final String STATUS_RELEASED = "released";
+    /** 进行中。 */
+    private static final String STATUS_IN_PROGRESS = "in_progress";
+    /** 已暂停。 */
+    private static final String STATUS_PAUSED = "paused";
+    /** 已完成。 */
+    private static final String STATUS_COMPLETED = "completed";
+
+    /** 已取消。 */
+    private static final String STATUS_CANCELLED = "cancelled";
+
+    /** 合法状态集合，拦截拼写错误导致的脏数据。 */
+    private static final Set<String> VALID_STATUSES =
+            Set.of(STATUS_PENDING, STATUS_RELEASED, STATUS_IN_PROGRESS, STATUS_PAUSED,
+                    STATUS_COMPLETED, STATUS_CANCELLED);
+
+    /** 终态集合：进入后不可再迁移到其他状态。 */
+    private static final Set<String> FINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_CANCELLED);
+
     private final WorkOrderMapper workOrderMapper;
+    private final ProductionPlanMapper productionPlanMapper;
 
     /**
      * 创建工单。
@@ -30,6 +56,7 @@ public class WorkOrderService {
      */
     @Transactional
     public Long createWorkOrder(WorkOrderDtos.CreateWorkOrderRequest req) {
+        requirePlanExists(req.getPlanId());
         WorkOrderEntity workOrder = new WorkOrderEntity();
         workOrder.setWorkOrderCode(req.getWorkOrderCode());
         workOrder.setPlanId(req.getPlanId());
@@ -43,7 +70,7 @@ public class WorkOrderService {
         workOrder.setWorkCenter(req.getWorkCenter());
         workOrder.setAssigneeId(req.getAssigneeId());
         workOrder.setRemark(req.getRemark());
-        workOrder.setStatus("pending"); // 默认待排程
+        workOrder.setStatus(STATUS_PENDING); // 默认待排程
         workOrder.setCreatedAt(new Date());
         workOrder.setUpdatedAt(new Date());
         workOrderMapper.insert(workOrder);
@@ -101,6 +128,8 @@ public class WorkOrderService {
             workOrder.setDefectQuantity(req.getDefectQuantity());
         }
         if (req.getStatus() != null) {
+            requireValidStatus(req.getStatus());
+            requireAllowedStatusTransition(workOrder.getStatus(), req.getStatus());
             workOrder.setStatus(req.getStatus());
         }
         if (req.getWorkCenter() != null) {
@@ -144,7 +173,7 @@ public class WorkOrderService {
     /**
      * 分页查询工单列表（可过滤）。
      */
-    public WorkOrderDtos.PageResult<WorkOrderDtos.WorkOrderResponse> listWorkOrders(
+    public PageResult<WorkOrderDtos.WorkOrderResponse> listWorkOrders(
             int page, int pageSize,
             Long planId,
             String status,
@@ -152,10 +181,7 @@ public class WorkOrderService {
             Long assigneeId,
             Date plannedStartTimeFrom,
             Date plannedStartTimeTo) {
-        
-        int p = Math.max(page, 1);
-        int s = Math.min(Math.max(pageSize, 1), 100);
-        
+
         LambdaQueryWrapper<WorkOrderEntity> wrapper = new LambdaQueryWrapper<>();
         if (planId != null) {
             wrapper.eq(WorkOrderEntity::getPlanId, planId);
@@ -176,19 +202,11 @@ public class WorkOrderService {
             wrapper.le(WorkOrderEntity::getPlannedStartTime, plannedStartTimeTo);
         }
         wrapper.orderByDesc(WorkOrderEntity::getCreatedAt);
-        
-        Page<WorkOrderEntity> pageResult = workOrderMapper.selectPage(new Page<>(p, s), wrapper);
-        
-        WorkOrderDtos.PageResult<WorkOrderDtos.WorkOrderResponse> response = new WorkOrderDtos.PageResult<>();
-        response.setRecords(pageResult.getRecords().stream()
-                .map(this::toResponse)
-                .toList());
-        response.setTotal(pageResult.getTotal());
-        response.setCurrent(pageResult.getCurrent());
-        response.setSize(pageResult.getSize());
-        response.setPages(pageResult.getPages());
-        
-        return response;
+
+        Page<WorkOrderEntity> pageResult = workOrderMapper.selectPage(
+                new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)), wrapper);
+
+        return PageQuery.toPageResult(pageResult, this::toResponse);
     }
 
     /**
@@ -224,14 +242,11 @@ public class WorkOrderService {
      */
     @Transactional
     public void releaseWorkOrder(Long id) {
-        WorkOrderEntity workOrder = workOrderMapper.selectById(id);
-        if (workOrder == null) {
-            throw BusinessException.notFound("工单不存在");
-        }
-        if (!"pending".equals(workOrder.getStatus())) {
+        WorkOrderEntity workOrder = requireWorkOrder(id);
+        if (!STATUS_PENDING.equals(workOrder.getStatus())) {
             throw BusinessException.badRequest("只能下达待排程的工单");
         }
-        workOrder.setStatus("released");
+        workOrder.setStatus(STATUS_RELEASED);
         workOrder.setUpdatedAt(new Date());
         workOrderMapper.updateById(workOrder);
         log.info("[MES WorkOrder] 下达工单 id={}", id);
@@ -242,14 +257,11 @@ public class WorkOrderService {
      */
     @Transactional
     public void startWorkOrder(Long id) {
-        WorkOrderEntity workOrder = workOrderMapper.selectById(id);
-        if (workOrder == null) {
-            throw BusinessException.notFound("工单不存在");
-        }
-        if (!"released".equals(workOrder.getStatus())) {
+        WorkOrderEntity workOrder = requireWorkOrder(id);
+        if (!STATUS_RELEASED.equals(workOrder.getStatus())) {
             throw BusinessException.badRequest("只能开始已下达的工单");
         }
-        workOrder.setStatus("in_progress");
+        workOrder.setStatus(STATUS_IN_PROGRESS);
         workOrder.setActualStartTime(new Date());
         workOrder.setUpdatedAt(new Date());
         workOrderMapper.updateById(workOrder);
@@ -261,37 +273,115 @@ public class WorkOrderService {
      */
     @Transactional
     public void pauseWorkOrder(Long id) {
-        WorkOrderEntity workOrder = workOrderMapper.selectById(id);
-        if (workOrder == null) {
-            throw BusinessException.notFound("工单不存在");
-        }
-        if (!"in_progress".equals(workOrder.getStatus())) {
+        WorkOrderEntity workOrder = requireWorkOrder(id);
+        if (!STATUS_IN_PROGRESS.equals(workOrder.getStatus())) {
             throw BusinessException.badRequest("只能暂停进行中的工单");
         }
-        workOrder.setStatus("paused");
+        workOrder.setStatus(STATUS_PAUSED);
         workOrder.setUpdatedAt(new Date());
         workOrderMapper.updateById(workOrder);
         log.info("[MES WorkOrder] 暂停工单 id={}", id);
     }
 
     /**
+     * 恢复工单：暂停 → 进行中。
+     *
+     * <p>{@code actualStartTime} 仅在首次开始时写入，恢复不覆盖，以保证工时统计的开工时刻不变。</p>
+     */
+    @Transactional
+    public void resumeWorkOrder(Long id) {
+        WorkOrderEntity workOrder = requireWorkOrder(id);
+        if (!STATUS_PAUSED.equals(workOrder.getStatus())) {
+            throw BusinessException.badRequest("只能恢复已暂停的工单");
+        }
+        workOrder.setStatus(STATUS_IN_PROGRESS);
+        workOrder.setUpdatedAt(new Date());
+        workOrderMapper.updateById(workOrder);
+        log.info("[MES WorkOrder] 恢复工单 id={}", id);
+    }
+
+    /**
      * 完成工单。
+     *
+     * @param actualQuantity 实际产出数量，必须为非负数
+     * @param defectQuantity 不良品数量，必须为非负数且不超过实际产出
      */
     @Transactional
     public void completeWorkOrder(Long id, Integer actualQuantity, Integer defectQuantity) {
-        WorkOrderEntity workOrder = workOrderMapper.selectById(id);
-        if (workOrder == null) {
-            throw BusinessException.notFound("工单不存在");
-        }
-        if (!"in_progress".equals(workOrder.getStatus()) && !"paused".equals(workOrder.getStatus())) {
+        WorkOrderEntity workOrder = requireWorkOrder(id);
+        if (!STATUS_IN_PROGRESS.equals(workOrder.getStatus()) && !STATUS_PAUSED.equals(workOrder.getStatus())) {
             throw BusinessException.badRequest("只能完成进行中或暂停的工单");
         }
-        workOrder.setStatus("completed");
+        requireQuantity(actualQuantity, "实际产量");
+        requireQuantity(defectQuantity, "不良品数量");
+        if (defectQuantity > actualQuantity) {
+            throw BusinessException.badRequest("不良品数量不能大于实际产量");
+        }
+        workOrder.setStatus(STATUS_COMPLETED);
         workOrder.setActualEndTime(new Date());
         workOrder.setActualQuantity(actualQuantity);
         workOrder.setDefectQuantity(defectQuantity);
         workOrder.setUpdatedAt(new Date());
         workOrderMapper.updateById(workOrder);
         log.info("[MES WorkOrder] 完成工单 id={}, 实际产量={}, 不良品={}", id, actualQuantity, defectQuantity);
+    }
+
+    /**
+     * 按 ID 查询工单，不存在则抛 404。
+     */
+    private WorkOrderEntity requireWorkOrder(Long id) {
+        WorkOrderEntity workOrder = workOrderMapper.selectById(id);
+        if (workOrder == null) {
+            throw BusinessException.notFound("工单不存在");
+        }
+        return workOrder;
+    }
+
+    /**
+     * 校验工单归属的生产计划存在。
+     *
+     * <p>表上无外键约束，不挡会出现指向不存在计划的孤儿工单，
+     * 后续按计划汇总产量时直接漏算。</p>
+     */
+    private void requirePlanExists(Long planId) {
+        if (planId == null) {
+            return;
+        }
+        if (productionPlanMapper.selectById(planId) == null) {
+            throw BusinessException.badRequest("生产计划不存在：" + planId);
+        }
+    }
+
+    /**
+     * 校验更新接口提交的状态迁移是否允许。
+     *
+     * <p>工单的 released / in_progress / paused / completed 都是专用接口负责的迁移，
+     * 这些接口除了写状态还要写时间戳，绕过会导致工时统计断档。更新接口只保留「取消」。</p>
+     */
+    private static void requireAllowedStatusTransition(String current, String target) {
+        if (Objects.equals(current, target)) {
+            return;
+        }
+        if (FINAL_STATUSES.contains(current)) {
+            throw BusinessException.badRequest("工单已是终态 " + current + "，不能改为 " + target);
+        }
+        if (!STATUS_CANCELLED.equals(target)) {
+            throw BusinessException.badRequest("更新接口只支持取消（status=cancelled），改为 " + target
+                    + " 请调用对应的操作接口");
+        }
+    }
+
+    /** 校验状态值是否在合法集合内。 */
+    private static void requireValidStatus(String status) {
+        if (!VALID_STATUSES.contains(status)) {
+            throw BusinessException.badRequest("非法的工单状态：" + status);
+        }
+    }
+
+    /** 校验数量为非负整数。 */
+    private static void requireQuantity(Integer quantity, String fieldName) {
+        if (quantity == null || quantity < 0) {
+            throw BusinessException.badRequest(fieldName + "必须为非负整数");
+        }
     }
 }

@@ -54,32 +54,25 @@ public class QualityInspectionDtos {
         private Date updatedAt;
     }
 
+    /** 工单维度质量检验汇总。 */
     @Data
-    public static class PageResult<T> {
-        private java.util.List<T> records;
-        private long total;
-        private long current;
-        private long size;
-        private long pages;
-
-        public java.util.List<T> getRecords() {
-            return records;
-        }
-
-        public long getTotal() {
-            return total;
-        }
-
-        public long getCurrent() {
-            return current;
-        }
-
-        public long getSize() {
-            return size;
-        }
-
-        public long getPages() {
-            return pages;
-        }
+    public static class QualitySummaryResponse {
+        private Long workOrderId;
+        /** 检验总数。 */
+        private Integer totalInspectionQuantity;
+        /** 合格总数。 */
+        private Integer totalQualifiedQuantity;
+        /** 不合格总数。 */
+        private Integer totalUnqualifiedQuantity;
+        /** 合格率，取值范围 0.0~1.0；无检验记录时为 0.0。 */
+        private Double qualifiedRate;
+        /** 结论为 pass 的记录数。 */
+        private Integer passCount;
+        /** 结论为 fail 的记录数。 */
+        private Integer failCount;
+        /** 结论为 rework 的记录数。 */
+        private Integer reworkCount;
+        /** 记录总条数。 */
+        private Integer totalInspections;
     }
 }

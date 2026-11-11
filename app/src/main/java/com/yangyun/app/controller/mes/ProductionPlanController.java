@@ -1,10 +1,12 @@
 package com.yangyun.app.controller.mes;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.mes.dto.ProductionPlanDtos;
 import com.yangyun.llmai.mes.service.ProductionPlanService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -58,7 +60,7 @@ public class ProductionPlanController {
 
     @GetMapping
     @Operation(summary = "查询生产计划列表")
-    public Result<ProductionPlanDtos.PageResult<ProductionPlanDtos.ProductionPlanResponse>> list(
+    public Result<PageResult<ProductionPlanDtos.ProductionPlanResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) String status,
@@ -83,8 +85,11 @@ public class ProductionPlanController {
     }
 
     @PostMapping("/{id}/complete")
-    @Operation(summary = "完成生产计划")
-    public Result<Void> complete(@PathVariable Long id, @RequestParam Integer actualQuantity) {
+    @Operation(summary = "完成生产计划", description = "actualQuantity 不传时按该计划下已完成工单的实际产量汇总")
+    public Result<Void> complete(
+            @PathVariable Long id,
+            @Parameter(description = "实际产量，不传则自动汇总已完成工单")
+            @RequestParam(required = false) Integer actualQuantity) {
         productionPlanService.completeProductionPlan(id, actualQuantity);
         return Resp.okMsg("ok");
     }

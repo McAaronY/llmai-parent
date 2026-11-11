@@ -93,7 +93,7 @@
 | PUT | `/{id}` | 更新生产计划 | Path: `id` (Long)<>Body: `ProductionPlanDtos.UpdateProductionPlanRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除生产计划 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取生产计划详情 | Path: `id` (Long) | `ProductionPlanDtos.ProductionPlanResponse` |
-| GET | `/` | 查询生产计划列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `status` (String, 可选)<br>- `startDateFrom` (Date, 可选)<br>- `startDateTo` (Date, 可选)<br>- `productId` (String, 可选) | `ProductionPlanDtos.PageResult<ProductionPlanDtos.ProductionPlanResponse>` |
+| GET | `/` | 查询生产计划列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `status` (String, 可选)<br>- `startDateFrom` (Date, 可选)<br>- `startDateTo` (Date, 可选)<br>- `productId` (String, 可选) | `common.web.PageResult<ProductionPlanDtos.ProductionPlanResponse>` |
 | POST | `/{id}/approve` | 批准生产计划 | Path: `id` (Long)<br>Query: `approverId` (Long) | 无数据（仅 message） |
 | POST | `/{id}/start` | 开始执行生产计划 | Path: `id` (Long) | 无数据（仅 message） |
 | POST | `/{id}/complete` | 完成生产计划 | Path: `id` (Long)<br>Query: `actualQuantity` (Integer) | 无数据（仅 message） |
@@ -107,10 +107,11 @@
 | PUT | `/{id}` | 更新工单 | Path: `id` (Long)<br>Body: `WorkOrderDtos.UpdateWorkOrderRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除工单 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取工单详情 | Path: `id` (Long) | `WorkOrderDtos.WorkOrderResponse` |
-| GET | `/` | 查询工单列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `planId` (Long, 可选)<br>- `status` (String, 可选)<br>- `workCenter` (String, 可选)<br>- `assigneeId` (Long, 可选)<br>- `plannedStartTimeFrom` (Date, 可选)<br>- `plannedStartTimeTo` (Date, 可选) | `WorkOrderDtos.PageResult<WorkOrderDtos.WorkOrderResponse>` |
+| GET | `/` | 查询工单列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `planId` (Long, 可选)<br>- `status` (String, 可选)<br>- `workCenter` (String, 可选)<br>- `assigneeId` (Long, 可选)<br>- `plannedStartTimeFrom` (Date, 可选)<br>- `plannedStartTimeTo` (Date, 可选) | `common.web.PageResult<WorkOrderDtos.WorkOrderResponse>` |
 | POST | `/{id}/release` | 下达工单 | Path: `id` (Long) | 无数据（仅 message） |
 | POST | `/{id}/start` | 开始执行工单 | Path: `id` (Long) | 无数据（仅 message） |
 | POST | `/{id}/pause` | 暂停工单 | Path: `id` (Long) | 无数据（仅 message） |
+| POST | `/{id}/resume` | 恢复工单（paused → in_progress） | Path: `id` (Long) | 无数据（仅 message） |
 | POST | `/{id}/complete` | 完成工单 | Path: `id` (Long)<br>Query:<br>- `actualQuantity` (Integer)<br>- `defectQuantity` (Integer) | 无数据（仅 message） |
 
 ### 质量检验管理
@@ -122,9 +123,9 @@
 | PUT | `/{id}` | 更新质量检验记录 | Path: `id` (Long)<br>Body: `QualityInspectionDtos.UpdateQualityInspectionRequest` | 无数据（仅 message） |
 | DELETE | `/{id}` | 删除质量检验记录 | Path: `id` (Long) | 无数据（仅 message） |
 | GET | `/{id}` | 获取质量检验记录详情 | Path: `id` (Long) | `QualityInspectionDtos.QualityInspectionResponse` |
-| GET | `/` | 查询质量检验记录列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `workOrderId` (Long, 可选)<br>- `result` (String, 可选)<br>- `inspectionDateFrom` (Date, 可选)<br>- `inspectionDateTo` (Date, 可选) | `QualityInspectionDtos.PageResult<QualityInspectionDtos.QualityInspectionResponse>` |
+| GET | `/` | 查询质量检验记录列表 | Query:<br>- `page` (int, 默认 1)<br>- `pageSize` (int, 默认 20)<br>- `workOrderId` (Long, 可选)<br>- `result` (String, 可选)<br>- `inspectionDateFrom` (Date, 可选)<br>- `inspectionDateTo` (Date, 可选) | `common.web.PageResult<QualityInspectionDtos.QualityInspectionResponse>` |
 | POST | `/{id}/complete` | 完成质量检验 | Path: `id` (Long)<br>Query:<br>- `qualifiedQuantity` (Integer)<br>- `unqualifiedQuantity` (Integer)<br>- `result` (String)<br>- `defectDescription` (String, 可选)<br>- `handlingAdvice` (String, 可选) | 无数据（仅 message） |
-| GET | `/summary/{workOrderId}` | 获取工单质量检验汇总 | Path: `workOrderId` (Long) | `Map<String, Object>` |
+| GET | `/summary/{workOrderId}` | 获取工单质量检验汇总 | Path: `workOrderId` (Long) | `QualityInspectionDtos.QualitySummaryResponse` |
 
 ---
 

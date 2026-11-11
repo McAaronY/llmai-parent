@@ -332,3 +332,132 @@ Started AppApplication in 81.798 seconds (process running for 82.162)
 1. 是否要把 `llmai-mes` 的三份 `PageResult` 也一并收敛到 `common.web.PageResult`（会改 MES 的 Controller 签名，前端 TS 类型需同步）
 2. 考勤上下班时间仍为常量 9:00 / 18:00，是否需要做成配置项或班表
 3. `(user_id, date)` 唯一索引是否本次一并加到 `schema.sql`
+
+---
+
+## 2025-09 MES 模块 A 方案收口
+
+**开始时间：** 2025-09
+**状态：** 待测试 → 已结束（需用户确认；未提交代码）
+**需求来源：** 用户指定 A 方案（收口现有三块，不加新业务实体）
+
+### 背景调研结论
+MES处境现状：实体/Mapper（common）→ DTO/Service（llmai-mes）→ Controller（app）三层已齐，
+生产计划/工单/质量检验的 CRUD 与状态流转均可跑，DDL 在 `app/src/main/resources/sql/schema.sql`，
+前端文档在 `docs/frontend/OA_MES_Flowable_API_Requirement.md`。
+本次是上一轮 "OA 模块 C 公共能力收敛" 遗留的 MES 侧对齐（见上文需用户确认第 1 条）。
+
+### 任务清单
+- [x] A1 删除 MES 三份内嵌 `PageResult` 及其手写 getter，统一用 `common.web.PageResult`
+- [x] A2 Service 分页改用 `PageQuery.normalizePage/normalizePageSize/toPageResult`，消除 100 魔法数字
+- [x] A3 清理未使用导入（`IPage` / `List` / `@TableField`），`List` 因汇总方法实际使用而保留
+- [x] A4 `getQualitySummaryByWorkOrder` 返回强类型 `QualitySummaryResponse`，去掉 `Map<String,Object>`
+- [x] A5 修复质量汇总中 `Integer` 拆箱 NPE（null 兜底为 0）
+- [x] A6 状态流转校验：更新接口的 status 只接受合法枚举值（计划/工单/检验三处）
+- [x] A7 新增工单 `resume`（paused → in_progress）接口，不重置 `actualStartTime`
+- [x] A8 完成工单数量校验（非负、不良品不超过实际产出）；顺带补完成计划产量非负
+- [x] A9 Swagger 新增 `mes` 分组，`OpenApiConfig` + `application.yml` 双向配置，public 组排除
+- [x] A10 补齐 `llmai-mes` 单元测试（Mockito），33 个用例全绿
+- [x] A11 新增 `docs/modules/llmai-mes.md` 并在 `docs/README.md` 登记（modules 4 份 → 5 份）
+- [x] A12 全量构建 + 测试通过
+
+### 验证结果（实际执行）
+```
+mvn -o -DskipTests install          → BUILD SUCCESS（12 模块全通过）
+mvn -o -pl llmai-mes test          → Tests run: 35, Failures: 0, Errors: 0
+   ProductionPlanServiceTest        10
+   WorkOrderServiceTest             13
+   QualityInspectionServiceTest     12
+```
+注：中途 `summaryAggregates` 失败 1 次，原因是我的断言把 95/110 写成 `0.8636` 且容差仅 `1e-5`，
+实现本身正确；改为按精确比值 `95.0/110.0` 断言后通过。
+
+### §1 回退记录（用户确认后执行）
+原实现：`completeQualityInspection` 强制「合格数量 + 不合格数量 == 检验数量」，否则 400。
+回退原因：该规则无业务出处，会拦截抽检（送检 100 只判定 20）、破坏性检验（样品报废既非合格也非不合格）、
+分批下结论等合法场景；且报错后前端无法通过改字段恢复。
+处理：删除该强校验及其对应用例 `completeRejectsQuantityMismatch`；保留非负校验。
+同时把 `completeAcceptsLegalResult` 改为「15 + 5 vs 送检 100」的抽检场景，用于证明规则确已移除。
+`llmai-mes.md` §2.3 约束同步更正。用例数 33 → 32。
+
+### §9 修复记录（完检后结果仍可被 PUT 篡改）
+现状：`updateQualityInspection` 无条件写 `result`，已 `pass` 的记录可用 `PUT` 改成 `fail`，
+使 `completeQualityInspection` 的「仅 pending 可完成」校验形同虚设。
+改法：`PUT` 仅在记录仍为 `pending` 时接受 `result`，终态拒绝并返回 400
+（提示需复检请新建记录）；其余字段仍允许补充，不整体封锁。
+新增用例 2 个：`updateRejectsResultChangeAfterCompleted`、`updateAcceptsResultWhilePending`，
+另留 `updateAllowsAdviceAfterCompleted` 保障「终态仍可补处理建议」不被误伤。
+
+### 同时更新的前端契约文档
+`docs/frontend/OA_MES_Flowable_API_Requirement.md`：
+- 三处分页返回类型 `XxxDtos.PageResult<...>` → `common.web.PageResult<...>`
+- 新增 `POST /{id}/resume` 行
+- 质量汇总返回类型 `Map<String, Object>` → `QualityInspectionDtos.QualitySummaryResponse`（字段名不变，前端无需改）
+
+### 异常记录
+| 次数 | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 6 | 写入的 Java/文档中出现无关英文字符（如 `ExtendWithaccurately`、`befitting`、`retention`、`Freeman`、`满天星`、`completeolk`），以及 Python 脚本内的 `pathlib栓`、`re悍`、`1Black` | 生成阶段字符污染 | 每次写入后立刻 `grep` 扫描 + `mvn test` / `mvn install` 编译验证，逐处精确替换清理；最终全仓扫描无残留 |
+| 高频 | 用 `python3 - <<PY` 做多行替换时，占位文本（如 `_truncated`）未匹配导致替换静默失效 | 未用 `assert` 校验替换命中 | 改为每处替换前 `assert old in s`，并写后 `sed`/`grep` 回读确认 |
+
+### 遗留（未做，按 A 方案范围外）
+1. 创建接口未从登录态写入 `plannerId` / `inspectorId`（DDL 为 NOT NULL），与 OA 已做的 `publisherId` 覆盖不一致；
+   因线上真实表结构未确认，未擅自改。
+2. 三个 MES Controller 无 `@PreAuthorize`，无数据归属校验。
+3. `plan_code` / `work_order_code` / `inspection_batch_no` 无唯一索引。
+4. `mes_quality_inspections.result` DDL 默认 `pass`，与代码默认 `pending` 不一致。
+> 以上 4 条已写入 `docs/modules/llmai-mes.md` §6 已知约束，等用户决定是否纳入下一轮。
+
+### 第二轮补充修复（A 方案遗留项）
+| 项 | 内容 | 验证 |
+|---|---|---|
+| §5 | 生产计划 / 工单 `PUT` 只允许 `status=cancelled`，终态拒绝任何回退；批准、开工、完工必须走专用接口 | 新增 4 用例 |
+| §6 | 完成生产计划时 `actualQuantity` 改为可选，不传则汇总该计划下已完成工单的实际产量 | 同上 |
+| §7 | 创建工单校验 `planId` 指向的计划存在，拦截孤儿工单 | 同上 |
+| §9 | 检验结果已登记的记录，`PUT` 不再允许修改 `result` 及合格/不合格数量；说明类字段仍可补充 | 新增 3 用例 |
+| §8 | `schema.sql` 与 `add_table_comments.sql` 状态/结果注释与代码枚举对齐；`result` 默认值 `pass` 改为 `pending` | 人工核对 |
+
+最终：`mvn -o -DskipTests install` 12 模块 BUILD SUCCESS；`mvn -o -pl llmai-mes test` **Tests run: 39, Failures: 0, Errors: 0**。
+
+**注意：`result` 默认值改动只作用于新建表。已有库需手动执行：**
+```sql
+ALTER TABLE mes_quality_inspections MODIFY COLUMN result VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '检验结果：pending/pass/fail/rework';
+```
+未执行上述 ALTER 不影响功能，因为代码显式写入 `pending`，不依赖默认值。
+
+### 第三轮：禁用 Flowable（当前开发未进入工作流模块）
+**问题**：`application.yml` 里原有 `flowable.process.enabled: true`，但项目代码中没有任何地方读取它；
+该属性在 Flowable 官方配置元数据里也不存在（已从 jar 的 `spring-configuration-metadata.json` 核实）。
+真正让引擎启起来的是 `llmai-flowable` 依赖的 `flowable-spring-boot-starter-process`——
+Starter 通过 `spring.factories` 自动注册 `ProcessEngineAutoConfiguration`，
+只要在 classpath 上就会建表、起异步执行器，改 yml 关不掉。
+
+**改动**
+| 文件 | 内容 |
+|---|---|
+| `llmai-flowable/pom.xml` | 移除 `flowable-spring-boot-starter-process`；改为 `flowable-engine` + `flowable-spring`（引擎核心与手工装配所需，无自动配置） |
+| `pom.xml` | `dependencyManagement` 同步替换为 `flowable-spring` |
+| `FlowableConfig.java` | 加 `@ConditionalOnProperty(prefix="llmai.flowable", name="enabled", havingValue="true")` |
+| `FlowableController.java` | 同上开关（`@ConditionalOnBean` 依赖扫描顺序，不可靠，故不用） |
+| `OpenApiConfig.flowableApi()` | 同上开关，避免 Swagger 出现恒为空的「工作流管理」分组 |
+| `application.yml` | 删除无效的 `flowable.process.enabled`，改为 `llmai.flowable.enabled: false`；移除 springdoc 中 flowable 分组 |
+
+**验证（实际执行）**
+```
+mvn -o -pl app dependency:tree | grep flowable
+  → flowable-spring-boot-starter-process 已消失
+  → flowable-spring-boot-autoconfigure   已消失（唯一自动配置来源）
+mvn -o -DskipTests install               → 12 模块 BUILD SUCCESS
+mvn -o -pl app spring-boot:run（18099） → Started AppApplication
+启动日志 grep flowable / ACT_RE_ / liquibase → 仅命中我自己那次 curl 的访问日志
+curl /v3/api-docs（默认分组）            → 无任何 flowable 路径
+curl /v3/api-docs/mes                    → 200，16 路径 / 25 操作，未混入 flowable
+端口已释放，临时文件已清理
+```
+
+**恢复方式**：`llmai.flowable.enabled: true` + 在 `llmai-flowable/pom.xml` 加回
+`flowable-spring-boot-starter-process` 依赖（若需 Boot 自动配置）。代码无需改。
+
+### 需用户确认（提交代码）
+工作区改动**未执行 git commit**。按项目规范第 9 条应提交，
+但需你先确认 A1–A12 的实现与上面 4 条遗留的处理口径，我再一次性提交（含 task.md 记录）。

@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.info.Info;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import org.springdoc.core.models.GroupedOpenApi;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -22,7 +23,7 @@ import org.springframework.context.annotation.Configuration;
  *   <li>{@link #publicApi()} 收录剩余公开/业务接口（认证、文件、Webhook、系统信息等），作为默认
  *       分组，避免被误打到 admin 组里。</li>
  *   <li>{@link #flowableApi()} 额外分组收录工作流管理接口（{@code /api/flowable/**})，
- *       以便在 Swagger UI 中单独查看。</li>
+ *       以便在 Swagger UI 中单独查看（Flowable 开关关闭时不注册）。</li>
  * </ul>
  *
  * <p>对应 Controller 上的 {@code @Tag(name=...)} 在 Swagger UI 中
@@ -65,13 +66,29 @@ public class OpenApiConfig {
 
     /**
      * 工作流管理分组：收录 Flowable 工作流接口。
+     *
+     * <p>开关 {@code llmai.flowable.enabled} 为 false（默认）时不注册，
+     * 否则 Swagger UI 会多出一个恒为空的「工作流管理」分组。</p>
      */
     @Bean
+    @ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
     public GroupedOpenApi flowableApi() {
         return GroupedOpenApi.builder()
                 .group("flowable")
                 .displayName("工作流管理")
                 .pathsToMatch("/api/flowable/**")
+                .build();
+    }
+
+    /**
+     * 制造执行系统分组：收录 MES 接口。
+     */
+    @Bean
+    public GroupedOpenApi mesApi() {
+        return GroupedOpenApi.builder()
+                .group("mes")
+                .displayName("制造执行系统")
+                .pathsToMatch("/api/mes/**")
                 .build();
     }
 
@@ -86,7 +103,8 @@ public class OpenApiConfig {
                 .pathsToExclude(
                         "/admin/**",
                         "/api/admin/**",
-                        "/api/bot/admin/**"
+                        "/api/bot/admin/**",
+                        "/api/mes/**"
                 )
                 .build();
     }

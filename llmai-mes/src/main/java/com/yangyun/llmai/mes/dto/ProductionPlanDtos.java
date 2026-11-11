@@ -47,33 +47,4 @@ public class ProductionPlanDtos {
         private Date createdAt;
         private Date updatedAt;
     }
-
-    @Data
-    public static class PageResult<T> {
-        private java.util.List<T> records;
-        private long total;
-        private long current;
-        private long size;
-        private long pages;
-
-        public java.util.List<T> getRecords() {
-            return records;
-        }
-
-        public long getTotal() {
-            return total;
-        }
-
-        public long getCurrent() {
-            return current;
-        }
-
-        public long getSize() {
-            return size;
-        }
-
-        public long getPages() {
-            return pages;
-        }
-    }
 }

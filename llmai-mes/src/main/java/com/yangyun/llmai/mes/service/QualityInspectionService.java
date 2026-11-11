@@ -1,11 +1,12 @@
 package com.yangyun.llmai.mes.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.mes.QualityInspectionEntity;
 import com.yangyun.llmai.common.db.mapper.mes.QualityInspectionMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.dto.QualityInspectionDtos;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,12 +15,26 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 
 /** 质量检验业务服务。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class QualityInspectionService {
+
+    /** 待检验：新建记录的初始结果。 */
+    private static final String RESULT_PENDING = "pending";
+    /** 检验合格。 */
+    private static final String RESULT_PASS = "pass";
+    /** 检验不合格。 */
+    private static final String RESULT_FAIL = "fail";
+    /** 需返修。 */
+    private static final String RESULT_REWORK = "rework";
+
+    /** 允许写入的检验结果集合。 */
+    private static final Set<String> VALID_RESULTS =
+            Set.of(RESULT_PENDING, RESULT_PASS, RESULT_FAIL, RESULT_REWORK);
 
     private final QualityInspectionMapper qualityInspectionMapper;
 
@@ -39,7 +54,7 @@ public class QualityInspectionService {
         inspection.setInspectionQuantity(req.getInspectionQuantity());
         inspection.setQualifiedQuantity(0); // 初始为0
         inspection.setUnqualifiedQuantity(0); // 初始为0
-        inspection.setResult("pending"); // 初始为待检验
+        inspection.setResult(RESULT_PENDING); // 初始为待检验
         inspection.setInspectionDate(new Date());
         inspection.setCreatedAt(new Date());
         inspection.setUpdatedAt(new Date());
@@ -76,13 +91,18 @@ public class QualityInspectionService {
         if (req.getInspectionQuantity() != null) {
             inspection.setInspectionQuantity(req.getInspectionQuantity());
         }
-        if (req.getQualifiedQuantity() != null) {
-            inspection.setQualifiedQuantity(req.getQualifiedQuantity());
-        }
-        if (req.getUnqualifiedQuantity() != null) {
-            inspection.setUnqualifiedQuantity(req.getUnqualifiedQuantity());
+        if (req.getQualifiedQuantity() != null || req.getUnqualifiedQuantity() != null) {
+            requirePendingFor(inspection, "合格/不合格数量");
+            if (req.getQualifiedQuantity() != null) {
+                inspection.setQualifiedQuantity(req.getQualifiedQuantity());
+            }
+            if (req.getUnqualifiedQuantity() != null) {
+                inspection.setUnqualifiedQuantity(req.getUnqualifiedQuantity());
+            }
         }
         if (req.getResult() != null) {
+            requirePendingFor(inspection, "检验结果");
+            requireValidResult(req.getResult());
             inspection.setResult(req.getResult());
         }
         if (req.getInspectorId() != null) {
@@ -129,16 +149,12 @@ public class QualityInspectionService {
     /**
      * 分页查询质量检验记录列表（可过滤）。
      */
-    public QualityInspectionDtos.PageResult<QualityInspectionDtos.QualityInspectionResponse> listQualityInspections(
+    public PageResult<QualityInspectionDtos.QualityInspectionResponse> listQualityInspections(
             int page, int pageSize,
             Long workOrderId,
             String result,
             Date inspectionDateFrom,
             Date inspectionDateTo) {
-        
-        int p = Math.max(page, 1);
-        int s = Math.min(Math.max(pageSize, 1), 100);
-        
         LambdaQueryWrapper<QualityInspectionEntity> wrapper = new LambdaQueryWrapper<>();
         if (workOrderId != null) {
             wrapper.eq(QualityInspectionEntity::getWorkOrderId, workOrderId);
@@ -153,19 +169,11 @@ public class QualityInspectionService {
             wrapper.le(QualityInspectionEntity::getInspectionDate, inspectionDateTo);
         }
         wrapper.orderByDesc(QualityInspectionEntity::getCreatedAt);
-        
-        Page<QualityInspectionEntity> pageResult = qualityInspectionMapper.selectPage(new Page<>(p, s), wrapper);
-        
-        QualityInspectionDtos.PageResult<QualityInspectionDtos.QualityInspectionResponse> response = new QualityInspectionDtos.PageResult<>();
-        response.setRecords(pageResult.getRecords().stream()
-                .map(this::toResponse)
-                .toList());
-        response.setTotal(pageResult.getTotal());
-        response.setCurrent(pageResult.getCurrent());
-        response.setSize(pageResult.getSize());
-        response.setPages(pageResult.getPages());
-        
-        return response;
+
+        Page<QualityInspectionEntity> pageResult = qualityInspectionMapper.selectPage(
+                new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)), wrapper);
+
+        return PageQuery.toPageResult(pageResult, this::toResponse);
     }
 
     /**
@@ -194,64 +202,107 @@ public class QualityInspectionService {
 
     /**
      * 完成质量检验（设置检验结果）。
+     *
+     * @param qualifiedQuantity   合格数量，非负
+     * @param unqualifiedQuantity 不合格数量，非负
+     * @param result              检验结果：pass / fail / rework
      */
     @Transactional
-    public void completeQualityInspection(Long id, Integer qualifiedQuantity, Integer unqualifiedQuantity, String result, String defectDescription, String handlingAdvice) {
+    public void completeQualityInspection(Long id, Integer qualifiedQuantity, Integer unqualifiedQuantity,
+                                          String result, String defectDescription, String handlingAdvice) {
         QualityInspectionEntity inspection = qualityInspectionMapper.selectById(id);
         if (inspection == null) {
             throw BusinessException.notFound("质量检验记录不存在");
         }
-        if (!"pending".equals(inspection.getResult())) {
+        if (!RESULT_PENDING.equals(inspection.getResult())) {
             throw BusinessException.badRequest("只能完成待检验的质量检验记录");
         }
+        requireValidResult(result);
+        requireQuantity(qualifiedQuantity, "合格数量");
+        requireQuantity(unqualifiedQuantity, "不合格数量");
         inspection.setQualifiedQuantity(qualifiedQuantity);
         inspection.setUnqualifiedQuantity(unqualifiedQuantity);
-        inspection.setResult(result); // pass, fail, rework
+        inspection.setResult(result);
         inspection.setDefectDescription(defectDescription);
         inspection.setHandlingAdvice(handlingAdvice);
         inspection.setUpdatedAt(new Date());
         qualityInspectionMapper.updateById(inspection);
-        log.info("[MES QualityInspection] 完成质量检验记录 id={}, 结果={}, 合格={}, 不合格={}", id, result, qualifiedQuantity, unqualifiedQuantity);
+        log.info("[MES QualityInspection] 完成质量检验记录 id={}, 结果={}, 合格={}, 不合格={}",
+                id, result, qualifiedQuantity, unqualifiedQuantity);
     }
 
     /**
      * 根据工单ID获取质量检验汇总。
+     *
+     * @param workOrderId 工单ID
+     * @return 汇总结果；该工单无检验记录时各项计数为 0、合格率为 0.0
      */
-    public java.util.Map<String, Object> getQualitySummaryByWorkOrder(Long workOrderId) {
+    public QualityInspectionDtos.QualitySummaryResponse getQualitySummaryByWorkOrder(Long workOrderId) {
         LambdaQueryWrapper<QualityInspectionEntity> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(QualityInspectionEntity::getWorkOrderId, workOrderId);
         List<QualityInspectionEntity> inspections = qualityInspectionMapper.selectList(wrapper);
-        
+
         int totalInspectionQuantity = 0;
         int totalQualifiedQuantity = 0;
         int totalUnqualifiedQuantity = 0;
         int passCount = 0;
         int failCount = 0;
         int reworkCount = 0;
-        
+
         for (QualityInspectionEntity inspection : inspections) {
-            totalInspectionQuantity += inspection.getInspectionQuantity();
-            totalQualifiedQuantity += inspection.getQualifiedQuantity();
-            totalUnqualifiedQuantity += inspection.getUnqualifiedQuantity();
-            switch (inspection.getResult()) {
-                case "pass": passCount++; break;
-                case "fail": failCount++; break;
-                case "rework": reworkCount++; break;
-                default: break;
+            // 历史数据可能存在 NULL（例如建表默认值未生效），拆箱前先兜底为 0
+            totalInspectionQuantity += nvl(inspection.getInspectionQuantity());
+            totalQualifiedQuantity += nvl(inspection.getQualifiedQuantity());
+            totalUnqualifiedQuantity += nvl(inspection.getUnqualifiedQuantity());
+            String result = inspection.getResult();
+            if (RESULT_PASS.equals(result)) {
+                passCount++;
+            } else if (RESULT_FAIL.equals(result)) {
+                failCount++;
+            } else if (RESULT_REWORK.equals(result)) {
+                reworkCount++;
             }
         }
-        
-        java.util.Map<String, Object> summary = new java.util.HashMap<>();
-        summary.put("workOrderId", workOrderId);
-        summary.put("totalInspectionQuantity", totalInspectionQuantity);
-        summary.put("totalQualifiedQuantity", totalQualifiedQuantity);
-        summary.put("totalUnqualifiedQuantity", totalUnqualifiedQuantity);
-        summary.put("qualifiedRate", totalInspectionQuantity > 0 ? (double) totalQualifiedQuantity / totalInspectionQuantity : 0.0);
-        summary.put("passCount", passCount);
-        summary.put("failCount", failCount);
-        summary.put("reworkCount", reworkCount);
-        summary.put("totalInspections", inspections.size());
-        
+
+        QualityInspectionDtos.QualitySummaryResponse summary = new QualityInspectionDtos.QualitySummaryResponse();
+        summary.setWorkOrderId(workOrderId);
+        summary.setTotalInspectionQuantity(totalInspectionQuantity);
+        summary.setTotalQualifiedQuantity(totalQualifiedQuantity);
+        summary.setTotalUnqualifiedQuantity(totalUnqualifiedQuantity);
+        summary.setQualifiedRate(totalInspectionQuantity > 0
+                ? (double) totalQualifiedQuantity / totalInspectionQuantity
+                : 0.0);
+        summary.setPassCount(passCount);
+        summary.setFailCount(failCount);
+        summary.setReworkCount(reworkCount);
+        summary.setTotalInspections(inspections.size());
         return summary;
+    }
+
+    /** 校验检验结果取值。 */
+    /** 已出结论的记录只允许补充说明类字段，判定类字段一律不再接受修改。 */
+    private static void requirePendingFor(QualityInspectionEntity inspection, String field) {
+        if (!RESULT_PENDING.equals(inspection.getResult())) {
+            throw BusinessException.badRequest("检验结果已登记为 " + inspection.getResult()
+                    + "，不能再修改" + field + "；如需修正请新建检验记录");
+        }
+    }
+
+    private static void requireValidResult(String result) {
+        if (!VALID_RESULTS.contains(result)) {
+            throw BusinessException.badRequest("非法的检验结果：" + result);
+        }
+    }
+
+    /** 校验数量为非负整数。 */
+    private static void requireQuantity(Integer quantity, String fieldName) {
+        if (quantity == null || quantity < 0) {
+            throw BusinessException.badRequest(fieldName + "必须为非负整数");
+        }
+    }
+
+    /** Integer 求和兜底：null 视为 0，避免拆箱 NPE。 */
+    private static int nvl(Integer value) {
+        return value == null ? 0 : value;
     }
 }

@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.mes;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.mes.dto.WorkOrderDtos;
@@ -58,7 +59,7 @@ public class WorkOrderController {
 
     @GetMapping
     @Operation(summary = "查询工单列表")
-    public Result<WorkOrderDtos.PageResult<WorkOrderDtos.WorkOrderResponse>> list(
+    public Result<PageResult<WorkOrderDtos.WorkOrderResponse>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,
             @RequestParam(required = false) Long planId,
@@ -88,6 +89,13 @@ public class WorkOrderController {
     @Operation(summary = "暂停工单")
     public Result<Void> pause(@PathVariable Long id) {
         workOrderService.pauseWorkOrder(id);
+        return Resp.okMsg("ok");
+    }
+
+    @PostMapping("/{id}/resume")
+    @Operation(summary = "恢复工单")
+    public Result<Void> resume(@PathVariable Long id) {
+        workOrderService.resumeWorkOrder(id);
         return Resp.okMsg("ok");
     }
 
