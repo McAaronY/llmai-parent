@@ -310,11 +310,14 @@ llm:
 # ===== SpringDoc OpenAPI 配置 =====
 springdoc:
   group-configs:
-    - group: 'flowable'
-      description: 'Flowable 工作流管理 API'
-      paths-to-match: ['/api/flowable/**']
+    - group: 'mes'
+      description: 'MES 制造执行系统 API'
+      paths-to-match: ['/api/mes/**']
 
 # ===== Flowable 工作流配置 =====
-flowable:
-  process:
-    enabled: true
+# 开关默认关闭：当前开发尚未进入工作流模块。
+# 打开后 FlowableConfig 才会装配 ProcessEngine，并在首次启动时自动建表。
+# 注意：flowable.process.enabled 是无效配置（引擎已无 boot starter，无代码读取它），已删除。
+llmai:
+  flowable:
+    enabled: false

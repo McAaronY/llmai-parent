@@ -57,7 +57,11 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- Flowable 工作流引擎 -->
+        <!-- Flowable 工作流引擎核心库（不含 autoconfigure） -->
+        <!-- 注意：不引 flowable-spring-boot-starter-process。starter 会通过 spring.factories
+             自动注册 ProcessEngineAutoConfiguration，Spring Boot 启动时就会建表，
+             并启动异步执行器后台轮询；与 llmai.flowable.enabled 开关无关，无法在代码层拦截。
+             此处只依赖引擎核心，由 FlowableConfig 在开关打开时手工装配。 -->
         <dependency>
             <groupId>org.flowable</groupId>
             <artifactId>flowable-engine</artifactId>
@@ -71,7 +75,7 @@
         </dependency>
         <dependency>
             <groupId>org.flowable</groupId>
-            <artifactId>flowable-spring-boot-starter-process</artifactId>
+            <artifactId>flowable-spring</artifactId>
             <version>${flowable.version}</version>
         </dependency>
 

@@ -7,12 +7,14 @@ import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.task.api.Task;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/flowable")
+@ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
 public class FlowableController {
 
     @Autowired
