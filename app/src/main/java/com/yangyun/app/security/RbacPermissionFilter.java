@@ -69,8 +69,8 @@ public class RbacPermissionFilter extends OncePerRequestFilter {
         }
 
         Set<String> userRoles = extractRoleCodes(auth);
-        // 超管直接放行
-        if (userRoles.contains(RbacService.SUPER_ROLE)) {
+        // 超管/最高业务角色（admin、CEO）直接放行
+        if (RbacService.isSuperRole(userRoles)) {
             chain.doFilter(request, response);
             return;
         }

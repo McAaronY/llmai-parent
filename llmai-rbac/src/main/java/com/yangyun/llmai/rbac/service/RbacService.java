@@ -38,8 +38,19 @@ public class RbacService {
 
     /** 内置超管角色编码：拥有该角色可直接放行所有受保护接口。 */
     public static final String SUPER_ROLE = "admin";
+    /** 最高业务角色编码：CEO 拥有全部业务接口权限（仍需 admin 访问管理接口）。 */
+    public static final String CEO_ROLE = "ceo";
     /** 内置普通用户角色编码。 */
     public static final String DEFAULT_ROLE = "user";
+
+    /**
+     * 是否属于「超管放行」角色（admin 或 CEO）。
+     * 拥有这些角色时跳过 API 权限点校验。
+     */
+    public static boolean isSuperRole(Set<String> userRoles) {
+        return userRoles != null
+                && (userRoles.contains(SUPER_ROLE) || userRoles.contains(CEO_ROLE));
+    }
 
     private final RbacRoleGroupMapper roleGroupMapper;
     private final RbacRoleMapper roleMapper;
@@ -362,25 +373,41 @@ public class RbacService {
      * @return 命中的权限点；未命中返回 {@code null}（表示无权限约束，放行）
      */
     public RbacApiPermissionEntity findMatchingPermission(String method, String uri) {
-        RbacApiPermissionEntity exact = null;
-        RbacApiPermissionEntity anyMethod = null;
         List<RbacApiPermissionEntity> all = apiPermissionMapper.selectList(null);
         String upperMethod = method == null ? "ALL" : method.trim().toUpperCase();
+        RbacApiPermissionEntity best = null;
         for (RbacApiPermissionEntity p : all) {
             boolean pathMatch = pathMatcher.match(p.getPath(), uri);
             if (!pathMatch) {
                 continue;
             }
-            if (p.getMethod() == null || p.getMethod().isBlank() || "ALL".equals(p.getMethod())) {
-                if (anyMethod == null) {
-                    anyMethod = p;
-                }
-            } else if (p.getMethod().equalsIgnoreCase(upperMethod)) {
-                exact = p;
-                break;
+            // 方法不匹配且非 ALL 则跳过
+            boolean methodMatch = "ALL".equals(p.getMethod())
+                    || p.getMethod() == null || p.getMethod().isBlank()
+                    || p.getMethod().equalsIgnoreCase(upperMethod);
+            if (!methodMatch) {
+                continue;
+            }
+            // 选择「最具体」权限点：路径模板越长越具体；同样长度方法精确匹配优先
+            if (best == null || moreSpecificThan(p, best, upperMethod)) {
+                best = p;
             }
         }
-        return exact != null ? exact : anyMethod;
+        return best;
+    }
+
+    /** 判断 p 是否比 best 更具体（优先更长 path，其次方法精确匹配）。 */
+    private boolean moreSpecificThan(RbacApiPermissionEntity p, RbacApiPermissionEntity best,
+            String upperMethod) {
+        int lp = p.getPath() == null ? 0 : p.getPath().length();
+        int lb = best.getPath() == null ? 0 : best.getPath().length();
+        if (lp != lb) {
+            return lp > lb;
+        }
+        // 同 path 长度：精确方法优先于 ALL
+        boolean pExact = p.getMethod() != null && p.getMethod().equalsIgnoreCase(upperMethod);
+        boolean bExact = best.getMethod() != null && best.getMethod().equalsIgnoreCase(upperMethod);
+        return pExact && !bExact;
     }
 
     /**
