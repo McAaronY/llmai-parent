@@ -46,10 +46,35 @@ public class JwtService {
      * </p>
      */
     public String generate(long userId, String username, String role, int passwordVersion) {
+        return generate(userId, username, role, null, passwordVersion);
+    }
+
+    /**
+     * 签发 token（多角色版）。
+     * <p>
+     * 把 {@code users.role} 与 RBAC 多角色合并成 {@code roles} 数组写入 claims，
+     * 同时保留 {@code role} 字段兼容旧前端。extraRoles 为 {@code null} 时仅用主角色。
+     * </p>
+     */
+    public String generate(long userId, String username, String role, java.util.Set<String> extraRoles,
+            int passwordVersion) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("user_id", userId);
         claims.put("username", username);
         claims.put("role", role);
+        // 合并多角色：主角色 + RBAC 附加角色，去重，统一小写
+        java.util.Set<String> all = new java.util.LinkedHashSet<>();
+        if (role != null && !role.isBlank()) {
+            all.add(role.trim().toLowerCase());
+        }
+        if (extraRoles != null) {
+            for (String r : extraRoles) {
+                if (r != null && !r.isBlank()) {
+                    all.add(r.trim().toLowerCase());
+                }
+            }
+        }
+        claims.put("roles", new java.util.ArrayList<>(all));
         claims.put("password_version", passwordVersion);
 
         Date now = new Date();

@@ -58,6 +58,7 @@
         <module>llmai-oa</module>
         <module>llmai-mes</module>
         <module>llmai-flowable</module>
+        <module>llmai-rbac</module>
         <module>app</module>
     </modules>
 
@@ -108,6 +109,11 @@
             <dependency>
                 <groupId>com.yangyun</groupId>
                 <artifactId>llmai-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.yangyun</groupId>
+                <artifactId>llmai-rbac</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <!-- ===== 架构文档要求的三方依赖版本管理 ===== -->

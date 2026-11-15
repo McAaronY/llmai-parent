@@ -19,6 +19,7 @@ import com.yangyun.llmai.common.security.JwtService;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
+import com.yangyun.llmai.rbac.service.RbacService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,11 +37,14 @@ public class AuthController {
     private final UserService userService;
     private final JwtService jwtService;
     private final OAuthService oauthService;
+    private final RbacService rbacService;
 
-    public AuthController(UserService userService, JwtService jwtService, OAuthService oauthService) {
+    public AuthController(UserService userService, JwtService jwtService, OAuthService oauthService,
+            RbacService rbacService) {
         this.userService = userService;
         this.jwtService = jwtService;
         this.oauthService = oauthService;
+        this.rbacService = rbacService;
     }
 
     public record LoginRequest(
@@ -58,19 +62,22 @@ public class AuthController {
             @NotBlank(message = "newPassword 必填") @Size(min = 8, message = "newPassword 长度不能少于 8 位") String newPassword) {
     }
 
+    /** 登录成功载荷：data.token / data.expires / data.role（结构保持不变）。 */
+    public record LoginResponse(String token, long expires, String role) {
+    }
+
     @PostMapping("/login")
     @Operation(summary = "登录签发 JWT")
-    public Result<Map<String, Object>> login(@Valid @RequestBody LoginRequest req) {
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest req) {
         var user = userService.login(req.username(), req.password());
         // 携带 passwordVersion 用于"改密后让旧 token 失效"
         int pv = user.getPasswordVersion() == null ? 0 : user.getPasswordVersion();
-        String token = jwtService.generate(user.getId(), user.getUsername(), user.getRole(), pv);
+        // 合并 RBAC 多角色：users.role 主角色 + rbac_user_role 附加角色 → roles 数组写入 JWT
+        java.util.Set<String> extraRoles = rbacService.listUserRoleCodes(user.getId());
+        String token = jwtService.generate(user.getId(), user.getUsername(), user.getRole(), extraRoles, pv);
         long expires = Instant.now().getEpochSecond() + JwtService.EXPIRE_SECONDS;
         // 登录凭证放在 data 下，前端从 data.token / data.expires / data.role 取
-        return Resp.ok(Map.of(
-                "token", token,
-                "expires", expires,
-                "role", user.getRole()));
+        return Resp.ok(new LoginResponse(token, expires, user.getRole()));
     }
 
     @PostMapping("/register")

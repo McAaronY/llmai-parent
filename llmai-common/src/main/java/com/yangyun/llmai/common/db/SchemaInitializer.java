@@ -271,6 +271,75 @@ public class SchemaInitializer {
                     updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES质量检验记录表'
                 """);
+        // 角色权限管理 - 角色分组表 rbac_role_group
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS rbac_role_group (
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    code       VARCHAR(50) NOT NULL COMMENT '分组编码（唯一）',
+                    name       VARCHAR(100) NOT NULL COMMENT '分组名称',
+                    sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号，越小越靠前',
+                    remark     VARCHAR(500) NULL COMMENT '备注',
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    UNIQUE KEY uk_rbac_role_group_code (code)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色分组表'
+                """);
+        // 角色权限管理 - 角色表 rbac_role
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS rbac_role (
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    code       VARCHAR(50) NOT NULL COMMENT '角色编码（唯一）',
+                    name       VARCHAR(100) NOT NULL COMMENT '角色名称',
+                    group_id   BIGINT NULL COMMENT '所属角色分组ID（rbac_role_group.id）',
+                    builtin    INT NOT NULL DEFAULT 0 COMMENT '是否内置角色：1内置(不可删) 0自定义',
+                    remark     VARCHAR(500) NULL COMMENT '备注',
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    UNIQUE KEY uk_rbac_role_code (code),
+                    INDEX idx_rbac_role_group (group_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色表'
+                """);
+        // 角色权限管理 - 用户-角色关联表 rbac_user_role
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS rbac_user_role (
+                    id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    user_id    BIGINT NOT NULL COMMENT '用户ID（users.id）',
+                    role_id    BIGINT NOT NULL COMMENT '角色ID（rbac_role.id）',
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    UNIQUE KEY uk_rbac_user_role (user_id, role_id),
+                    INDEX idx_rbac_user_role_role (role_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户-角色关联表'
+                """);
+        // 角色权限管理 - API 权限点表 rbac_api_permission
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS rbac_api_permission (
+                    id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+                    method        VARCHAR(16) NOT NULL DEFAULT 'ALL' COMMENT 'HTTP方法：GET/POST/PUT/DELETE/PATCH/ALL',
+                    path          VARCHAR(255) NOT NULL COMMENT '路径模板（Ant风格，如 /api/mes/work-orders/**）',
+                    allowed_roles VARCHAR(500) NOT NULL DEFAULT '' COMMENT '允许角色编码集合（逗号分隔，空=任意登录用户）',
+                    description   VARCHAR(500) NULL COMMENT '权限描述',
+                    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    INDEX idx_rbac_api_perm_method_path (method, path)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='API权限点表'
+                """);
+        seedRbacRoles();
+    }
+
+    /** 种子角色：admin（超管）/ user（普通用户），幂等 INSERT IGNORE。 */
+    private void seedRbacRoles() {
+        jdbcTemplate.execute("""
+                INSERT IGNORE INTO rbac_role_group (code, name, sort_order)
+                VALUES ('platform', '平台管理组', 1)
+                """);
+        jdbcTemplate.execute("""
+                INSERT IGNORE INTO rbac_role (code, name, builtin)
+                VALUES ('admin', '管理员', 1)
+                """);
+        jdbcTemplate.execute("""
+                INSERT IGNORE INTO rbac_role (code, name, builtin)
+                VALUES ('user', '普通用户', 1)
+                """);
     }
 
     /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */

@@ -68,7 +68,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
             Converter<Jwt, ? extends AbstractAuthenticationToken> jwtAuthenticationConverter,
-            UserMapper userMapper) throws Exception {
+            UserMapper userMapper, RbacPermissionFilter rbacPermissionFilter) throws Exception {
         http.csrf(csrf -> csrf.disable()).cors(cors -> {
         }).sessionManagement(
                 session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -104,7 +104,10 @@ public class SecurityConfig {
                         .jwtAuthenticationConverter(jwtAuthenticationConverter)))
                 // JWT 验签通过后回查数据库确认用户存在（仅针对 go-web-server 签发的 token）
                 .addFilterAfter(new UserExistenceCheckFilter(userMapper, objectMapper),
-                        BearerTokenAuthenticationFilter.class);
+                        BearerTokenAuthenticationFilter.class)
+                // RBAC 细粒度权限：按接口权限点校验用户角色
+                .addFilterAfter(rbacPermissionFilter,
+                        UserExistenceCheckFilter.class);
         return http.build();
     }
 
@@ -132,16 +135,27 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
-    /** 角色提取：读取 role 字符串 claim，统一转大写（role=admin → ROLE_ADMIN）。 */
+    /** 角色提取：读取 roles 数组 + role 字符串，统一转大写（role=admin → ROLE_ADMIN）。 */
     public static class CustomJwtGrantedAuthoritiesConverter
             implements Converter<Jwt, Collection<GrantedAuthority>> {
         @Override
         public Collection<GrantedAuthority> convert(Jwt jwt) {
             Set<GrantedAuthority> authorities = new HashSet<>();
-            String role = jwt.getClaimAsString("role");
-            if (role != null && !role.isBlank()) {
-                // hasRole("ADMIN") 要求 ROLE_ADMIN；历史签发的 role 为小写 admin，必须归一化
-                authorities.add(new SimpleGrantedAuthority("ROLE_" + role.trim().toUpperCase()));
+            // 多角色：优先读 roles 数组 claim（RBAC 多角色）；兼容旧 token 的单 role 字段
+            Object rolesClaim = jwt.getClaims().get("roles");
+            if (rolesClaim instanceof Collection<?> list) {
+                for (Object o : list) {
+                    if (o != null && !o.toString().isBlank()) {
+                        authorities.add(new SimpleGrantedAuthority(
+                                "ROLE_" + o.toString().trim().toUpperCase()));
+                    }
+                }
+            } else {
+                String role = jwt.getClaimAsString("role");
+                if (role != null && !role.isBlank()) {
+                    // hasRole("ADMIN") 要求 ROLE_ADMIN；历史签发的 role 为小写 admin，必须归一化
+                    authorities.add(new SimpleGrantedAuthority("ROLE_" + role.trim().toUpperCase()));
+                }
             }
             return authorities;
         }
