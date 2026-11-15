@@ -74,7 +74,7 @@
 | `AGENT_RUNTIME_DESIGN.md` | Agent 运行模型：`ToolOutcome`（错误/不可重试）+ 批内终止收尾，参考 pi agent-core |
 | `LLM_Memory.md` | 记忆系统：滑动窗口 + 语义记忆、累计需求、存储抽象、查询接口 |
 
-### `modules/` — 模块实现（5 份）
+### `modules/` — 模块实现（6 份）
 
 | 文档 | 对应模块 |
 |---|---|
@@ -82,6 +82,7 @@
 | `llmai-bot.md` | `llmai-bot` — 热数据迁移 Redis、禁言与私聊、内置游戏 |
 | `llmai-mes.md` | `llmai-mes` — 生产计划/工单/质量检验三个子模块、状态机、接口清单与已知约束 |
 | `llmai-oa.md` | `llmai-oa` — 公告/考勤/请假三个子模块、状态机、接口清单与已知约束 |
+| `llmai-rbac.md` | `llmai-rbac` — 多角色/角色分组/用户授权/API 权限点、方案 A 鉴权模型与约束 |
 | `llmai-skills.md` | `llmai-agent/.../skill/` — Agent Skills 协议、三层渐进式披露、暴露模式 |
 
 ### `review/` — 待评审提案
@@ -94,7 +95,7 @@
 > 本目录文档均为**未执行**的方案。`OA_TECH_DEBT.md` 中 D10（鉴权）与 D4（审批人）
 > 涉及破坏性接口变更，执行前需与前端对齐版本。
 
-### `frontend/` — 前端契约（9 份）
+### `frontend/` — 前端契约（11 份）
 
 | 文档 | 内容 |
 |---|---|
@@ -105,8 +106,10 @@
 | `CHAT_HISTORY_USER_BINDING_REQUIREMENT.md` | 聊天历史与用户绑定需求 |
 | `AI_CHAT_FILE_UPLOAD_AND_LLM_PROVIDER_ADMIN_REQUIREMENT.md` | 文件上传 + LLM 供应商管理需求 |
 | `FRONTEND_AI_CHAT_FILE_AND_LLM_ADMIN_GUIDE.md` | 上述需求的联调指南 |
-| `OA_MES_Flowable_API_Requirement.md` | OA/MES 工作流需求 |
+| `OA_MES_FRONTEND_INTEGRATION.md` | **OA/MES 前端对接主文档**：字段定义、状态机、校验规则、已知缺陷与规避 |
+| `OA_MES_Flowable_API_Requirement.md` | OA/MES 工作流需求（含已下线的 Flowable 章节，接口清单以主文档为准）|
 | `OA_MES_Flowable_API_Guide.md` | OA/MES 工作流联调指南 |
+| `RBAC_API_REQUIREMENT.md` | RBAC 多角色权限：角色分组/角色/用户授权/API 权限点接口与全局测试指引 |
 
 ### `mcp/` — MCP 专题（4 份）
 
