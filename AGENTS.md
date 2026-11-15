@@ -1,91 +1,104 @@
+# 通用 Agent 开发规范
 
-# AGENT+BOT+BLOG+Bot 多模块项目
-
-## 开发注意事项
-
-1. 保证每一次修改代码必须要正常运行
-2. 编写的代码进行通俗易懂，不需要使用特殊的技巧
-3. 系统的功能能需要根据开发环境和依赖进行实现，如果实现不可需提供用户
-4. 每一个功能开发必须要有关键的日志和测试用例，并且测试用例必须通过
-5. 必须要根据项目的架构进行开发代码
-6. 编写完的啊批,需要在swagger-ui进行合理分组
-7. 每一接口功能，都需要生成一个前端的开发需求文档，放到 docs/frontend 目录中
-8. 测试完，需要关闭端口，无论是你自己还是用户
-9. 编写代码时不能产生无用文件和垃圾文件，保证代码库的简洁和干净
-   - 禁止留下备份/临时文件（如 `*.bak`、`*.tmp`、`~`、`.swp`）
-   - 禁止把编译产物（`.class`/`jar`）、OS 系统文件（如 `.DS_Store`）、调试日志、一次性脚本提交进仓库；确需本地产物时先加入 `.gitignore`
-   - 开发过程中产生的无用文件必须即时清理，任务完成前确认工作区无多余文件
+> 适用于所有软件项目的通用开发规范  
+> 强制执行，违反规则的 PR 会被退回。
 
 ---
-###  禁止事项
-1. 不能在系统中安装其软件,如果需要安装必须需要问题用户是否可以
-2. 不能读取开发目录以外的目录,以及和项目无关的信息
-3. 不能上传用户的敏感数据,特别是发布的环境变量参数
 
+## 一、开发流程（强制顺序）
 
-## 6. 接口响应统一规范（强制）
+```
+需求 → 整理功能 & 拆分需求 → 形成开发功能点文档 → 编写代码 → 验证测试 → 形成交付文档
+```
 
-> 本规范从 2025-09 起强制执行。所有 **HTTP REST 接口** 的响应体必须符合
-> 以下结构；不遵守的 PR 会被退回。
+每一环节不可跳过，交付前必须完成后一环节。
 
-### 6.1 响应体三段式
+---
+
+## 二、代码质量与架构原则
+
+1. **系统始终可运行**：每次修改代码后系统必须能正常运行，功能实现需匹配开发环境与依赖。
+2. **代码通俗易懂**：不使用特殊技巧，不炫技。
+3. **遵循项目架构**：按既有架构开发，不随意引入新模式。
+4. **数据表和实体一致**：必须保证数据库的必填字段在开发过程中与写入数据库的代码一一对应，不能出现 `Field 'planner_id' doesn't have a default value` 这类错误。
+5. **关键日志 + 测试用例**：功能开发必须带关键日志和测试用例，且**测试用例必须全部通过**。
+6. **接口文档与前端交付**：
+   - 接口在 **swagger-ui**（或项目约定的 API 文档工具）中合理分组；
+   - 每个接口生成前端开发需求文档，放到 `docs/frontend` 目录。
+7. **验证与收尾**：
+   - 测试完**关闭端口**；
+   - 确保每个接口都返回 **200 正常状态**后，才能告知用户功能完成。
+8. **保持代码库干净**：
+   - 禁止备份/临时文件（`*.bak`、`*.tmp`、`~`、`.swp`）；
+   - 禁止提交编译产物（`.class`/`jar`/`dist`/`build`）、OS 文件（`.DS_Store`）、调试日志、一次性脚本；
+   - 确需本地产物时先加入 `.gitignore`；
+   - 开发中产生的无用文件**即时清理**，任务完成前确认工作区无多余文件。
+
+---
+
+## 三、禁止事项
+
+1. ❌ 不能在系统中安装软件；如确需安装，**必须先询问用户**是否允许。
+2. ❌ 不能读取开发目录以外的目录，以及和项目无关的信息。
+3. ❌ 不能上传用户的敏感数据，特别是发布环境的环境变量参数。
+
+---
+
+## 四、接口响应统一规范（强制）
+
+### 4.1 响应体三段式
+
+所有 **HTTP REST 接口**响应体必须为：
 
 ```json
 {
-  "code":    200,
+  "code": 200,
   "message": "ok",
-  "data":    { ... }   // 业务数据；失败时为 null
+  "data": {}
 }
 ```
 
-| 字段     | 类型    | 必填 | 说明                                                                       |
-|----------|---------|------|----------------------------------------------------------------------------|
-| `code`   | int     | ✅   | 业务状态码：`200`=成功；`4xx`=业务错误；`5xx`=系统错误                     |
-| `message`| string  | ✅   | 人类可读提示。成功时通常为 `"ok"`；失败时为错误描述                        |
-| `data`   | object  | ✖    | 业务载荷。失败时统一为 `null`（**保留 key，值为 null**，不省略整个字段）  |
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `code` | int | ✅ | 业务状态码：`200`=成功；`4xx`=业务错误；`5xx`=系统错误 |
+| `message` | string | ✅ | 人类可读提示，成功通常为 `"ok"` |
+| `data` | object | ✖ | 业务载荷；失败时统一为 `null`（**保留 key，值为 null**，不省略字段） |
 
-**HTTP 状态码**：除 `401/403/404/500` 等网关级错误由框架直接返回外，业务错误
-**HTTP 状态恒为 200**，真正的错误码由 `code` 字段表达（与 Go 版前端兼容约定）。
+**HTTP 状态码约定**：除 `401/403/404/500` 等网关级错误由框架直接返回外，业务错误的 **HTTP 状态恒为 200**，真正的错误码由 `code` 字段表达。
 
-### 6.2 后端实现（必须）
+### 4.2 后端实现（必须）
 
-后端只允许通过 `com.yangyun.llmai.common.web.Resp` 工厂方法构造响应，
-**禁止**在 Controller / Service 里直接 `new HashMap<>()` 然后 put `"code"`。
+只允许通过项目统一的响应工厂类（如 `Resp`）构造响应，**禁止**在 Controller/Service 里手工拼装 `code`/`message`。
 
 ```java
 // ✅ 推荐
-return Resp.ok(user);                       // 成功 + data
-return Resp.okMsg("保存成功");              // 成功 + 仅 message
-return Resp.err(400, "参数不合法");         // 业务错误
-return Resp.ok(Map.of("list", rows, "total", total));  // data 内嵌结构
+return Resp.ok(data);                 // 成功 + data
+return Resp.okMsg("保存成功");        // 成功 + 仅 message
+return Resp.err(400, "参数不合法");   // 业务错误
 
 // ❌ 禁止
-return Map.of("code", 200, "data", user);
-return new Result<>(200, "ok", user);       // 包内可见，外部应走 Resp
+return Map.of("code", 200, "data", data);
 ```
 
-### 6.3 Controller 写法（必须）
+### 4.3 Controller 写法
 
 ```java
-// ✅ Controller 方法直接返回 Result<T>，泛型尽量具体（不要 Result<Object>）
+// ✅ Controller 直接返回强类型 Result<T>，泛型尽量具体
 @GetMapping("/users/{id}")
 public Result<UserDto> getUser(@PathVariable Long id) {
-    UserDto u = userService.findById(id);
-    if (u == null) return Resp.err(404, "用户不存在");
-    return Resp.ok(u);
+    return userService.findById(id);
 }
 ```
 
-- **不要**二次包装：Service 返回的 `Result<T>` 直接 return，不要再 `Resp.of("code", 200, "data", result)`。
-- **不要**用 `Result<Object>` / `Map<String, Object>` 当返回类型 — 让 Swagger / 静态分析
-  失去类型保护。
+- **不要**二次包装：Service 返回的 `Result<T>` 直接 return。
+- **不要**用 `Result<Object>` / `Map<String, Object>` 当返回类型，避免失去类型保护。
 
-### 6.4 Service 层（建议）
+### 4.4 Service 层（建议）
 
-业务 Service 方法同样返回 `Result<T>`，这样：
+业务 Service 方法同样返回 `Result<T>`：
 
 1. Controller 不必关心 code/message 拼装；
-2. Service 异常 → 抛 `BusinessException(code, msg)`，由 `GlobalExceptionHandler` 统一转 `Result.err(...)`；
+2. Service 异常 → 抛 `BusinessException(code, msg)`，由全局异常处理器统一转 `Result.err(...)`；
 3. 单元测试可直接断言 `result.getCode()` / `result.getData()`。
 
 ```java
@@ -96,60 +109,238 @@ public Result<UserDto> findById(Long id) {
 }
 ```
 
-### 6.5 异常处理（自动）
+### 4.5 异常处理（自动）
 
-- 业务异常 → 抛 `BusinessException(code, msg)`，`GlobalExceptionHandler` 捕获并转 `Result.err(...)`。
-- 校验失败 → `@Valid` 抛 `MethodArgumentNotValidException` → 自动 `400 + 校验消息`。
+- 业务异常 → 抛 `BusinessException(code, msg)`，全局异常处理器捕获转 `Result.err(...)`；
+- 校验失败 → `@Valid` 抛 `MethodArgumentNotValidException` → 自动 `400 + 校验消息`；
 - 兜底异常 → 任意 `Exception` → `500 + "服务器内部错误"`（已记 ERROR 日志）。
 
-**不要**在 Controller 里 `try/catch` 后 `return Resp.err(...)` — 抛异常更干净。
+**不要**在 Controller 里 `try/catch` 后 `return Resp.err(...)`——抛异常更干净。
 
-### 6.6 不适用本规范的范围
+### 4.6 不适用本规范的范围
 
-以下场景**不**走统一 `Result` 结构，保持原有协议：
+| 场景 | 原因 |
+|------|------|
+| WebSocket 消息 | 协议本身是消息类型三段式结构 |
+| 第三方 Webhook | 按第三方约定的固定结构返回 |
+| 文件下载 / SSE / 二进制流 | 由 `produces` 决定，不能套 JSON 包装 |
+| 框架自身接口（SpringDoc / Actuator 等） | 由框架管理 |
 
-| 场景                                | 原因                                     |
-|-------------------------------------|------------------------------------------|
-| WebSocket 消息（`/public/ws`）      | 协议本身是 `type/from/payload` 三段式    |
-| Telegram Webhook（`/public/hook`）  | 固定 `{"code":200,"data":{"status":"ok"}}`（仍然符合本规范，方便复用） |
-| 文件下载 / SSE / 二进制流           | 由 `produces` 决定，不能套 JSON 包装     |
-| SpringDoc / Actuator 自身接口       | 由框架管理                                |
-
-### 6.7 前端解析路径（必须稳定）
+### 4.7 前端解析路径（必须稳定）
 
 前端统一从 `code` 判业务结果，从 `data` 取业务字段：
 
 ```js
 const res = await fetch('/api/foo');
 const body = await res.json();      // { code, message, data }
-if (body.code === 200) {            // 业务成功
+if (body.code === 200) {
     use(body.data);
 } else {
     toast.error(body.message);
 }
 ```
 
-**禁止前端依赖顶层自定义字段**（如 `output` / `result` / `cpus` / `memInfo`）。
-所有业务字段必须在 `data` 下：
+**禁止前端依赖顶层自定义字段**（如 `output` / `result`），所有业务字段必须在 `data` 下。
 
-| 旧字段（已废弃）                     | 新位置                    |
-|--------------------------------------|---------------------------|
-| `body.users`                         | `body.data.users`         |
-| `body.result`                        | `body.data.result`        |
-| `body.output`                        | `body.data.output`        |
-| `body.cpus` / `body.memInfo`         | `body.data.cpus` / `body.data.memInfo` |
-| `body.files`                         | `body.data.files`         |
-| `body.token` / `body.expires` / `body.role` | `body.data.token` / `body.data.expires` / `body.data.role` |
+### 4.8 历史风格迁移
 
-### 6.8 工具类参考
+旧的手工 Map 拼装 API 仅保留为 `@Deprecated`，供老代码平滑迁移；**新代码一律使用统一工厂方法**。
 
-- `com.yangyun.llmai.common.web.Result<T>` — 强类型响应体（包内构造，外部请用 Resp）
-- `com.yangyun.llmai.common.web.Resp` — Controller/Service 用的工厂方法
-- `com.yangyun.llmai.common.web.BusinessException` — 业务异常
-- `com.yangyun.llmai.common.web.GlobalExceptionHandler` — 全局异常兜底
+---
 
-### 6.9 历史 Map 风格（仅供迁移期参考，新代码禁止使用）
+## 五、数据库开发规范（强制）
 
-`Resp.of(...)` / `Resp.of("code", 200, "key", value)` 等旧 API 仍保留为 `@Deprecated`，
-仅供 `BotAdminService.RespMap` 等老内部代码平滑迁移使用；**新代码一律用
-`Resp.ok(...)` / `Resp.okMsg(...)` / `Resp.err(...)`**。
+### 5.1 设计原则
+
+1. **表名 / 字段名统一风格**：小写 + 下划线（`snake_case`），表名用复数，字段名见名知意，禁止拼音缩写。
+2. **每张表必须有主键**：优先自增 `BIGINT` 或雪花 ID，禁止无主键表。
+3. **必备审计字段**：至少包含 `created_at`、`updated_at`；逻辑删除用 `deleted`（0/1）或 `deleted_at`，二选一并全库统一。
+4. **字段可空性明确**：能 `NOT NULL` 的字段一律 `NOT NULL` 并给默认值，避免三态（NULL/空/值）混乱。
+5. **实体与表结构一一对应**：数据库必填字段（`NOT NULL` 且无默认值）必须在实体/DTO 与写入逻辑中全部赋值，禁止依赖数据库兜底默认值。
+6. **金额、时间等敏感类型**：金额用 `DECIMAL`，禁止 `FLOAT/DOUBLE`；时间统一 `DATETIME` 或 `TIMESTAMP`，全库时区一致。
+7. **字符集与排序规则**：统一 `utf8mb4`，排序规则全库一致。
+
+### 5.2 命名与约束
+
+| 对象 | 命名规则 | 示例 |
+|------|----------|------|
+| 表 | `业务前缀_复数名词` | `sys_user`、`biz_order` |
+| 主键 | `id` | `id` |
+| 外键字段 | `关联表名单数_id` | `user_id` |
+| 普通索引 | `idx_表名_字段` | `idx_user_phone` |
+| 唯一索引 | `uk_表名_字段` | `uk_user_email` |
+| 外键约束 | `fk_表名_关联表` | `fk_order_user` |
+
+- 索引、约束必须显式命名，禁止依赖数据库自动生成的名字。
+- 禁止使用数据库保留字作为表名/字段名（如 `order`、`key`、`desc`）。
+
+### 5.3 索引规范
+
+1. 高频查询条件、`JOIN` 关联字段、`ORDER BY` 字段必须建索引。
+2. 联合索引遵循**最左前缀**原则，字段顺序按区分度从高到低。
+3. 单表索引数量控制在合理范围（一般 ≤ 5 个），写多读少的表慎加索引。
+4. 禁止在索引列上做函数运算或隐式类型转换，否则索引失效。
+5. 大字段（`TEXT`/`BLOB`）不建普通索引，必要时用前缀索引。
+
+### 5.4 SQL 编写规范
+
+1. **禁止 `SELECT *`**，只查需要的列。
+2. **禁止拼接 SQL**，必须使用参数化查询 / ORM 预编译，防 SQL 注入。
+3. 批量操作必须分批（如每批 500~1000 条），禁止一次性大事务。
+4. 更新/删除必须带 `WHERE` 条件；生产环境禁止无 `WHERE` 的 `UPDATE`/`DELETE`。
+5. 分页查询深分页（`LIMIT offset, n` 且 offset 很大）改用游标/主键范围查询。
+6. 复杂 SQL 必须 `EXPLAIN` 验证执行计划，禁止全表扫描出现在高频接口中。
+
+### 5.5 事务规范
+
+1. 事务边界放在 **Service 层**，Controller 不开启事务。
+2. 事务内**禁止远程调用、HTTP 请求、发消息等耗时操作**，避免长事务锁表。
+3. 事务方法保持短小，只包裹必要的写操作。
+4. 明确传播行为与隔离级别，默认 `REQUIRED` + 数据库默认隔离级别即可，特殊场景显式声明。
+5. 事务中捕获异常后若继续抛出，注意 `rollbackFor` 配置，避免异常被吞导致不回滚。
+
+### 5.6 迁移与版本管理
+
+1. 所有表结构变更必须通过**版本化迁移脚本**（如 Flyway / Liquibase）管理，禁止手工改生产库。
+2. 迁移脚本按版本号顺序命名，只增不改，已执行的脚本禁止修改。
+3. 每次迁移脚本必须可重复执行校验（幂等）或明确标注不可重复。
+4. 变更脚本与代码同 PR 提交，交付文档中记录变更内容与回滚方案。
+
+### 5.7 数据安全
+
+1. 密码、令牌等敏感字段**必须加密存储**（如 BCrypt），禁止明文。
+2. 手机号、身份证等 PII 字段按需脱敏展示，日志中禁止打印敏感字段。
+3. 数据库账号最小权限原则：应用账号只授予业务所需 DML 权限，禁止 `DROP`/`GRANT` 等高危权限。
+4. 生产库连接信息通过环境变量/配置中心注入，**禁止硬编码进代码或提交到仓库**。
+5. 测试数据使用脱敏/伪造数据，禁止把生产数据导入开发环境。
+
+### 5.8 ORM / Mapper 使用规范
+
+1. 简单 CRUD 用 ORM，复杂统计/多表关联可写 XML/原生 SQL，但必须参数化。
+2. 实体类与表结构一一对应，字段变更同步更新实体与迁移脚本。
+3. 禁止在循环中逐条查询（N+1 问题），改用批量查询或 `IN`。
+4. 逻辑删除的表，查询必须自动带 `deleted = 0` 条件（全局拦截或统一封装）。
+
+---
+
+## 六、数据验证规范（强制）
+
+### 6.1 核心原则
+
+1. **入口即校验**：所有外部输入（HTTP 请求体、Query/Path 参数、Header、上传文件、MQ 消息、定时任务入参）在进入业务逻辑前必须校验，禁止未校验直接落库或参与业务运算。
+2. **前端校验不作为安全边界**：前端校验只提升体验，后端必须**独立、完整**再校验一遍。
+3. **校验分层**：
+   - 参数格式校验（非空、长度、类型、范围、正则）→ 入口层（DTO + 校验注解）；
+   - 业务规则校验（唯一性、状态流转、权限、库存等）→ Service 层；
+   - 数据一致性校验（外键存在、关联状态）→ Service / 数据库约束双保险。
+4. **校验失败快速失败**：一次请求发现第一个非法参数即可返回，禁止在业务代码深层才暴露格式问题。
+5. **错误信息可读**：返回明确字段名 + 原因，禁止只返回 "参数错误"。
+
+### 6.2 参数校验实现（以 Java 技术栈为例）
+
+```java
+// ✅ DTO 上用校验注解，Controller 用 @Valid / @Validated 触发
+public class UserCreateReq {
+    @NotBlank(message = "用户名不能为空")
+    @Size(min = 3, max = 32, message = "用户名长度需在 3~32 之间")
+    private String username;
+
+    @NotBlank(message = "手机号不能为空")
+    @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确")
+    private String phone;
+
+    @NotNull(message = "年龄不能为空")
+    @Min(value = 0, message = "年龄不能小于 0")
+    @Max(value = 150, message = "年龄不能大于 150")
+    private Integer age;
+}
+
+@PostMapping("/users")
+public Result<UserDto> create(@Valid @RequestBody UserCreateReq req) {
+    return userService.create(req);
+}
+```
+
+- 分组校验用 `@Validated(Group.class)`，不同场景（新增/修改）用不同校验组。
+- 自定义校验逻辑实现 `ConstraintValidator`，禁止在 Controller 里写大段 if 校验。
+- 校验注解的 `message` 必须是中文可读提示，禁止默认英文或空。
+
+### 6.3 各类型数据校验要点
+
+| 数据类型 | 必须校验内容 |
+|----------|--------------|
+| 字符串 | 非空、长度上下限、字符集/正则（手机、邮箱、身份证、URL）、XSS 敏感字符 |
+| 数值 | 非空、类型、最小值/最大值、精度（金额保留位数）、非负 |
+| 日期时间 | 格式、范围（开始 ≤ 结束）、时区 |
+| 枚举/状态 | 必须属于合法枚举集合，禁止任意字符串落库 |
+| ID 类 | 非空、正整数、存在性校验（业务层） |
+| 集合/数组 | 非空、元素数量上限（防批量攻击）、元素逐个校验 |
+| 文件 | 大小上限、扩展名白名单、MIME 类型、内容魔数校验 |
+| 分页参数 | 页码 ≥ 1、每页条数有上限（如 ≤ 100），防深分页拖垮 DB |
+
+### 6.4 业务规则校验
+
+1. 唯一性校验（用户名、手机号、邮箱）在 Service 层查询 + 数据库唯一索引**双保险**，不能只靠代码查重（并发下会漏）。
+2. 状态流转校验：明确合法状态机，非法流转直接抛 `BusinessException`。
+3. 权限校验：数据归属、角色权限在 Service 层校验，禁止只靠前端隐藏按钮。
+4. 关联存在性：外键关联数据必须校验存在且未被逻辑删除。
+5. 幂等校验：重复提交类接口（下单、支付回调）必须做幂等键或唯一约束。
+
+### 6.5 数据库层校验（最后防线）
+
+1. 字段 `NOT NULL`、`UNIQUE`、`FOREIGN KEY`、`CHECK` 约束按需启用，作为应用层校验的兜底。
+2. 字段长度、精度与 DTO 校验规则保持一致，避免应用层通过、数据库截断/报错。
+3. 唯一索引必须存在，不能仅靠应用层 "先查再插"。
+
+### 6.6 校验失败返回
+
+- 统一由全局异常处理器捕获 `MethodArgumentNotValidException` / `BindException` / `ConstraintViolationException`；
+- 返回 `code = 400`，`message` 为具体字段错误信息，`data = null`；
+- 多字段错误时拼接或返回第一条，格式全项目统一。
+
+```json
+{
+  "code": 400,
+  "message": "用户名长度需在 3~32 之间",
+  "data": null
+}
+```
+
+### 6.7 测试要求
+
+1. 每个校验规则必须有对应**测试用例**：合法值通过、边界值、非法值拒绝。
+2. 必测场景：空值、超长、类型错误、越界、非法枚举、SQL/XSS 注入字符、超大集合、超大文件。
+3. 校验测试用例必须全部通过后才能交付。
+
+---
+
+## 七、速查清单（提交前自检）
+
+- [ ] 需求已拆分为功能点文档
+- [ ] 代码符合项目架构，无特殊技巧
+- [ ] 关键日志已添加
+- [ ] 测试用例全部通过
+- [ ] API 文档分组合理
+- [ ] `docs/frontend` 前端需求文档已生成
+- [ ] 所有 REST 接口返回三段式响应，走统一工厂
+- [ ] 无手工拼装 code 的写法
+- [ ] 无 `Result<Object>` / `Map<String, Object>` 返回类型
+- [ ] 数据库必填字段在实体与写入逻辑中全部赋值，无 `doesn't have a default value` 错误
+- [ ] 表结构变更走迁移脚本，脚本与代码同 PR
+- [ ] 无 `SELECT *`、无拼接 SQL、无无 `WHERE` 的更新/删除
+- [ ] 索引、约束已显式命名
+- [ ] 事务边界在 Service 层，事务内无远程调用
+- [ ] 敏感字段已加密/脱敏，连接信息未硬编码
+- [ ] 所有外部输入均有后端校验（DTO 注解 + Service 业务校验）
+- [ ] 校验失败返回 400 + 可读中文提示，`data = null`
+- [ ] 唯一性校验有数据库唯一索引兜底
+- [ ] 分页、集合、文件均有数量/大小上限
+- [ ] 校验规则有对应测试用例且全部通过
+- [ ] 测试端口已关闭，接口均返回 200
+- [ ] 工作区无备份/临时/编译产物/调试日志文件
+- [ ] 未安装软件（或已征得用户同意）
+- [ ] 未读取项目外目录、未上传敏感数据
+
+---
+
+> **说明**：本规范已去除与特定项目绑定的包名和类名，保留通用约定。项目落地时，将「统一响应工厂类」「业务异常类」「全局异常处理器」替换为各项目实际的类名即可；数据库章节中的迁移工具（Flyway/Liquibase）、ORM 框架、校验注解（Jakarta Bean Validation）按项目实际技术栈替换。

@@ -1,7 +1,5 @@
 package com.yangyun.app.controller.oa;
 
-import java.util.Map;
-
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.yangyun.app.security.SecurityUtils;
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -44,11 +43,11 @@ public class AnnouncementController {
 
     @PostMapping
     @Operation(summary = "创建公告")
-    public Result<Map<String, Object>> create(@Valid @RequestBody AnnouncementDtos.CreateAnnouncementRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody AnnouncementDtos.CreateAnnouncementRequest req) {
         Long currentUserId = Long.valueOf(SecurityUtils.getCurrentUserId());
         req.setPublisherId(currentUserId);
         Long id = announcementService.createAnnouncement(req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PutMapping("/{id}")

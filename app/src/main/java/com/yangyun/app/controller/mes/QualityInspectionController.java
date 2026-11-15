@@ -1,5 +1,7 @@
 package com.yangyun.app.controller.mes;
 
+import com.yangyun.app.security.SecurityUtils;
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -12,8 +14,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Date;
-import java.util.Map;
 
 /**
  * 制造执行系统 - 质量检验管理接口。
@@ -32,9 +32,10 @@ public class QualityInspectionController {
 
     @PostMapping
     @Operation(summary = "创建质量检验记录")
-    public Result<Map<String, Object>> create(@Valid @RequestBody QualityInspectionDtos.CreateQualityInspectionRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody QualityInspectionDtos.CreateQualityInspectionRequest req) {
+        req.setInspectorId(Long.parseLong(SecurityUtils.getCurrentUserId()));
         Long id = qualityInspectionService.createQualityInspection(req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PutMapping("/{id}")

@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.Security;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -65,6 +66,7 @@ public class ProductionPlanService {
         plan.setRemark(req.getRemark());
         plan.setCreatedAt(new Date());
         plan.setUpdatedAt(new Date());
+        plan.setPlannerId(req.getPlannerId());
         productionPlanMapper.insert(plan);
         log.info("[MES ProductionPlan] 创建生产计划 id={}", plan.getId());
         return plan.getId();

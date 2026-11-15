@@ -58,6 +58,7 @@ public class QualityInspectionService {
         inspection.setInspectionDate(new Date());
         inspection.setCreatedAt(new Date());
         inspection.setUpdatedAt(new Date());
+        inspection.setInspectorId(req.getInspectorId());// 质检员
         qualityInspectionMapper.insert(inspection);
         log.info("[MES QualityInspection] 创建质量检验记录 id={}", inspection.getId());
         return inspection.getId();

@@ -4,6 +4,7 @@ import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.file.blog.BlogDtos;
 import com.yangyun.llmai.file.blog.BlogService;
+import com.yangyun.llmai.common.web.IdResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -121,11 +122,9 @@ class BlogControllerTest {
         BlogDtos.CreateBlogRequest req = new BlogDtos.CreateBlogRequest("t", null, "c", null, null);
         var resp = blogController.create(req);
 
-        // data 形如 { "id": 99L }，整体包在 Result 里
+        // data 形如 IdResponse(99L)，序列化后 { "id": 99L }，整体包在 Result 里
         assertThat(resp.getCode()).isEqualTo(200);
-        @SuppressWarnings("unchecked")
-        java.util.Map<String, Object> data = (java.util.Map<String, Object>) resp.getData();
-        assertThat(data).containsEntry("id", 99L);
+        assertThat(resp.getData()).isEqualTo(IdResponse.of(99L));
         verify(blogService).createBlog(eq(USER_ID), any(BlogDtos.CreateBlogRequest.class));
     }
 
@@ -158,9 +157,7 @@ class BlogControllerTest {
 
         var resp = blogController.addComment(1L, new BlogDtos.CreateCommentRequest("好看"));
         assertThat(resp.getCode()).isEqualTo(200);
-        @SuppressWarnings("unchecked")
-        java.util.Map<String, Object> data = (java.util.Map<String, Object>) resp.getData();
-        assertThat(data).containsEntry("id", 7L);
+        assertThat(resp.getData()).isEqualTo(IdResponse.of(7L));
         verify(blogService).addComment(USER_ID, 1L, new BlogDtos.CreateCommentRequest("好看"));
     }
 

@@ -2,6 +2,7 @@ package com.yangyun.app.controller;
 
 import com.yangyun.app.security.SecurityUtils;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.file.blog.BlogDtos;
@@ -12,7 +13,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * 博客 REST 接口（web 层，对接 {@link BlogService}）。
@@ -66,10 +66,10 @@ public class BlogController {
     // ============================================================
 
     @PostMapping("/posts")
-    public Result<Map<String, Object>> create(@Valid @RequestBody BlogDtos.CreateBlogRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody BlogDtos.CreateBlogRequest req) {
         Long uid = currentUserId();
         Long id = blogService.createBlog(uid, req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PatchMapping("/posts/{id}")
@@ -102,11 +102,11 @@ public class BlogController {
     // ============================================================
 
     @PostMapping("/posts/{id}/comments")
-    public Result<Map<String, Object>> addComment(@PathVariable("id") Long id,
+    public Result<IdResponse> addComment(@PathVariable("id") Long id,
                                                   @Valid @RequestBody BlogDtos.CreateCommentRequest req) {
         Long uid = currentUserId();
         Long cid = blogService.addComment(uid, id, req);
-        return Resp.ok(Map.of("id", cid));
+        return Resp.ok(IdResponse.of(cid));
     }
 
     @DeleteMapping("/comments/{id}")

@@ -3,6 +3,7 @@ package com.yangyun.llmai.common.db.entity.mes;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.util.Date;
@@ -43,6 +44,7 @@ public class QualityInspectionEntity {
     private String result;
 
     /** 检验人ID。 */
+    @NotNull(message = "质量员ID不能为空")
     private Long inspectorId;
 
     /** 检验日期。 */

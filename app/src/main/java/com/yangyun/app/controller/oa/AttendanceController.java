@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.oa;
 
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -13,7 +14,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
-import java.util.Map;
 
 /**
  * 办公自动化 - 考勤记录管理接口。
@@ -32,9 +32,9 @@ public class AttendanceController {
 
     @PostMapping
     @Operation(summary = "创建考勤记录")
-    public Result<Map<String, Object>> create(@Valid @RequestBody AttendanceDtos.CreateAttendanceRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody AttendanceDtos.CreateAttendanceRequest req) {
         Long id = attendanceService.createAttendance(req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PutMapping("/{id}")
@@ -70,18 +70,18 @@ public class AttendanceController {
 
     @PostMapping("/clock-in")
     @Operation(summary = "上班打卡")
-    public Result<Map<String, Object>> clockIn(@RequestParam Long userId,
+    public Result<IdResponse> clockIn(@RequestParam Long userId,
                                                @RequestParam(required = false) String location) {
         Long id = attendanceService.clockIn(userId, location);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PostMapping("/clock-out")
     @Operation(summary = "下班打卡")
-    public Result<Map<String, Object>> clockOut(@RequestParam Long userId,
+    public Result<IdResponse> clockOut(@RequestParam Long userId,
                                                 @RequestParam(required = false) String location) {
         Long id = attendanceService.clockOut(userId, location);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @GetMapping("/today/{userId}")

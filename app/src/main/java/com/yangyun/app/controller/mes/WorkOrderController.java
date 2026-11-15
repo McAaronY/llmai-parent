@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.mes;
 
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -12,8 +13,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Date;
-import java.util.Map;
 
 /**
  * 制造执行系统 - 工单管理接口。
@@ -32,9 +31,9 @@ public class WorkOrderController {
 
     @PostMapping
     @Operation(summary = "创建工单")
-    public Result<Map<String, Object>> create(@Valid @RequestBody WorkOrderDtos.CreateWorkOrderRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody WorkOrderDtos.CreateWorkOrderRequest req) {
         Long id = workOrderService.createWorkOrder(req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PutMapping("/{id}")

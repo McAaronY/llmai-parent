@@ -1,5 +1,6 @@
 package com.yangyun.app.controller.oa;
 
+import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -12,7 +13,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Map;
 
 /**
  * 办公自动化 - 请假申请管理接口。
@@ -31,9 +31,9 @@ public class LeaveRequestController {
 
     @PostMapping
     @Operation(summary = "创建请假申请")
-    public Result<Map<String, Object>> create(@Valid @RequestBody LeaveRequestDtos.CreateLeaveRequestRequest req) {
+    public Result<IdResponse> create(@Valid @RequestBody LeaveRequestDtos.CreateLeaveRequestRequest req) {
         Long id = leaveRequestService.createLeaveRequest(req);
-        return Resp.ok(Map.of("id", id));
+        return Resp.ok(IdResponse.of(id));
     }
 
     @PutMapping("/{id}")
