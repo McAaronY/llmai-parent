@@ -22,6 +22,9 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
       password: ${REDIS_PASSWORD}
+      # 超时：Redis 抖动/网络不通时快速失败（默认建连 10s、命令 60s 会长时间占用请求线程）
+      timeout: 3000ms
+      connect-timeout: 3000ms
 
 # ===== 服务中枢环境变量（迁移规格 §3）=====
 hub:

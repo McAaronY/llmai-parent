@@ -22,7 +22,12 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
       password: ${REDIS_PASSWORD}
-      # 连接池配置：防止连接耗尽和频繁创建销毁
+      # 超时必须写在 spring.data.redis 下。旧配置写成 lettuce.timeout / lettuce.retry，
+      # Spring Boot 没有这两个键，会静默忽略并回落到 Lettuce 默认值（建连 10s），
+      # 表现为 Redis 不可达时请求线程被卡 10 秒、日志刷 "connection timed out after 10000 ms"
+      timeout: 3000ms            # 命令超时
+      connect-timeout: 3000ms    # 建连超时：DNS/网络不通时 3 秒快速失败
+      # 连接池：需 classpath 上有 commons-pool2 才生效（当前依赖树未引入，Lettuce 走共享连接）
       lettuce:
         pool:
           max-active: 20          # 最大连接数
@@ -30,12 +35,6 @@ spring:
           min-idle: 5             # 最小空闲连接
           max-wait: 5000ms        # 获取连接最大等待时间
         shutdown-timeout: 2000ms  # 关闭连接超时
-        # 超时配置：防止长时间阻塞
-        timeout: 3000ms           # 命令超时
-        # 重试配置：网络抖动时自动重试
-        retry:
-          attempts: 3
-          enabled: true
 
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
   flowable:

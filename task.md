@@ -560,3 +560,59 @@ curl /v3/api-docs/mes                    → 200，16 路径 / 25 操作，未�
 - `RbacService.SUPER_ROLE`(admin) 在过滤器层面放行，`DEFAULT_ROLE`(user) 常量暂未用（默认 user 由 users.role 主角色承载）
 - `/auth/me` 暂未扩展返回 roles 数组（前端如需展示多角色可后续加）
 - 工作区仍有上轮 AGENTS.md 合规整改的未提交改动，与本次 RBAC 无重叠文件
+
+---
+
+## 2026 登录会话落 Redis（档 2：服务端可控会话）
+
+**状态：进行中（代码 + 单元/切片测试已完成，待用户验收；端到端未验证）**
+
+### 时间线
+- 2026-11-17 开始：调研登录链路（AuthController / JwtService / UserExistenceCheckFilter），确认 Redis 实际未被使用（DBSIZE=0）
+- 2026-11-17 进行中：给出档 1（仅记录）/ 档 2（服务端会话）两个方案，用户选择 **档 2**，改密清理方式选 **事件（B）**
+- 2026-11-17 待测试：编码完成，32 个用例通过
+
+### 需求
+用户登录成功后把登录信息保存到 Redis，并让 Redis 会话参与登录态校验。
+
+### 决策（用户已确认）
+- 档 2：Redis 作为主校验路径，会话不存在 → 401
+- Redis 不可用 → 回退数据库校验（避免全站 401）
+- `changePassword` 通过 Spring 事件通知清理会话（llmai-auth 不新增 Redis 依赖）
+
+### 已完成
+1. `docs/design/AUTH_SESSION_REDIS.md` 功能点/存储/降级设计文档
+2. `LoginSession`（record）+ `LoginSessionStore`（Redis 读写、异常封装、改密事件监听）
+3. `AuthController`：登录写会话、新增 `POST /auth/logout`
+4. `SecurityConfig.UserExistenceCheckFilter`：Redis 优先校验，故障回退 DB
+5. `UserService.changePassword`：发布 `PasswordChangedEvent`（新增 `llmai-common/.../event/PasswordChangedEvent.java`）
+6. `SecurityUtils.getCurrentToken()`
+7. 前端文档 `docs/frontend/AUTH_SESSION_REDIS.md`
+8. 测试：`LoginSessionStoreTest`(13) / `UserExistenceCheckFilterTest`(8) / `AuthControllerLoginSessionTest`(3) / `RedisConfigTest` 新增 2 个序列化用例（共 32 通过）；`UserServiceTest` 18 通过
+
+### 验证结果（实际执行）
+- `mvn -o -pl llmai-auth test -Dtest=UserServiceTest` → 18/18 通过
+- `mvn -o -pl app test -Dtest=LoginSessionStoreTest,UserExistenceCheckFilterTest,AuthControllerLoginSessionTest,RedisConfigTest` → 32/32 通过
+- `mvn -o -q -DskipTests -pl llmai-common,llmai-auth,app -am compile` → 通过
+
+### 未验证 / 遗留
+- **端到端登录未跑**：本机 MySQL(3307) 不可连，未启动应用实测 `POST /auth/login` → Redis 写入
+- 上线影响：存量 token 因 Redis 无会话会被判 401，用户需重新登录一次
+- 未 git commit（按规范待用户确认后提交）
+
+### 异常记录
+- 首次测试失败 3 类：
+  1. `LoginSessionStoreTest` 编译失败（llmai-common 新包未 install）→ 先 install 修复
+  2. `UserExistenceCheckFilterTest` 全部放行（Spring Security 7 的 `new JwtAuthenticationToken(jwt)` 不再自动置为已认证）→ 测试中显式 `setAuthenticated(true)`
+  3. `AuthControllerLoginSessionTest` 上下文加载失败（`@WebMvcTest` 连带加载 llmai-agent 的 Todo/Subagent 配置）→ 改用 standalone MockMvc
+- 次数：每类 1 次，均已修复
+
+### 附带修复：Redis 连接超时日志刷屏（同日发现）
+- 现象：`logs/app.log` 837 次 `Cannot reconnect`，其中 800 次 DNS 解析失败，37 次 `connection timed out after 10000 ms`
+- 根因 1（环境）：本机 `/etc/resolv.conf` 的 `search` 行填成 DNS IP、`nameserver 8.8.8.8` 国内不可达、IPv6 不可用
+- 根因 2（配置）：`spring.data.redis.lettuce.timeout` / `lettuce.retry.*` 不是合法键，被静默忽略 → 回落到 Lettuce 默认 10s 建连超时
+- 根因 3（附带）：`lettuce.pool.*` 需 `commons-pool2`，当前依赖树未引入 → 连接池配置同样未生效（未擅自加依赖）
+- 已改：`application-dev.yml` / `application-prod.yml` 修正为 `spring.data.redis.timeout` + `connect-timeout`（3s），删除无效键
+- 新增测试：`RedisTimeoutConfigTest`（4 个）→ 含 `ApplicationContextRunner` 实测 `LettuceConnectionFactory` 拿到 3000ms 命令/建连超时
+- 新文档：`docs/troubleshooting/REDIS_CONNECT_TIMEOUT.md`
+- 未做：系统 DNS 修正（需用户操作，未改系统配置）；`commons-pool2` 依赖（需用户同意）
