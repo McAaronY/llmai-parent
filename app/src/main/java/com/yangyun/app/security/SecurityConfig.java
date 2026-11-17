@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,6 +36,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.filter.OncePerRequestFilter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.app.module.auth.LoginSession;
+import com.yangyun.app.module.auth.LoginSessionStore;
+import com.yangyun.app.module.auth.LoginSessionStoreUnavailableException;
 import com.yangyun.llmai.common.config.AppProperties;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
@@ -68,7 +72,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
             Converter<Jwt, ? extends AbstractAuthenticationToken> jwtAuthenticationConverter,
-            UserMapper userMapper, RbacPermissionFilter rbacPermissionFilter) throws Exception {
+            UserMapper userMapper, RbacPermissionFilter rbacPermissionFilter,
+            LoginSessionStore loginSessionStore) throws Exception {
         http.csrf(csrf -> csrf.disable()).cors(cors -> {
         }).sessionManagement(
                 session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -77,6 +82,7 @@ public class SecurityConfig {
                         // 单独严格，剩余 /auth/** 仍走 permitAll（login/register 等）
                         .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/auth/password").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/auth/logout").authenticated()
                         .requestMatchers("/public/**", "/auth/**", "/swagger-ui/**",
                                 "/swagger-ui.html", "/v3/api-docs/**", "/swagger-resources/**",
                                 "/webjars/**", "/actuator/**", "/error")
@@ -102,8 +108,8 @@ public class SecurityConfig {
                                 (req, resp, e) -> writeJson(resp, HttpStatus.FORBIDDEN, "需要管理员权限")))
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.decoder(jwtDecoder)
                         .jwtAuthenticationConverter(jwtAuthenticationConverter)))
-                // JWT 验签通过后回查数据库确认用户存在（仅针对 go-web-server 签发的 token）
-                .addFilterAfter(new UserExistenceCheckFilter(userMapper, objectMapper),
+                // JWT 验签通过后回查登录态：优先 Redis 会话，Redis 不可用时回退数据库校验
+                .addFilterAfter(new UserExistenceCheckFilter(userMapper, objectMapper, loginSessionStore),
                         BearerTokenAuthenticationFilter.class)
                 // RBAC 细粒度权限：按接口权限点校验用户角色
                 .addFilterAfter(rbacPermissionFilter,
@@ -171,53 +177,88 @@ public class SecurityConfig {
     }
 
     /**
-     * 用户存在性回查过滤器（对应认证中间件第 5 步）。 仅对 iss=go-web-server 的新 token 生效；旧 AI token 不受影响。
+     * 登录态回查过滤器（对应认证中间件第 5 步）。
+     *
+     * <p>优先用 Redis 登录会话校验：会话存在且 {@code passwordVersion} 一致 → 放行且本次请求零数据库查询；
+     * 会话不存在 → 401（已登出/已改密/已过期）；Redis 不可用 → 回退原有数据库校验，
+     * 避免 Redis 故障导致全站登录态失效。</p>
      */
     static class UserExistenceCheckFilter extends OncePerRequestFilter {
 
+        private static final org.slf4j.Logger log =
+                org.slf4j.LoggerFactory.getLogger(UserExistenceCheckFilter.class);
+
         private final UserMapper userMapper;
         private final ObjectMapper objectMapper;
+        private final LoginSessionStore loginSessionStore;
 
-        UserExistenceCheckFilter(UserMapper userMapper, ObjectMapper objectMapper) {
+        UserExistenceCheckFilter(UserMapper userMapper, ObjectMapper objectMapper,
+                LoginSessionStore loginSessionStore) {
             this.userMapper = userMapper;
             this.objectMapper = objectMapper;
+            this.loginSessionStore = loginSessionStore;
         }
 
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                 FilterChain chain) throws ServletException, IOException {
             var auth = SecurityContextHolder.getContext().getAuthentication();
-            if (auth instanceof JwtAuthenticationToken jat && auth.isAuthenticated()) {
-                Jwt jwt = jat.getToken();
-                // 注意：不能用 jwt.getIssuer()，它会把 iss 强转为 java.net.URL，
-                // 而 ISSUER="go-web-server" 不是合法 URL 会抛 IllegalArgumentException
-                String issuer = jwt.getClaimAsString("iss");
-                if (issuer == null) {
-                    issuer = "";
+            if (!(auth instanceof JwtAuthenticationToken jwtAuth) || !auth.isAuthenticated()) {
+                chain.doFilter(request, response);
+                return;
+            }
+            Jwt jwt = jwtAuth.getToken();
+            // 注意：不能用 jwt.getIssuer()，它会把 iss 强转为 java.net.URL，
+            // 而 ISSUER="go-web-server" 不是合法 URL 会抛 IllegalArgumentException
+            String issuer = jwt.getClaimAsString("iss");
+            if (!JwtService.ISSUER.equals(issuer == null ? "" : issuer)) {
+                // 历史 AI token 不受本过滤器约束
+                chain.doFilter(request, response);
+                return;
+            }
+            Long userId = ((Number) jwt.getClaims().getOrDefault("user_id", 0)).longValue();
+            String username = jwt.getClaimAsString("username");
+            if (userId == 0 || username == null || username.isBlank()) {
+                writeUnauthorized(response, "Invalid token claims");
+                return;
+            }
+            int tokenPasswordVersion =
+                    ((Number) jwt.getClaims().getOrDefault("password_version", 0)).intValue();
+
+            Optional<LoginSession> session;
+            try {
+                session = loginSessionStore.find(jwt.getTokenValue());
+            } catch (LoginSessionStoreUnavailableException e) {
+                log.warn("Redis 登录会话不可用，回退数据库校验: {}", e.getMessage());
+                if (passesDatabaseCheck(response, username, tokenPasswordVersion)) {
+                    chain.doFilter(request, response);
                 }
-                if (JwtService.ISSUER.equals(issuer)) {
-                    Long userId = ((Number) jwt.getClaims().getOrDefault("user_id", 0)).longValue();
-                    String username = jwt.getClaimAsString("username");
-                    if (userId == null || userId == 0 || username == null || username.isBlank()) {
-                        writeUnauthorized(response, "Invalid token claims");
-                        return;
-                    }
-                    if (countByUsername(username) <= 0) {
-                        writeUnauthorized(response, "User does not exist");
-                        return;
-                    }
-                    // 密码版本号校验：token 签发时的 passwordVersion 与 DB 实时值不一致
-                    // → 视为修改密码后失效，要求重新登录
-                    int tokenPv = ((Number) jwt.getClaims().getOrDefault("password_version", 0))
-                            .intValue();
-                    int dbPv = currentPasswordVersion(username);
-                    if (tokenPv != dbPv) {
-                        writeUnauthorized(response, "Password changed, please login again");
-                        return;
-                    }
-                }
+                return;
+            }
+            if (session.isEmpty()) {
+                // Redis 正常但没有会话：已登出 / 改密 / 过期（含上线前签发的存量 token）
+                writeUnauthorized(response, "Session expired, please login again");
+                return;
+            }
+            if (session.get().passwordVersion() != tokenPasswordVersion) {
+                writeUnauthorized(response, "Password changed, please login again");
+                return;
             }
             chain.doFilter(request, response);
+        }
+
+        /** Redis 不可用时的兜底校验：通过返回 {@code true}；不通过已写入 401 响应。 */
+        private boolean passesDatabaseCheck(HttpServletResponse response, String username,
+                int tokenPasswordVersion) throws IOException {
+            if (countByUsername(username) <= 0) {
+                writeUnauthorized(response, "User does not exist");
+                return false;
+            }
+            if (currentPasswordVersion(username) != tokenPasswordVersion) {
+                writeUnauthorized(response, "Password changed, please login again");
+                return false;
+            }
+            return true;
         }
 
         private long countByUsername(String username) {

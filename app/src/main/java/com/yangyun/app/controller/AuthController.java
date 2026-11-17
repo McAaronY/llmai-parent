@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.yangyun.app.module.auth.LoginSession;
+import com.yangyun.app.module.auth.LoginSessionStore;
 import com.yangyun.app.security.SecurityUtils;
 import com.yangyun.llmai.auth.UserService;
 import com.yangyun.llmai.auth.dto.CurrentUserResponse;
@@ -23,6 +25,7 @@ import com.yangyun.llmai.rbac.service.RbacService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -38,14 +41,19 @@ public class AuthController {
     private final JwtService jwtService;
     private final OAuthService oauthService;
     private final RbacService rbacService;
+    private final LoginSessionStore loginSessionStore;
 
     public AuthController(UserService userService, JwtService jwtService, OAuthService oauthService,
-            RbacService rbacService) {
+            RbacService rbacService, LoginSessionStore loginSessionStore) {
         this.userService = userService;
         this.jwtService = jwtService;
         this.oauthService = oauthService;
         this.rbacService = rbacService;
+        this.loginSessionStore = loginSessionStore;
     }
+
+    /** User-Agent 最长保留字符数，防止超长请求头撑大 Redis 会话值 */
+    private static final int MAX_USER_AGENT_CHARS = 256;
 
     public record LoginRequest(
             @NotBlank(message = "username 必填") String username,
@@ -68,7 +76,8 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "登录签发 JWT")
-    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest req) {
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest req,
+            HttpServletRequest httpRequest) {
         var user = userService.login(req.username(), req.password());
         // 携带 passwordVersion 用于"改密后让旧 token 失效"
         int pv = user.getPasswordVersion() == null ? 0 : user.getPasswordVersion();
@@ -76,8 +85,58 @@ public class AuthController {
         java.util.Set<String> extraRoles = rbacService.listUserRoleCodes(user.getId());
         String token = jwtService.generate(user.getId(), user.getUsername(), user.getRole(), extraRoles, pv);
         long expires = Instant.now().getEpochSecond() + JwtService.EXPIRE_SECONDS;
+        // 登录信息写 Redis：后续请求以 Redis 会话为准，登出/改密可让 token 立即失效
+        loginSessionStore.save(new LoginSession(
+                user.getId(),
+                user.getUsername(),
+                user.getRole(),
+                pv,
+                Instant.now(),
+                Instant.ofEpochSecond(expires),
+                clientIp(httpRequest),
+                userAgent(httpRequest)), token);
         // 登录凭证放在 data 下，前端从 data.token / data.expires / data.role 取
         return Resp.ok(new LoginResponse(token, expires, user.getRole()));
+    }
+
+    /**
+     * 退出登录：删除 Redis 里当前 token 对应的会话，token 立即失效。
+     * <p>Redis 故障时仍返回成功（前端清除本地 token 即可完成登出），见 {@link LoginSessionStore#delete}。</p>
+     */
+    @PostMapping("/logout")
+    @Operation(summary = "退出登录（删除服务端会话）")
+    public Result<Void> logout() {
+        String token = SecurityUtils.getCurrentToken();
+        if (token == null) {
+            throw BusinessException.badRequest("未登录");
+        }
+        loginSessionStore.delete(token);
+        return Resp.okMsg("已退出登录");
+    }
+
+    /** 登录来源 IP：反向代理场景优先取 X-Forwarded-For 首个地址。 */
+    private static String clientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        String remoteAddr = request.getRemoteAddr();
+        return remoteAddr == null ? "" : remoteAddr;
+    }
+
+    /** 登录来源 User-Agent，超长截断，避免异常请求头撑大 Redis 值。 */
+    private static String userAgent(HttpServletRequest request) {
+        String userAgent = request.getHeader("User-Agent");
+        if (userAgent == null) {
+            return "";
+        }
+        return userAgent.length() > MAX_USER_AGENT_CHARS
+                ? userAgent.substring(0, MAX_USER_AGENT_CHARS)
+                : userAgent;
     }
 
     @PostMapping("/register")

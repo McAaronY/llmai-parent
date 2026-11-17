@@ -4,6 +4,7 @@ import java.util.Map;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -33,5 +34,18 @@ public class SecurityUtils {
             return Map.of();
         }
         return jwt.getClaims();
+    }
+
+    /**
+     * 当前请求携带的原始 Bearer token（登出删会话用）。
+     *
+     * @return token 原文；未认证或非 JWT 认证返回 {@code null}
+     */
+    public static String getCurrentToken() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof JwtAuthenticationToken jwtAuth) {
+            return jwtAuth.getToken().getTokenValue();
+        }
+        return null;
     }
 }

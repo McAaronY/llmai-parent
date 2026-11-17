@@ -1,11 +1,13 @@
 package com.yangyun.llmai.auth;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
+import com.yangyun.llmai.common.event.PasswordChangedEvent;
 import com.yangyun.llmai.common.web.BusinessException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +22,7 @@ public class UserService {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final ApplicationEventPublisher eventPublisher;
 
     /** 登录校验，成功返回用户（role 为空补 'user'）。 */
     public UserEntity login(String username, String password) {
@@ -116,6 +119,8 @@ public class UserService {
             user.setPasswordVersion(currentVersion + 1);
             userMapper.updateById(user);
             log.info("用户 {} 密码已修改，passwordVersion 自增为 {}", username, user.getPasswordVersion());
+            // 通知会话存储清除该用户全部登录会话，使旧 JWT 立即失效
+            eventPublisher.publishEvent(new PasswordChangedEvent(user.getId(), username));
             return user;
         } catch (DataAccessException e) {
             log.error("changePassword update error", e);

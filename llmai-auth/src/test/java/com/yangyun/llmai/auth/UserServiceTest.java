@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
+import com.yangyun.llmai.common.event.PasswordChangedEvent;
 import com.yangyun.llmai.common.web.BusinessException;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -32,6 +34,9 @@ class UserServiceTest {
     @Mock
     private UserMapper userMapper;
 
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
     private PasswordEncoder passwordEncoder;
 
     private UserService userService;
@@ -45,7 +50,7 @@ class UserServiceTest {
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
-        userService = new UserService(userMapper, passwordEncoder);
+        userService = new UserService(userMapper, passwordEncoder, eventPublisher);
     }
 
     private static UserEntity storedUser(Long id, String username, String rawPassword) {
@@ -168,6 +173,12 @@ class UserServiceTest {
         assertThat(passwordEncoder.matches("old-pass", saved.getPassword())).isFalse();
         assertThat(saved.getPasswordVersion()).isEqualTo(3);
         assertThat(result.getPasswordVersion()).isEqualTo(3);
+        // 改密成功后必须发布事件，供登录会话存储清除旧 token
+        ArgumentCaptor<PasswordChangedEvent> eventCaptor =
+                ArgumentCaptor.forClass(PasswordChangedEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().userId()).isEqualTo(10L);
+        assertThat(eventCaptor.getValue().username()).isEqualTo("carol");
     }
 
     @Test

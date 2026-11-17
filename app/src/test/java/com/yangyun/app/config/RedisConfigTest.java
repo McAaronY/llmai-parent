@@ -1,5 +1,6 @@
 package com.yangyun.app.config;
 
+import com.yangyun.app.module.auth.LoginSession;
 import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
@@ -136,6 +137,36 @@ class RedisConfigTest {
         assertThat(bytes).isNotNull();
         Object restored = valueSerializer.deserialize(bytes);
         assertThat(restored).isNotNull();
+    }
+
+    @Test
+    @DisplayName("登录会话 LoginSession（record）能往返序列化")
+    void loginSessionRoundTrip() {
+        LoginSession original = new LoginSession(7L, "alice", "admin", 2,
+                Instant.parse("2026-08-29T10:00:00Z"),
+                Instant.parse("2026-08-29T12:00:00Z"),
+                "10.0.0.1", "JUnit/5");
+
+        byte[] bytes = valueSerializer.serialize(original);
+        assertThat(new String(bytes, StandardCharsets.UTF_8))
+                .startsWith("{\"@class\":\"com.yangyun.app.module.auth.LoginSession\"");
+
+        Object restored = valueSerializer.deserialize(bytes);
+        assertThat(restored).isEqualTo(original);
+    }
+
+    @Test
+    @DisplayName("登录会话可选字段为空时也能往返（避免反序列化 NPE）")
+    void loginSessionWithNullOptionalFields() {
+        LoginSession original = new LoginSession(7L, "alice", null, 0, null, null, null, null);
+
+        Object restored = valueSerializer.deserialize(valueSerializer.serialize(original));
+
+        assertThat(restored).isInstanceOf(LoginSession.class);
+        LoginSession r = (LoginSession) restored;
+        assertThat(r.userId()).isEqualTo(7L);
+        assertThat(r.username()).isEqualTo("alice");
+        assertThat(r.clientIp()).isNull();
     }
 
     // ==================== 工具 ====================
