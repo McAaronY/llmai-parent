@@ -52,7 +52,7 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * 安全配置：
  * <ul>
- * <li>/public/**、/auth/**、Swagger 免鉴权；</li>
+ * <li>/api/public/**、/api/auth/**、Swagger 免鉴权；</li>
  * <li>/api/** 需 Bearer JWT；/api/admin/** 需 admin 角色；</li>
  * <li>单协议解码器：HS256（JwtService 签发，claims: user_id/username/role）；</li>
  * <li>认证失败 401 {"code":401,...}，权限不足 403 {"code":403,"message":"需要管理员权限"}。</li>
@@ -78,12 +78,12 @@ public class SecurityConfig {
         }).sessionManagement(
                 session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // /auth/me + /auth/password 必须登录后才能访问：
-                        // 单独严格，剩余 /auth/** 仍走 permitAll（login/register 等）
-                        .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
-                        .requestMatchers(HttpMethod.PUT, "/auth/password").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/auth/logout").authenticated()
-                        .requestMatchers("/public/**", "/auth/**", "/swagger-ui/**",
+                        // /api/auth/me + /api/auth/password 必须登录后才能访问：
+                        // 单独严格，剩余 /api/auth/** 仍走 permitAll（login/register 等）
+                        .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/auth/password").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                        .requestMatchers("/api/public/**", "/api/auth/**", "/swagger-ui/**",
                                 "/swagger-ui.html", "/v3/api-docs/**", "/swagger-resources/**",
                                 "/webjars/**", "/actuator/**", "/error")
                         .permitAll()

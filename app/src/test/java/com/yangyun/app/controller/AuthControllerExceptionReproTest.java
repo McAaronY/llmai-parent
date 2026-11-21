@@ -2,17 +2,21 @@ package com.yangyun.app.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.app.module.auth.LoginSessionStore;
 import com.yangyun.llmai.auth.UserService;
 import com.yangyun.llmai.auth.oauth.OAuthService;
 import com.yangyun.llmai.common.security.JwtService;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.common.web.GlobalExceptionHandler;
+import com.yangyun.llmai.rbac.service.RbacService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -22,30 +26,43 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /**
  * 复现："密码错误时 BusinessException 没生效"。
  *
- * <p>此测试仅切片加载 MVC 层（AuthController + GlobalExceptionHandler），
- * 不启动 Security / WebSocket 等重组件，跑得快、结果干净。</p>
+ * <p>用 standalone MockMvc（AuthController + GlobalExceptionHandler），
+ * 不启动 Spring 上下文 / Security / WebSocket，跑得快、结果干净。</p>
  *
- * <p>用例：POST /auth/login 用错误密码 → UserService 抛 BusinessException(400)
+ * <p>用例：POST /api/auth/login 用错误密码 → UserService 抛 BusinessException(400)
  *  → 期望 GlobalExceptionHandler 捕获，返回 200 + {code:400, message:"Invalid username or password"}</p>
  */
-@WebMvcTest(controllers = AuthController.class)
-@AutoConfigureMockMvc(addFilters = false)   // 暂时关掉 Security 过滤器，只看 MVC 自身行为
+@ExtendWith(MockitoExtension.class)
 class AuthControllerExceptionReproTest {
 
-    @Autowired
-    private MockMvc mockMvc;
-
-    @MockitoBean
+    @Mock
     private UserService userService;
 
-    @MockitoBean
+    @Mock
     private JwtService jwtService;
 
-    @MockitoBean
+    @Mock
     private OAuthService oauthService;
 
-    /** 只用于解析响应文本做断言；@WebMvcTest 切片不会加载 app 自己的 JacksonConfig，故不注入 bean。 */
+    @Mock
+    private RbacService rbacService;
+
+    @Mock
+    private LoginSessionStore loginSessionStore;
+
+    private MockMvc mockMvc;
+
+    /** 只用于解析响应文本做断言 */
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() {
+        AuthController controller = new AuthController(
+                userService, jwtService, oauthService, rbacService, loginSessionStore);
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
 
     @Test
     void wrongPassword_businessExceptionShouldBeMappedToCode400() throws Exception {
@@ -54,7 +71,7 @@ class AuthControllerExceptionReproTest {
                 .thenThrow(new BusinessException(400, "Invalid username or password"));
 
         // 2. 发请求
-        MvcResult result = mockMvc.perform(post("/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
                         .content("{\"username\":\"alice\",\"password\":\"bad\"}"))
                 .andReturn();

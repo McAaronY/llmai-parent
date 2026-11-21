@@ -36,7 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.isNull;
 
-@DisplayName("AI 对话入口：文本和文件共用同一个 /ai/chat 接口与 sessionId 记忆链路")
+@DisplayName("AI 对话入口：文本和文件共用同一个 /api/ai/chat 接口与 sessionId 记忆链路")
 class AiRouterControllerMemoryTest {
 
     @TempDir
@@ -226,7 +226,7 @@ class AiRouterControllerMemoryTest {
     }
 
     @Test
-    @DisplayName("/ai/chat 只保留 POST multipart，并声明 binary file 参数")
+    @DisplayName("/api/ai/chat 只保留 POST multipart，并声明 binary file 参数")
     void chatEndpointIsPostOnlyWithBinaryFile() throws Exception {
         Method chatMethod = Arrays.stream(AiRouterController.class.getDeclaredMethods())
                 .filter(method -> method.getName().equals("chat"))
@@ -235,7 +235,7 @@ class AiRouterControllerMemoryTest {
 
         PostMapping postMapping = chatMethod.getAnnotation(PostMapping.class);
         assertThat(postMapping).isNotNull();
-        assertThat(postMapping.value()).containsExactly("/ai/chat");
+        assertThat(postMapping.value()).containsExactly("/api/ai/chat");
         assertThat(postMapping.consumes()).containsExactly(MediaType.MULTIPART_FORM_DATA_VALUE);
 
         assertThat(Arrays.stream(AiRouterController.class.getDeclaredMethods())

@@ -97,7 +97,7 @@ class AuthControllerLoginSessionTest {
         when(jwtService.generate(eq(7L), eq("alice"), eq("admin"), eq(Set.of("ops")), eq(2)))
                 .thenReturn("jwt-token");
 
-        String body = mockMvc.perform(post("/auth/login")
+        String body = mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
                         .header("X-Forwarded-For", "10.1.2.3, 172.16.0.1")
                         .header("User-Agent", "JUnit/5")
@@ -131,7 +131,7 @@ class AuthControllerLoginSessionTest {
                 .thenReturn("jwt-token");
         String longUserAgent = "U".repeat(600);
 
-        mockMvc.perform(post("/auth/login")
+        mockMvc.perform(post("/api/auth/login")
                 .contentType("application/json")
                 .header("User-Agent", longUserAgent)
                 .content(LOGIN_JSON));
@@ -153,7 +153,7 @@ class AuthControllerLoginSessionTest {
         token.setAuthenticated(true);
         SecurityContextHolder.getContext().setAuthentication(token);
 
-        String body = mockMvc.perform(post("/auth/logout"))
+        String body = mockMvc.perform(post("/api/auth/logout"))
                 .andReturn().getResponse().getContentAsString();
 
         JsonNode json = objectMapper.readTree(body);

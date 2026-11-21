@@ -25,7 +25,7 @@ import java.util.Map;
  */
 @Slf4j
 @RestController
-@RequestMapping("/public/hook")
+@RequestMapping("/api/public/hook")
 @RequiredArgsConstructor
 @Tag(name = "Telegram Webhook", description = "Telegram Update 回调接收")
 public class WebhookController {

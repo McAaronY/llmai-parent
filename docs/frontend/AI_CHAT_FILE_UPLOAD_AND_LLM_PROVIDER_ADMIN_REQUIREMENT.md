@@ -1,7 +1,7 @@
 # AI 文件上传对话与 LLM 模型供应商管理需求文档
 
 > 版本：v0.2（2026-09-14 返工版）  
-> 范围：`/ai/chat` 文件上传、模型供应商后台管理、Agent 与供应商关系、上下文记忆一致性验证。
+> 范围：`/api/ai/chat` 文件上传、模型供应商后台管理、Agent 与供应商关系、上下文记忆一致性验证。
 
 ## 1. 背景与问题
 
@@ -12,13 +12,13 @@
 3. Agent 切换模型供应商的接口语义不清晰，未体现 Agent 与 provider 的关系。
 4. 没有把模型供应商所需字段纳入 provider 配置：`base-url`、`api-key`、`default-model`、`default-temperature`、`default-max-tokens`、记忆系统配置、语义记忆配置、`http-client-type`。
 5. 没有生成需求文档。
-6. 需要检查文件上传 `/ai/chat` 与纯文本 `/ai/chat` 是否共用同一套上下文记忆。
+6. 需要检查文件上传 `/api/ai/chat` 与纯文本 `/api/ai/chat` 是否共用同一套上下文记忆。
 
 ## 2. 需求目标
 
 ### 2.1 AI 对话文件上传
 
-- `/ai/chat` 统一保留 POST 请求。文本可以传 `description`（推荐）或旧字段 `query`；文件通过 `multipart/form-data` 的 `file` 字段上传。
+- `/api/ai/chat` 统一保留 POST 请求。文本可以传 `description`（推荐）或旧字段 `query`；文件通过 `multipart/form-data` 的 `file` 字段上传。
 - 文件描述和文件内容会一起提交给当前会话的模型链路。
 - 上传文件需要落盘保存，并保留本地路径，后续 Agent / 工具可以读取该路径。
 - 支持文本、图片、PDF、视频、其他二进制文件：
@@ -222,16 +222,16 @@ llm:
 4. 将 Agent 的 `configKey` 替换为目标 provider 名。
 5. 注册覆盖后的 Agent，下一次对话立即使用新供应商。
 
-## 5. `/ai/chat` 文件上传与记忆一致性
+## 5. `/api/ai/chat` 文件上传与记忆一致性
 
 ### 5.1 接口
 
-`/ai/chat` 已合并为同一个 POST 入口，不再支持 GET，也不再拆成文本接口 / 文件接口两套实现。请求体统一为 `multipart/form-data`。
+`/api/ai/chat` 已合并为同一个 POST 入口，不再支持 GET，也不再拆成文本接口 / 文件接口两套实现。请求体统一为 `multipart/form-data`。
 
 纯文本：
 
 ```http
-POST /ai/chat
+POST /api/ai/chat
 Content-Type: multipart/form-data
 
 description=你好
@@ -241,7 +241,7 @@ sessionId=abc
 文件上传：
 
 ```http
-POST /ai/chat?sessionId=abc
+POST /api/ai/chat?sessionId=abc
 Content-Type: multipart/form-data
 
 description=请看这个文件
@@ -264,7 +264,7 @@ file=@note.txt
 | 场景 | 进入模型的内容 | 进入会话/语义记忆的内容 |
 |---|---|---|
 | 纯文本 | system + 历史语义 + user 文本 | user 文本与 assistant 答案摘要 |
-| 文件上传 | 同一个 `/ai/chat`：system + 历史语义 + user 多模态消息（摘要文本 + text/image 附件） | 文件摘要、文件名、本地路径、类型、大小；不把图片 base64 等大体积附件长期写入历史 |
+| 文件上传 | 同一个 `/api/ai/chat`：system + 历史语义 + user 多模态消息（摘要文本 + text/image 附件） | 文件摘要、文件名、本地路径、类型、大小；不把图片 base64 等大体积附件长期写入历史 |
 
 因此，文件上传轮次和纯文本轮次在同一个 `sessionId` 下共享上下文。
 
@@ -286,7 +286,7 @@ file=@note.txt
 
 | 测试 | 覆盖点 |
 |---|---|
-| `AiRouterControllerMemoryTest` | `/ai/chat` 文本入口和文件入口共用同一 sessionId；文本附件进入 attachments，文字摘要进入会话文本 |
+| `AiRouterControllerMemoryTest` | `/api/ai/chat` 文本入口和文件入口共用同一 sessionId；文本附件进入 attachments，文字摘要进入会话文本 |
 | `LlmChatClientAttachmentMemoryTest` | 附件只影响本轮模型输入；会话历史保存文字摘要，不污染原始附件内容；下一轮仍能看到上一轮摘要 |
 | `LlmAdminControllerTest` | provider 列表不是 Agent 列表；新增 provider；当前 Agent 使用供应商；Agent 切换供应商；切换不存在 provider 返回 404 |
 | `SemanticMemoryConversationTest` | 原有语义记忆累计链路仍通过 |

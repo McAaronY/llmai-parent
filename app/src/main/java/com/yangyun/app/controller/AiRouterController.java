@@ -89,7 +89,7 @@ public class AiRouterController {
 
     // ==================== 核心链路 ====================
 
-    @PostMapping(value = "/ai/chat", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/api/ai/chat", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "智能对话（统一入口：文本 / 文件）",
             description = "用户提问 → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答；"
                     + "文本和文件上传统一使用 POST /ai/chat，请求体为 multipart/form-data。"
@@ -285,7 +285,7 @@ public class AiRouterController {
             String result) {
     }
 
-    @PostMapping("/ai/chat/tools/callback")
+    @PostMapping("/api/ai/chat/tools/callback")
     @Operation(summary = "前端工具执行结果回喂",
             description = "当 /ai/chat 响应里出现 sessionId + pendingToolCalls 时，"
                     + "前端需要在浏览器侧逐个执行 name(args)，拿到结果后逐个调用本接口。"
@@ -313,7 +313,7 @@ public class AiRouterController {
     /**
      * 主动放弃一个会话（取消 / 重置 / 错误后不重试）。
      */
-    @DeleteMapping("/ai/chat/session/{sessionId}")
+    @DeleteMapping("/api/ai/chat/session/{sessionId}")
     @Operation(summary = "主动放弃会话", description = "当不再需要某个 sessionId 时可以调用本接口主动删除，避免 Redis 资源堆积。"
             + "Redis 也会在 TTL（默认 5 分钟）后自动过期。")
     public Result<Map<String, Object>> discardSession(@PathVariable String sessionId) {
@@ -434,7 +434,7 @@ public class AiRouterController {
 
     // 记忆（历史 / 语义 / 异常）相关接口已拆到 {@link MemoryController}（Swagger 分组「AI 记忆」）
 
-    @DeleteMapping("/ai/intent/history")
+    @DeleteMapping("/api/ai/intent/history")
     @Operation(summary = "清除意图识别的路由上下文",
             description = "清空 IntentRouter 内部记录的 (用户问题, 命中 Agent) 上下文；" + "通常用于调试或用户希望重置多轮路由状态。")
     public Result<Map<String, Object>> clearIntentHistory() {

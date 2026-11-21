@@ -2,7 +2,7 @@
 
 > 面向前端开发。  
 > 后端版本：2026-09-14。  
-> 适用功能：统一 `/ai/chat` 文本 / 文件上传、上下文记忆、LLM 模型供应商后台管理。  
+> 适用功能：统一 `/api/ai/chat` 文本 / 文件上传、上下文记忆、LLM 模型供应商后台管理。  
 > 后端 Swagger：开发环境 `/swagger-ui.html`，公开接口分组默认 `public`，后台管理分组 `admin`。
 
 ## 1. 通用约定
@@ -17,7 +17,7 @@ http://localhost:8081
 
 ### 1.2 鉴权
 
-所有 `/ai/chat` 与 `/api/admin/**` 接口都需要：
+所有 `/api/ai/chat` 与 `/api/admin/**` 接口都需要：
 
 ```http
 Authorization: Bearer <token>
@@ -66,14 +66,14 @@ if (body.code === 200) {
 只保留 POST：
 
 ```http
-POST /ai/chat
+POST /api/ai/chat
 Content-Type: multipart/form-data
 ```
 
 不再支持：
 
 ```http
-GET /ai/chat
+GET /api/ai/chat
 ```
 
 纯文本也通过 POST multipart 发送。
@@ -96,7 +96,7 @@ GET /ai/chat
 ### 2.3 curl 示例：纯文本
 
 ```bash
-curl -X POST "http://localhost:8081/ai/chat" \
+curl -X POST "http://localhost:8081/api/ai/chat" \
   -H "Authorization: Bearer $TOKEN" \
   -F "description=你好" \
   -F "sessionId=test"
@@ -105,7 +105,7 @@ curl -X POST "http://localhost:8081/ai/chat" \
 ### 2.4 curl 示例：文件上传
 
 ```bash
-curl -X POST "http://localhost:8081/ai/chat" \
+curl -X POST "http://localhost:8081/api/ai/chat" \
   -H "Authorization: Bearer $TOKEN" \
   -F "description=分析这个文件" \
   -F "file=@note.txt" \
@@ -115,7 +115,7 @@ curl -X POST "http://localhost:8081/ai/chat" \
 也可以把 `sessionId` 放 query：
 
 ```bash
-curl -X POST "http://localhost:8081/ai/chat?sessionId=test" \
+curl -X POST "http://localhost:8081/api/ai/chat?sessionId=test" \
   -H "Authorization: Bearer $TOKEN" \
   -F "description=分析这个文件" \
   -F "file=@note.txt"
@@ -130,7 +130,7 @@ async function sendChat({ description, file, sessionId, token }) {
   if (sessionId) form.append("sessionId", sessionId);
   if (file) form.append("file", file);
 
-  const res = await fetch("/ai/chat", {
+  const res = await fetch("/api/ai/chat", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -159,7 +159,7 @@ export async function sendChat({ description, file, sessionId, token }) {
   if (sessionId) form.append("sessionId", sessionId);
   if (file) form.append("file", file);
 
-  const { data: body } = await axios.post("/ai/chat", form, {
+  const { data: body } = await axios.post("/api/ai/chat", form, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -218,10 +218,10 @@ export async function sendChat({ description, file, sessionId, token }) {
 前端只要始终带同一个 `sessionId` / `memorySessionId`：
 
 ```text
-第一轮：POST /ai/chat description=你好，文件可选
+第一轮：POST /api/ai/chat description=你好，文件可选
 响应：data.memorySessionId = abc123
 
-第二轮：POST /ai/chat description=刚才那个文件说了什么？sessionId=abc123
+第二轮：POST /api/ai/chat description=刚才那个文件说了什么？sessionId=abc123
 ```
 
 第二轮即使没有文件，也能延续第一轮的上下文。
@@ -272,14 +272,14 @@ if (isImage && file.size > IMAGE_INLINE_LIMIT_BYTES) {
 
 ### 2.10 新会话 / 清空上下文
 
-当前 `/ai/chat` 没有单独“重置会话”参数。前端想开始新会话：
+当前 `/api/ai/chat` 没有单独“重置会话”参数。前端想开始新会话：
 
 - 不传 `sessionId`；或
 - 前端自己清空本地保存的 `memorySessionId`；或
 - 调记忆清理接口：
 
 ```http
-DELETE /memory/session/{sessionId}
+DELETE /api/memory/session/{sessionId}
 ```
 
 ## 3. Swagger UI 文件上传按钮说明
@@ -287,7 +287,7 @@ DELETE /memory/session/{sessionId}
 接口定义：
 
 ```text
-POST /ai/chat
+POST /api/ai/chat
 Content-Type: multipart/form-data
 ```
 
@@ -303,7 +303,7 @@ Swagger UI 中正常应显示文件选择框。
 
 如果 Swagger UI 没看到文件按钮，按以下顺序排查：
 
-1. 确认当前打开的是 `POST /ai/chat`，不是历史 GET。
+1. 确认当前打开的是 `POST /api/ai/chat`，不是历史 GET。
 2. 强制刷新 Swagger UI。
 3. 打开：
 
@@ -311,7 +311,7 @@ Swagger UI 中正常应显示文件选择框。
 /v3/api-docs?group=public
 ```
 
-4. 搜索 `/ai/chat`，确认响应 JSON 中存在：
+4. 搜索 `/api/ai/chat`，确认响应 JSON 中存在：
 
 ```json
 "file": {
@@ -325,7 +325,7 @@ Swagger UI 中正常应显示文件选择框。
 
 ## 4. FRONTEND 工具暂停与回喂
 
-如果 `/ai/chat` 响应中：
+如果 `/api/ai/chat` 响应中：
 
 ```json
 {
@@ -337,7 +337,7 @@ Swagger UI 中正常应显示文件选择框。
 前端需要执行 `pendingToolCalls` 中的工具，再调用：
 
 ```http
-POST /ai/chat/tools/callback
+POST /api/ai/chat/tools/callback
 Content-Type: application/json
 Authorization: Bearer <token>
 ```
@@ -611,7 +611,7 @@ Agent 不存在: chatAgent
 
 前端可按这个清单验收：
 
-1. 打开 Swagger：`/swagger-ui.html`，`POST /ai/chat` 能出现 `file` 文件选择框。
+1. 打开 Swagger：`/swagger-ui.html`，`POST /api/ai/chat` 能出现 `file` 文件选择框。
 2. 纯文本：
    - 不选文件；
    - `description=你好`；
@@ -646,7 +646,7 @@ Agent 不存在: chatAgent
 
 | 文件 | 作用 |
 |---|---|
-| `../../app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | `/ai/chat` 统一 POST 入口 |
+| `../../app/src/main/java/com/yangyun/app/controller/AiRouterController.java` | `/api/ai/chat` 统一 POST 入口 |
 | `../../app/src/main/java/com/yangyun/app/controller/LlmAdminController.java` | LLM provider 管理接口 |
 | `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/runtime/AiConversationService.java` | 对话编排和 sessionId 记忆 |
 | `../../llmai-agent/src/main/java/com/yangyun/llmai/ai/client/LlmChatClient.java` | 将附件拼入本轮模型消息 |

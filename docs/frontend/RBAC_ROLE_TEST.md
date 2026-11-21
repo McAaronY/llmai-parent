@@ -31,7 +31,7 @@
 
 ## 二、测试账号
 
-9 个账号均通过 `POST /auth/register` 注册，密码统一 `Test12345`，
+9 个账号均通过 `POST /api/auth/register` 注册，密码统一 `Test12345`，
 随后通过 `PUT /api/admin/rbac/users/{userId}/roles` 绑定角色（覆盖式）。
 
 | 测试账号 | 绑定角色 | 用户ID(实测) |
@@ -113,7 +113,7 @@
 
 ```bash
 # 1. admin 登录拿 token
-TOKEN=$(curl -s -X POST http://localhost:8081/auth/login -H 'Content-Type: application/json' \
+TOKEN=$(curl -s -X POST http://localhost:8081/api/auth/login -H 'Content-Type: application/json' \
   -d '{"username":"xiaoyang","password":"admin1234"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['token'])")
 
 # 2. 建 9 角色（code, name）
@@ -126,7 +126,7 @@ done
 
 # 3. 注册 9 账号
 for u in t_quality t_staff t_tech t_finance t_clerk t_warehouse t_sales t_follower t_ceo; do
-  curl -s -X POST http://localhost:8081/auth/register -H 'Content-Type: application/json' \
+  curl -s -X POST http://localhost:8081/api/auth/register -H 'Content-Type: application/json' \
     -d "{\"username\":\"$u\",\"password\":\"Test12345\"}"
 done
 ```

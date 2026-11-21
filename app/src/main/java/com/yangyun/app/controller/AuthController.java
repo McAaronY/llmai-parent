@@ -32,7 +32,7 @@ import jakarta.validation.constraints.Size;
 import lombok.extern.slf4j.Slf4j;
 
 @RestController
-@RequestMapping("/auth")
+@RequestMapping("/api/auth")
 @Slf4j
 @Tag(name = "认证", description = "注册 / 登录（JWT 签发）")
 public class AuthController {

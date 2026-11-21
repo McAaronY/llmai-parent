@@ -4,8 +4,8 @@
 
 | 项 | 变更前 | 变更后 |
 |---|---|---|
-| `POST /auth/login` | 只签发 JWT | 响应结构**不变**，后端额外把登录信息写入 Redis |
-| `POST /auth/logout` | 不存在 | **新增**，删除服务端会话，token 立即失效 |
+| `POST /api/auth/login` | 只签发 JWT | 响应结构**不变**，后端额外把登录信息写入 Redis |
+| `POST /api/auth/logout` | 不存在 | **新增**，删除服务端会话，token 立即失效 |
 | 401 语义 | token 无效/过期 | 额外包含：已登出、已改密、会话过期 |
 
 前端接口调用方式、登录响应字段（`data.token` / `data.expires` / `data.role`）均不变，**无需改造登录逻辑**。
@@ -13,7 +13,7 @@
 ## 2. 新增接口：退出登录
 
 ```
-POST /auth/logout
+POST /api/auth/logout
 Authorization: Bearer <token>
 ```
 
@@ -43,7 +43,7 @@ Authorization: Bearer <token>
 ```js
 // 登录（与之前完全一致）
 const login = async (username, password) => {
-  const res = await fetch('/auth/login', {
+  const res = await fetch('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -56,7 +56,7 @@ const login = async (username, password) => {
 // 登出：先调接口，再清本地 token
 const logout = async () => {
   try {
-    await fetch('/auth/logout', {
+    await fetch('/api/auth/logout', {
       method: 'POST',
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
     });

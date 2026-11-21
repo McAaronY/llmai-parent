@@ -21,8 +21,8 @@
 
 | 字段 | 出处 | 含义 | 前端怎么用 |
 |---|---|---|---|
-| `sessionId`（响应体里的 `data.sessionId`） | `POST /ai/chat` | **FRONTEND 工具暂停**用的临时 id，Redis 存 5 分钟 | 只用于 `POST /ai/chat/tools/callback` 回喂，回喂完就作废 |
-| `memorySessionId`（响应体里的 `data.memorySessionId`） | `POST /ai/chat` | **一个历史会话**的 id，也是数据库里 `ai_chat_session.session_id` | 下一轮提问把它作为表单字段 `sessionId` 传回来 = 继续这个会话；历史回看也用这个值 |
+| `sessionId`（响应体里的 `data.sessionId`） | `POST /api/ai/chat` | **FRONTEND 工具暂停**用的临时 id，Redis 存 5 分钟 | 只用于 `POST /api/ai/chat/tools/callback` 回喂，回喂完就作废 |
+| `memorySessionId`（响应体里的 `data.memorySessionId`） | `POST /api/ai/chat` | **一个历史会话**的 id，也是数据库里 `ai_chat_session.session_id` | 下一轮提问把它作为表单字段 `sessionId` 传回来 = 继续这个会话；历史回看也用这个值 |
 
 规则：
 
@@ -41,7 +41,7 @@
 业务失败时 HTTP 仍是 200，真错误在 `code`；`401/403` 由网关层直接返回对应 HTTP 状态。
 **字段名是 camelCase**（不是 snake_case）。
 
-### 3.1 `POST /ai/chat`（已有接口，行为增强）
+### 3.1 `POST /api/ai/chat`（已有接口，行为增强）
 
 `multipart/form-data`，参数不变：`description`（或旧字段 `query`）、`file`（可选）、`sessionId`（可选）、`agent`（可选）。
 
@@ -82,7 +82,7 @@
 { "code": 200, "message": "ok", "data": { "sessionId": "5b9f...." } }
 ```
 
-不建也能聊：`POST /ai/chat` 首次提问会自动建会话，标题取首轮提问前 60 字。
+不建也能聊：`POST /api/ai/chat` 首次提问会自动建会话，标题取首轮提问前 60 字。
 
 ### 3.3 `GET /api/chat/sessions?limit=20`（新增：我的会话列表）
 
@@ -161,7 +161,7 @@
 | 场景 | HTTP | `code` | `message` | 建议处理 |
 |---|---|---|---|---|
 | 未登录调 `/api/chat/**` | 401 | - | `Authorization header is required` | 跳登录 |
-| 未登录调 `POST /ai/chat` | 401 | - | `Authorization header is required` | 当前安全配置下 `*/*` 全部默认需要 JWT，聊天入口也不例外；要支持游客聊天需要先开 `SecurityConfig` 的白名单（见下方注 1） |
+| 未登录调 `POST /api/ai/chat` | 401 | - | `Authorization header is required` | 当前安全配置下 `*/*` 全部默认需要 JWT，聊天入口也不例外；要支持游客聊天需要先开 `SecurityConfig` 的白名单（见下方注 1） |
 | token 里没有可用 `user_id`（旧 AI token） | 200 | 200 | `ok` | 正常回答，但**不会有任何历史**，建议提示「登录后可保存历史」 |
 | `sessionId` 属于别人 | 200 | 403 | `会话不存在或不属于当前用户` | 清空本地 sessionId，重新起会话 |
 | 会话不存在（删除时） | 200 | 404 | `会话不存在: xxx` | 刷新会话列表 |
@@ -171,9 +171,9 @@
 **落库失败不会让对话失败**：后端写历史失败只记服务端 WARN，接口仍返回正常回答。
 也就是说，偶尔会出现「答完了但历史列表里少一条」，前端不需要为此做特殊处理。
 
-> 注 1：`SecurityConfig` 现在是 `anyRequest().authenticated()`，`/ai/chat` 没 token 直接 401。
+> 注 1：`SecurityConfig` 现在是 `anyRequest().authenticated()`，`/api/ai/chat` 没 token 直接 401。
 > 所「未登录不落库」这条需求当前主要落在两种情况：① token 里没有可用的 `user_id`（旧 AI token）；
-> ② 后续产品把 `/ai/chat` 加进免鉴权名单时。后端两种都已经兼容（不写库），无需再改代码。
+> ② 后续产品把 `/api/ai/chat` 加进免鉴权名单时。后端两种都已经兼容（不写库），无需再改代码。
 
 ---
 
@@ -184,7 +184,7 @@
   ├─ 进入页面：GET /api/chat/sessions?limit=20        （401 则整个侧栏隐藏）
   ├─ 新建对话：POST /api/chat/sessions → 记 sessionId
   ├─ 点击会话：GET /api/chat/sessions/{id}/messages → 渲染气泡（modelName 显示 "YYL 模型"）
-  ├─ 发消息  ：POST /ai/chat (sessionId=当前会话) → 追加 user/assistant 两条气泡
+  ├─ 发消息  ：POST /api/ai/chat (sessionId=当前会话) → 追加 user/assistant 两条气泡
   │            响应里的 memorySessionId 覆盖本地 sessionId（首次提问时后端会补默认值）
   └─ 删除    ：DELETE /api/chat/sessions/{id} → 从列表移除，清空当前会话
 ```

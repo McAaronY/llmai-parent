@@ -31,7 +31,7 @@ import java.util.Map;
  * {@code {"code":200,"message":"ok","data":{"cpus":[...], "timestamp":...}}}。</p>
  */
 @RestController
-@RequestMapping("/admin/system")
+@RequestMapping("/api/admin/system")
 @RequiredArgsConstructor
 @Tag(name = "系统监控", description = "CPU / 内存 / 主机 / 进程信息（需 ADMIN）")
 public class SystemInfoController {

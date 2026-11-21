@@ -2,7 +2,7 @@
 
 > 面向前端。后端版本：2026-09-16。
 > 后端配置说明见 [../HTTP_TOOL_AND_BLOG_AGENT.md](../changelog/HTTP_TOOL_AND_BLOG_AGENT.md)。
-> 本次后端**没有新增接口**：博客 Agent 复用现有 `POST /ai/chat` 链路，由意图识别自动选中。
+> 本次后端**没有新增接口**：博客 Agent 复用现有 `POST /api/ai/chat` 链路，由意图识别自动选中。
 
 ## 1. 背景与目标
 
@@ -21,7 +21,7 @@
 ### 2.1 请求
 
 ```http
-POST /ai/chat
+POST /api/ai/chat
 Authorization: Bearer <token>
 Content-Type: multipart/form-data
 
@@ -107,9 +107,9 @@ agent       = 可选，指定执行本次提问的 Agent；博客编辑器这类
 ## 4. 交互流程
 
 ```text
-[新建] 输入主题/粘贴素材 → POST /ai/chat（带 agent=blogAgent，不带 sessionId）
+[新建] 输入主题/粘贴素材 → POST /api/ai/chat（带 agent=blogAgent，不带 sessionId）
       → 渲染 answer（候选标题 + 大纲/正文）→ 保存 memorySessionId
-[续写/改稿] 用户说「第 3 节展开、篇幅压到 1200 字」 → POST /ai/chat（带 agent=blogAgent + sessionId=memorySessionId）
+[续写/改稿] 用户说「第 3 节展开、篇幅压到 1200 字」 → POST /api/ai/chat（带 agent=blogAgent + sessionId=memorySessionId）
 [定稿] 「复制到编辑器」取整段 answer；「存入博客草稿」走既有 POST /api/blogs（需登录，见博客接口文档）
 ```
 
@@ -130,7 +130,7 @@ agent       = 可选，指定执行本次提问的 Agent；博客编辑器这类
 
 | 需求 | 说明 |
 |---|---|
-| ~~`POST /ai/chat` 支持 `agent=blogAgent` 强制指定~~ | **已实现（2026-09-16）**，见 2.1.1 |
+| ~~`POST /api/ai/chat` 支持 `agent=blogAgent` 强制指定~~ | **已实现（2026-09-16）**，见 2.1.1 |
 | 返回结构化成稿 | 现在靠前端从 Markdown 里提取标题/摘要/标签；后端可让 blogAgent 直接返回 `{title, markdown, summary, tags}` |
 | 一键转草稿 | 后端提供「把本轮 answer 存为当前用户博客草稿」的接口，省一次前端拼接 |
 

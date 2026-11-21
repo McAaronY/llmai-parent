@@ -75,7 +75,7 @@ PORT=8081
 # ===== 必填项（缺失启动直接失败 fail-fast）=====
 JWT_SECRET=随机字符串至少32位
 KEY=your-aes-key
-webhookURL=https://your-domain.com/serverApi/public/hook/
+webhookURL=https://your-domain.com/serverApi/api/public/hook/
 REPO_NAME=my-cognition
 GITHUB_OWNER=your-github-user
 GITHUB_TOKEN=ghp_xxx
@@ -178,7 +178,7 @@ INFO com.yangyun.app.AppApplication - Started AppApplication in X seconds
 
 ```bash
 # 免鉴权端点
-curl http://localhost:8081/auth/health 2>/dev/null || curl -I http://localhost:8081/swagger-ui.html
+curl http://localhost:8081/api/auth/health 2>/dev/null || curl -I http://localhost:8081/swagger-ui.html
 # 受保护端点应返回 401 JSON
 curl http://localhost:8081/api/xxx   # → {"code":401,...}
 ```
@@ -205,7 +205,7 @@ sudo systemctl start llmai-app
 | 启动即退出，日志提示某配置缺失 | prod profile 所有必填项 fail-fast，对照 `.env.example` 补齐 `.env` |
 | `JWT_SECRET` 相关校验失败 | 密钥长度必须 ≥ 32 字符 |
 | 连不上 MySQL / Redis | 检查 `.env` 中 HOST/PORT/密码；确认外部库已建库 `llmai_serverhub`（dev 的 `createDatabaseIfNotExist` 仅 dev 生效） |
-| 访问 403/401 异常 | 检查请求是否带 `Authorization: Bearer <token>`；`/public/**`、`/auth/**` 免鉴权 |
+| 访问 403/401 异常 | 检查请求是否带 `Authorization: Bearer <token>`；`/api/public/**`、`/api/auth/**` 免鉴权 |
 | WebSocket 连不上 | 前端 Origin 必须在白名单（localhost:3000 / localhost:8081 / `ALLOWED_WS_ORIGIN`），且握手 URL 带 `clientId=` 参数 |
 | 端口占用 | 改 `.env` 中 `PORT` 或释放端口 |
 

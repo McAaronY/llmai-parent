@@ -178,7 +178,7 @@
    ```json
    { "code": "planner", "name": "计划员", "groupId": null }
    ```
-2. **注册两个测试用户**：`POST /auth/register` 注册 `user_a`、`user_b`（普通用户）。
+2. **注册两个测试用户**：`POST /api/auth/register` 注册 `user_a`、`user_b`（普通用户）。
 3. **给用户绑角色**：用管理员调用 `PUT /api/admin/rbac/users/{user_a_id}/roles`，把 `planner` 角色绑给 `user_a`。
 4. **配置 API 权限点**：给某个业务接口配权限点，如：
    ```json
@@ -197,7 +197,7 @@
 
 ### 前端需要处理
 1. **登录态角色读取**：登录响应 `data.role` 是主角色；JWT 中 `roles` 数组是多角色全集。
-   建议调用 `GET /auth/me` 获取实时信息（如需展示多角色，可后续扩展 `/auth/me` 返回 `roles`）。
+   建议调用 `GET /api/auth/me` 获取实时信息（如需展示多角色，可后续扩展 `/api/auth/me` 返回 `roles`）。
 2. **按钮/菜单显隐**：可按角色编码控制是否显示「后台管理」入口（`admin`）或业务操作按钮（`planner` 等）。
 3. **权限不足提示**：收到 HTTP 403（body.code=403）时统一提示「无权限访问」，不要当作系统错误。
 

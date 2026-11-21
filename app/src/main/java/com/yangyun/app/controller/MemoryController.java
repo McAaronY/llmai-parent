@@ -30,7 +30,7 @@ import java.util.Map;
  * 「按 Agent 查」和「按会话查」两个维度，方便追踪一次多 Agent 协作的完整上下文。</p>
  */
 @RestController
-@RequestMapping("/memory")
+@RequestMapping("/api/memory")
 @Tag(name = "AI 记忆", description = "滑动窗口记忆 + 语义记忆（任务状态/异常记录）查询与清理")
 @SecurityRequirement(name = "bearerAuth")
 public class MemoryController {

@@ -58,7 +58,7 @@ Agent 调用 LLM + 工具循环
 
 ### 2.1.1 指定 Agent 直连（`agent` 参数）
 
-`POST /ai/chat` 有一个可选表单字段 `agent`：
+`POST /api/ai/chat` 有一个可选表单字段 `agent`：
 
 | 传法 | 链路 | 什么时候用 |
 |---|---|---|
@@ -85,7 +85,7 @@ Agent 调用 LLM + 工具循环
 
 当遇到任一 `FRONTEND` 工具时，LLM 工具循环会**立即暂停**，后端把当前中间态
 （messages、config、llmTools、累计 token、当前轮次）存入 Redis，生成 `sessionId` 返回。
-前端在浏览器侧执行工具后，通过 `POST /ai/chat/tools/callback` 把 `(sessionId, toolCallId, result)` 回喂，后端从 Redis 恢复会话、继续 LLM 推理。
+前端在浏览器侧执行工具后，通过 `POST /api/ai/chat/tools/callback` 把 `(sessionId, toolCallId, result)` 回喂，后端从 Redis 恢复会话、继续 LLM 推理。
 
 - **TTL**：默认 5 分钟，每次命中自动续期
 - **存储**：`Redis`（生产）/ `ConcurrentHashMap`（测试 / 无 Redis 时自动降级）
@@ -116,7 +116,7 @@ tags:
 paths:
 
   # ==================== 1. 智能对话 ====================
-  /ai/chat:
+  /api/ai/chat:
     get:
       tags: [AI Agent]
       summary: 智能对话（完整流程）
@@ -124,7 +124,7 @@ paths:
         链路：用户提问 → 意图识别Agent → 目标Agent调用 → functionCall工具调用 → 最终回答。
         响应包含：本轮实际命中的 model、累计 token 用量、LLM 调用明细。
         若遇到 FRONTEND 工具：响应会多出 sessionId + pendingToolCalls，
-        前端执行后用 POST /ai/chat/tools/callback 回喂。
+        前端执行后用 POST /api/ai/chat/tools/callback 回喂。
       parameters:
         - name: query
           in: query
@@ -167,12 +167,12 @@ paths:
                       - {id: cfe_1, name: fe_copy, arguments: '{"text":"hello world"}'}
                     sessionId: c2baaed4-5b03-48d0-9088-532834887205
 
-  /ai/chat/tools/callback:
+  /api/ai/chat/tools/callback:
     post:
       tags: [AI Agent]
       summary: 前端工具执行结果回喂
       description: |
-        当 /ai/chat 响应里出现 sessionId + pendingToolCalls 时，前端需在浏览器侧逐个执行 name(args)，
+        当 /api/ai/chat 响应里出现 sessionId + pendingToolCalls 时，前端需在浏览器侧逐个执行 name(args)，
         拿到结果后逐个调用本接口。后端从 Redis 恢复会话，把 tool 结果回喂 LLM 继续推理，
         直到最终回答（清空 sessionId）或再次遇到 FRONTEND 工具（返回新一批 pendingToolCalls）。
       requestBody:
@@ -196,7 +196,7 @@ paths:
             application/json:
               example: {error: "会话不存在或已过期: xxx"}
 
-  /ai/chat/session/{sessionId}:
+  /api/ai/chat/session/{sessionId}:
     delete:
       tags: [AI Agent]
       summary: 主动放弃会话
@@ -317,7 +317,7 @@ paths:
               example: {code: 0, message: "工具已注册: fe_copy", executor: "FRONTEND"}
 
   # ==================== 4. 记忆 ====================
-  /memory/{agentKey}:
+  /api/memory/{agentKey}:
     get:
       tags: [AI Agent]
       summary: 获取指定 Agent 的对话记忆
@@ -550,7 +550,7 @@ components:
 
 ```bash
 # 请求
-GET /ai/chat?query=北京今天天气怎么样
+GET /api/ai/chat?query=北京今天天气怎么样
 Authorization: Bearer eyJ...
 
 # 响应（简化）
@@ -608,7 +608,7 @@ Content-Type: application/json
 #### Step 3: 触发对话
 
 ```bash
-GET /ai/chat?query=把%20%22hello%20world%22%20复制到剪贴板
+GET /api/ai/chat?query=把%20%22hello%20world%22%20复制到剪贴板
 Authorization: Bearer eyJ...
 ```
 
@@ -636,7 +636,7 @@ Authorization: Bearer eyJ...
 #### Step 4: 前端在浏览器侧执行 + 回喂
 
 ```bash
-POST /ai/chat/tools/callback
+POST /api/ai/chat/tools/callback
 Content-Type: application/json
 
 {
@@ -675,7 +675,7 @@ Step 3: callback(cfe_2) → 终态 answer, sessionId=null
 ### 4.4 主动放弃会话
 
 ```bash
-DELETE /ai/chat/session/c2baaed4-5b03-48d0-9088-532834887205
+DELETE /api/ai/chat/session/c2baaed4-5b03-48d0-9088-532834887205
 ```
 
 ---
@@ -811,7 +811,7 @@ export function useAgentChat({
   }, [frontendExecutors, baseUrl, token]);
 
   const discard = useCallback(async (sessionId: string) => {
-    await fetch(`${baseUrl}/ai/chat/session/${encodeURIComponent(sessionId)}`, {
+    await fetch(`${baseUrl}/api/ai/chat/session/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -826,7 +826,7 @@ async function chat(
   baseUrl: string,
   token: string,
 ): Promise<ConversationAnswer> {
-  const url = `${baseUrl}/ai/chat?query=${encodeURIComponent(query)}`;
+  const url = `${baseUrl}/api/ai/chat?query=${encodeURIComponent(query)}`;
   const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!resp.ok) throw new Error(`chat ${resp.status}`);
   return resp.json();
@@ -839,7 +839,7 @@ async function callback(
   baseUrl: string,
   token: string,
 ): Promise<ConversationAnswer> {
-  const resp = await fetch(`${baseUrl}/ai/chat/tools/callback`, {
+  const resp = await fetch(`${baseUrl}/api/ai/chat/tools/callback`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -979,7 +979,7 @@ resume 时把"前端结果"作为 `tool` 角色消息按 `toolCallId` 追加进 
 | 场景 | 现象 | 排查 |
 |------|------|------|
 | `bearerAuth` 缺失 | HTTP 401 | 确认请求带 `Authorization: Bearer ...` |
-| `sessionId` 缺失/已过期 | HTTP 400 "会话不存在或已过期: xxx" | 检查 sessionId 是否拼写正确；TTL 默认 5 分钟；超时请重新调 `/ai/chat` |
+| `sessionId` 缺失/已过期 | HTTP 400 "会话不存在或已过期: xxx" | 检查 sessionId 是否拼写正确；TTL 默认 5 分钟；超时请重新调 `/api/ai/chat` |
 | `toolCallId` 缺失 | HTTP 400 "toolCallId 不能为空" | 检查 pendingToolCalls 数组非空 |
 | LLM 不可用 | `answer: "抱歉，我暂时无法处理..."` | 检查 `llm.*` 配置与 API Key；查 `app.log` 里的 `❌ [LLM响应-*]` |
 | Agent 不存在 | `answer: "系统未配置可用的处理智能体..."` | 调 `GET /api/agents` 确认 Agent 已注册 |
@@ -1051,7 +1051,7 @@ llmai:
 │ Browser │                 │  Backend │                │     LLM      │
 └────┬────┘                 └────┬─────┘                └──────┬───────┘
      │                           │                              │
-     │ GET /ai/chat?query=...    │                              │
+     │ GET /api/ai/chat?query=...    │                              │
      ├──────────────────────────>│                              │
      │                           │ IntentRouter 调 LLM          │
      │                           ├─────────────────────────────>│
@@ -1075,7 +1075,7 @@ llmai:
      │ (前端浏览器侧执行 fe_copy)│                              │
      │ navigator.clipboard.writeText("hello")                   │
      │                           │                              │
-     │ POST /ai/chat/tools/callback {sessionId, toolCallId, result:"ok"} │
+     │ POST /api/ai/chat/tools/callback {sessionId, toolCallId, result:"ok"} │
      ├──────────────────────────>│                              │
      │                           │ loadAndTouch(sessionId)       │
      │                           │ messages += tool 消息         │

@@ -20,7 +20,7 @@
 通用聊天仍走 chatAgent（chatAgent 不再持有出图工具，避免路由把画图请求和普通聊天混在一起）。
 
 模型调完工具后，会把它拿到的结果组织进 **`answer` 文本**返回给前端——所以前端**只需照旧调用
-`POST /ai/chat`，然后从 `data.answer` 里渲染 Markdown**。
+`POST /api/ai/chat`，然后从 `data.answer` 里渲染 Markdown**。
 
 ---
 
@@ -112,7 +112,7 @@ llm:
 用户：「帮我画一只戴宇航员头盔的柴犬」
 
 后端数据处理流程（前端无感）：
-`/ai/chat` → 意图识别 → chatAgent → 调用 `generateImage(prompt=…, size=1024x1024)`
+`/api/ai/chat` → 意图识别 → chatAgent → 调用 `generateImage(prompt=…, size=1024x1024)`
 → 调用 `POST {base-url}/images/generations` → 返回 base64 图片 → 存 `ai_image_files/img_….png`
 → 组装进 `answer`：
 
