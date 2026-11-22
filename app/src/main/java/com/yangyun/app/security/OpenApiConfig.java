@@ -93,6 +93,30 @@ public class OpenApiConfig {
     }
 
     /**
+     * 制造执行系统分组：收录 oa 接口。
+     */
+    @Bean
+    public GroupedOpenApi oaApi() {
+        return GroupedOpenApi.builder()
+                .group("oa")
+                .displayName("oa管理系统")
+                .pathsToMatch("/api/oa/**")
+                .build();
+    }
+
+    /**
+     * 制造执行系统分组：收录 oa 接口。
+     */
+    @Bean
+    public GroupedOpenApi botApi() {
+        return GroupedOpenApi.builder()
+                .group("bot")
+                .displayName("telegramBot")
+                .pathsToMatch("/api/bot/*")
+                .build();
+    }
+
+    /**
      * 默认分组：除后台管理之外的公开/业务接口。
      */
     @Bean
@@ -104,7 +128,9 @@ public class OpenApiConfig {
                         "/admin/**",
                         "/api/admin/**",
                         "/api/bot/admin/**",
-                        "/api/mes/**"
+                        "/api/mes/**",
+                        "/api/oa/**",
+                        "/api/bot/**"
                 )
                 .build();
     }

@@ -128,11 +128,12 @@
 | `Redis.md` | 4 个使用点的 key 格式、TTL、序列化器、淘汰策略建议 |
 | `add_table_comments.sql` | 给 MySQL 表/字段批量加 `COMMENT` 的脚本 |
 
-### `deploy/` — 部署（1 份 + 脚本）
+### `deploy/` — 部署（2 份 + 脚本）
 
 | 文档 | 内容 |
 |---|---|
 | `DEPLOY.md` | 打包（含 fat jar 校验）、裸机 systemd 部署、Docker 部署、验证与回滚、常见问题 |
+| `DEPLOY_FUNCTIONGRAPH.md` | 华为云 FunctionGraph 容器镜像部署（华南-广州）：配置打包、构建推送、函数配置、踩坑全记录 |
 
 > 部署脚本在仓库根的 `deploy/` 目录（与本 `docs/deploy/` 不同层级），详见其 `README.md`。
 > 特此说明以免混淆：**`docs/deploy/` 放文档，`deploy/` 放脚本。**

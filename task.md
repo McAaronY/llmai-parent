@@ -616,3 +616,302 @@ curl /v3/api-docs/mes                    → 200，16 路径 / 25 操作，未�
 - 新增测试：`RedisTimeoutConfigTest`（4 个）→ 含 `ApplicationContextRunner` 实测 `LettuceConnectionFactory` 拿到 3000ms 命令/建连超时
 - 新文档：`docs/troubleshooting/REDIS_CONNECT_TIMEOUT.md`
 - 未做：系统 DNS 修正（需用户操作，未改系统配置）；`commons-pool2` 依赖（需用户同意）
+
+---
+
+## 2026-11-17 修复 deploy-gf 部署文件（FunctionGraph 镜像构建）
+
+**状态：已结束（文件修复 + 静态/本地验证通过；docker 构建未验证，daemon 未启动）**
+
+### 需求
+修改 `deploy-gf` 下的两个文件（`Dockerfile.fg`、`build-push.sh`），让它们能正常运行。
+
+### 发现的问题（原文件必然跑不通）
+| # | 文件 | 问题 | 后果 |
+|---|------|------|------|
+| 1 | 两个文件 | 路径写成 `deploy-fg/`，实际目录是 `deploy-gf/` | 脚本直接报“找不到 Dockerfile”退出 |
+| 2 | Dockerfile.fg | `WORKDIR /build` 后 `COPY pom.xml ../` → 父 pom 落到 `/pom.xml` | 子模块 `../pom.xml` 解析不到父 pom，Maven 构建失败 |
+| 3 | Dockerfile.fg | 漏 `COPY llmai-rbac/pom.xml` | 根 pom 的 modules 与 app 依赖都含 llmai-rbac，`-pl app -am` 失败 |
+| 4 | Dockerfile.fg | 用 `unzip` 校验 fat jar | maven 镜像不保证有 unzip，改用 JDK 自带 `jar` |
+| 5 | Dockerfile.fg | `-Dlogging.file.name=` 对 jar 内自定义 logback 无效，FILE appender 仍写 `./logs` | /opt 只读 → appender 初始化失败、日志刷错 |
+| 6 | Dockerfile.fg | 未指向 /tmp 落盘 | `llm.image.save-dir/upload-dir` 是相对路径，/opt 只读 → 生成/上传图片失败 |
+| 7 | build-push.sh | 未校验 docker 命令与 daemon | daemon 未起时报错信息难懂（本机实测就是这样） |
+| 8 | build-push.sh | 未固定 `--platform linux/amd64` | Apple Silicon 上构建的 arm64 镜像推上 FunctionGraph 会 exec format error |
+
+### 已完成
+1. `deploy-gf/Dockerfile.fg`：
+   - 修正注释与用法路径为 `deploy-gf/`
+   - `COPY pom.xml ./`，父 pom 与子模块同级
+   - 补齐 12 个模块 pom（含 `llmai-rbac`）
+   - fat jar 校验改用 `jar xf` 解 MANIFEST，不依赖 unzip
+   - 镜像内生成 `/opt/llmai/logback-fg.xml`（仅 console），启动用 `-Dlogging.config` 覆盖
+   - 增加 `-Dllm.image.save-dir=/tmp/ai_image_files`、`-Dllm.image.upload-dir=/tmp/ai_chat_files`，并预建目录
+   - 去掉无效的 `-Dlogging.file.name=`
+2. `deploy-gf/build-push.sh`：
+   - 全部路径改为 `deploy-gf/`
+   - 增加 docker 命令、daemon 存活校验
+   - 增加 `.dockerignore` 缺失告警（当前仓库没有该文件）
+   - 增加 `PLATFORM`（默认 `linux/amd64`）并传入 `docker build --platform`
+   - 输出提示补充“函数环境变量按 .env.example 配置”
+
+### 验证结果（实际执行）
+- `bash -n deploy-gf/build-push.sh` → 通过
+- `mvn -o -B -q -DskipTests -pl app -am package` → 退出码 0，产物 `app/target/llmai-app-1.0-SNAPSHOT.jar`（86.5M）
+- `jar xf ... META-INF/MANIFEST.MF` + grep `Start-Class: com.yangyun.app.AppApplication` → 命中，证明校验步骤可行
+- 生成 logback 片段经 `xmllint --noout` 校验为合法 XML
+- 核对根 pom `<modules>` 12 项与 Dockerfile COPY 清单一致；`ImageToolProperties` 前缀 `llm.image`、`saveDir/uploadDir` 与新增 -D 参数键名一致；`ImageTools`、`AiImageController` 均用同一属性 `Paths.get(...)`，绝对路径可用
+
+### 未验证 / 遗留
+- **`docker build` 未跑**：本机 docker daemon 未启动（`docker info` 报 socket 不存在），镜像构建与推送未做端到端验证
+- **缺 `.dockerignore`**：构建上下文含 `.git`(35M)/`logs`(22M)/`ai_image_files`(10M)/各 `target`（合计上百 MB），且 `.env`（含密钥）会进入 builder 层。建议新增一份 `.dockerignore`（需用户同意，未擅自创建）
+- `deploy-gf/` 整个目录仍是 git untracked，未提交（按项目惯例待用户确认）
+
+### 追加需求：.env 需要打进镜像（否则 prod 起不来）
+用户指出“`.env` 要打包，不然启动不了”。核实成立：
+
+- `application.yml` 用 `spring.config.import: "optional:file:.env[.properties]"` 加载同目录 .env；
+  FunctionGraph 容器镜像函数**不支持挂载卷**，运行期没有 .env 时，`application-prod.yml` 里
+  那批无默认值的 `${VAR}` 解析失败 → `Could not resolve placeholder` → 启动退出
+- 实测比对（脚本化提取，不打印值）：prod profile 无默认值占位符 39 个，`.env` 现有键覆盖 25 个，
+  **缺 14 个**：`WEBHOOK_URL`（.env 里写的是驼峰 `webhookURL`，占位符不做 relaxed 匹配，等价于没配）、
+  `ROUTER_LLM_BASE_URL/API_KEY/MODEL`、`LLM_SKILLS_ENABLED/EXPOSE_MODE/ROOT`、
+  `LLM_SEMANTIC_MEMORY_ENABLED/ASYNC/KEY`、`LLM_TOOL_CACHE_ENABLED/TTL`、
+  `LLM_MEMORY_TTL_SECONDS`、`LLM_LOG_MAX_PAYLOAD_CHARS`
+
+已改：
+1. `Dockerfile.fg` 增加 `COPY .env ./.env`（工作目录 /opt/llmai，靠 yml 的相对路径加载；必须保持 644，
+   平台以 UID 1003 启动，改 600 会读不到），头注释写明原因与“明文密钥进镜像层”的代价
+2. `build-push.sh` 增加三道校验：`.env` 必须存在；从 `application-prod.yml` 动态提取无默认值占位符与
+   `.env` 键名比对，缺失则列出并退出（`SKIP_ENV_CHECK=1` 可跳过）；输出“密钥明文进镜像层”告警
+
+验证（实际执行）：
+- `bash -n deploy-gf/build-push.sh` → 通过
+- 真实运行脚本（本机 daemon 未启动）→ 正确拦在 “❌ docker daemon 未启动”，退出码 1
+- 用 /tmp 假 docker 桩验证：场景1（.env 缺 14 项）→ 正确列出 14 项并退出码 1；
+  场景2（`SKIP_ENV_CHECK=1 PLATFORM=linux/arm64`）→ 正确走到 `build --platform linux/arm64 -f deploy-gf/Dockerfile.fg`、
+  tag、push，输出提示正确。桩已删除
+
+未验证 / 遗留：
+- `docker build` 与容器启动仍未端到端跑（daemon 未启动）
+- **`.env` 仍缺 14 个键**，需用户确认取值后补；未擅自改 .env（含真实密钥，且会影响本地 dev 行为）
+- `.env` 里 `SPRING_PROFILES_ACTIVE=dev` 会随镜像进容器，靠 ENTRYPOINT 的 `--spring.profiles.active=prod`
+  （命令行参数优先级最高）压制；`PORT=8081` 同理被 `-Dserver.port=8000` 覆盖
+
+### 追加修复：脚本要求“在项目根执行”导致误报
+现象：用户在 `deploy-gf/` 目录执行 `./build-push.sh`，报
+`❌ 请在项目根目录执行（当前目录没有 pom.xml）`。
+
+原因：`docker build .` 的构建上下文必须是项目根（要拷全部模块源码），脚本原本直接拿
+`当前目录` 判断 `pom.xml` 是否存在，在 deploy-gf 里执行必然不通过。
+
+已改 `build-push.sh`：脚本开头用 `BASH_SOURCE[0]` 定位自身目录，再 `cd` 到上一级作为项目根，
+不再依赖调用时所在目录；`pom.xml` 缺失时的报错改为“目录结构不对/脚本放错位置”。
+
+验证（实际执行）：
+- 在 `deploy-gf/` 下执行 `./build-push.sh` → 不再误报，正确进入后续校验（当前停在 .env 缺 14 项）
+- 假 docker 桩 + `SKIP_ENV_CHECK=1` → 正确执行 `build --platform linux/amd64 -f deploy-gf/Dockerfile.fg -t llmai-app:vtest .`、tag、push
+- 临时移走 .env → 正确报 “找不到 .env” 并退出码 1；.env 已原样还原（37 个键 / 644 / 4.5K）
+- 桩目录与临时文件已清理
+
+### 追加：补齐 .env 缺失变量 + 构建提速（用户反馈“启动不了 / 下载慢”）
+1. `.env` 补齐 14 个 prod 必填键（`WEBHOOK_URL` 取 `webhookURL` 的值；`ROUTER_LLM_*` 复用
+   `CHAT_LLM_*`；其余取代码默认值：`LLM_TOOL_CACHE_TTL=300`、`LLM_MEMORY_TTL_SECONDS=604800`、
+   `LLM_SKILLS_EXPOSE_MODE=CATALOG`、`LLM_SEMANTIC_MEMORY_KEY=`（留空）等）
+   - 校验：prod 无默认值占位符 39 个 → 全部具备 ✅
+2. 新增 `.dockerignore`：构建上下文 **169MB → 4.2MB**（实测 tar 估算）；明确不排除 `.env`
+3. `Dockerfile.fg` 两处 `mvn` 加 `RUN --mount=type=cache,target=/root/.m2`：依赖只下次一次
+
+验证（实际执行）：
+- `docker build --check -f deploy-gf/Dockerfile.fg .` → **Check complete, no warnings found**
+  （`RUN --mount` 语法被接受，`.dockerignore` 已被读取 725B）
+- 脚本在 deploy-gf 目录执行 → 环境变量校验通过，进入 `docker build`（daemon 已启动）
+
+未完成 / 阻塞：
+- 基础镜像 `maven:3.9-eclipse-temurin-21`(158MB 层) 与 `eclipse-temurin:21-jre-alpine` 本机无缓存，
+  已配的加速器 `docker.1ms.run` / `docker.xuanyuan.me` 未命中，回源 docker.io 极慢
+- 首次 builder 阶段还要在容器内下载全部 Maven 依赖（后续有 cache 不再重复）
+- 未验证：`docker build` 完整跑通、容器启动、SWR 推送
+
+### 追加：基础镜像参数化（换国内加速器）
+用户提供可用加速器 `docker.xuanyuan.run`。实测：
+- `docker.xuanyuan.run` → **需先 `docker login`**（匿名 pull 返回 UNAUTHORIZED，要求用轩辕镜像官网账号登录）
+- 当前已配镜像是 `docker.xuanyuan.me` → 免费节点 `toomanyrequests 免费节点当前繁忙`
+- 本机 docker 仅登录过 `swr.cn-south-4.myhuaweicloud.com`
+
+已改：
+1. `Dockerfile.fg`：两个 `FROM` 改为 `ARG MAVEN_IMAGE` / `ARG JRE_IMAGE`（默认仍是官方地址，行为不变）
+2. `build-push.sh`：支持 `MAVEN_IMAGE` / `JRE_IMAGE` 环境变量透传为 `--build-arg`，
+   并打印当前使用的源；用字符串拼接口径以兼容 macOS 自带 bash 3.2（空数组 + set -u 会报 unbound variable）
+
+验证（实际执行）：
+- `bash -n` 与 `/bin/bash -n`（3.2）→ 均通过
+- `docker build --check` → no warnings found
+- 假 docker 桩：默认源 → `build --platform linux/amd64 -f deploy-gf/Dockerfile.fg ...`；
+  指定源 → 正确带上两个 `--build-arg`。桩已删除
+
+待用户操作：`docker login docker.xuanyuan.run` 后带环境变量重跑构建
+
+### 追加：本地容器启动验证 —— 发现 ENTRYPOINT 致命错误
+用户要求“本地 docker 先运行起来”。实际跑起来暴露一个必挂问题：
+
+**现象**：`docker run` 后立即退出（Exited 1），日志：
+```
+Unrecognized option: --spring.profiles.active=prod
+Error: Could not create the Java Virtual Machine.
+```
+**原因**：`--spring.profiles.active=prod` 是 **Spring 应用参数**，必须跟 `-jar xxx.jar` 之后；
+写在 jar 之前会被 JVM 当成 JVM 选项解析 → 直接拒绝启动。
+**影响**：线上 FunctionGraph 100% 起不来，且日志只有 JVM 一句报错，难定位。
+
+已改：`Dockerfile.fg` 的 ENTRYPOINT 调整为 `"-jar", "/opt/llmai/llmai-app.jar", "--spring.profiles.active=prod"`
+
+**本地验证结果（实际执行）**
+- 用 `--entrypoint` 覆盖跑通全流程：Spring 上下文加载 → HikariCP 连远程 MySQL → 5 个 Agent 注册
+  → `Started AppApplication in 59.082 seconds`
+- `/actuator/health` → HTTP 200 `{"groups":["liveness","readiness"],"status":"UP"}`
+- 未鉴权业务接口 → HTTP 401（安全链正常）
+- 8000 端口 LISTEN
+- `.env` 打包生效已确认：日志里 `llm.skills.roots 目录不存在，已跳过: /tmp/skills`（正是补的变量）、
+  `store=memory`、技能加载 2 个
+
+**注意**：已构建的 `llmai-app:20261118-0217` 元数据仍是旧（错误）ENTRYPOINT。
+用 `docker commit --change` 秒级修补出 `llmai-app:local-fix` 并验证通过；**正式镜像仍需重建**才能与 Dockerfile 一致。
+
+**未完成**
+- 重建镜像被 `docker.xuanyuan.me` 加速器 403 Forbidden 阻塞（`FROM` metadata HEAD 失败），
+  需换可用加速器或去掉该 mirror
+- 推送 SWR 报 `Failed to find namespace in llmai` → 华为云 SWR 里没有 `llmai` 组织
+
+### 推送 SWR 成功（ORG=aaron）
+- 首次 push 报 `Authenticate Error - Get user token error` → SWR 登录态过期，用户重新 `docker login` 后成功
+- 推送结果：`swr.cn-south-4.myhuaweicloud.com/aaron/llmai-app:20261118-1104`
+  digest `sha256:270f94280f1e7118344e5e1fe9f1a54a5bb82d1ea1049fc675df7f6dc7176f99`（与本地镜像 ID 一致）
+- 远端 HEAD manifest 校验通过，架构 amd64
+- 脚本行为符合预期：检测到本地已有该 tag → 跳过构建 → tag → push
+
+### 安全事项（必须处理）
+用户在会话中**明文贴出了 SWR 登录密钥**（`docker login -u cn-south-4@... -p ...`）。
+该密钥应视为已泄露，需在华为云 SWR 控制台重新生成长期登录指令，并避免再粘贴。
+
+### 仍未完成
+1. 镜像未按修好的 Dockerfile 重建（当前 `1104` 是用 `docker commit --change` 修补 ENTRYPOINT 的版本，
+   层内容与 `0217` 一致）。重建被 `docker.xuanyuan.me` 403 阻塞
+2. FunctionGraph 侧创建函数未做
+
+### 追加：FunctionGraph 实测失败 —— OOMKilled + .env 未找到（两个独立故障）
+用户控制台测试返回：`runtime process is exited, error: OOMKilled` +
+`⚠️ 未找到 .env 文件，请确保在项目根目录存在 .env 文件`
+
+#### 故障 1：.env 找不到（根因）
+- 来源：`app/src/main/java/com/yangyun/app/AppApplication.java:38` 的自定义 `loadEnvFile()`，
+  按**当前工作目录**找 `.env`（`./` 与 `../`），找到后 `System.setProperty` 注入
+- 复现：`docker run -w /tmp ...` → 必现该 warning。**FunctionGraph 启动容器时的工作目录不是 WORKDIR**
+- 后果：`.env` 不加载 → `application-prod.yml` 里无默认值的 `${VAR}` 全部解析失败 → 启动退出
+- 修复：ENTRYPOINT 增加 `-Duser.dir=/opt/llmai`（AppApplication 用 `Paths.get(".").toAbsolutePath()`
+  与 Spring `file:` 相对路径都基于 `user.dir`），已实测生效
+
+#### 故障 2：OOMKilled（根因）
+- 本地 `docker stats` 实测：`-Xmx640m` 稳态 375MiB、`-Xmx448m` 稳态 308MiB，
+  且 `docker run -m 1024m` 硬限下原参数跑 80s **完全没 OOM**
+- 结论：1024MB 函数规格里含平台自身开销，留给容器的额度小于 1024MB；原参数
+  （堆 640 + Metaspace 128 + CodeCache 默认 240 + 线程栈）冷启动峰值顶到上限
+- 修复：按 ≤800MB 预算重排 JVM 参数
+  `-Xms192m -Xmx448m -XX:MetaspaceSize=96m -XX:MaxMetaspaceSize=160m
+   -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=64m -Xss512k`
+
+#### 验证（严格模拟平台环境）
+`docker run -m 1024m --memory-swap 1024m -w /tmp llmai-app:20261118-1123`（CWD 故意设 /tmp、零环境变量）：
+- `✅ 已加载 .env 文件: /opt/llmai/.env，共 51 个变量`
+- `Started AppApplication in 43.025 seconds`
+- `/actuator/health` → HTTP 200
+- 峰值内存 346.8MiB / 1GiB
+- 另验证：不重建镜像的应急方案 `SPRING_CONFIG_IMPORT=optional:file:/opt/llmai/.env[.properties]`
+  环境变量同样可行（health 200）
+
+#### 已推送
+`swr.cn-south-4.myhuaweicloud.com/aaron/llmai-app:20261118-1123`
+digest `sha256:a419040a761dff1023bbbb17a9aee1cfc09c0becd8655b1b9ed7ef4a4a5d924c`
+
+#### 仍未完成
+- `1123` 仍是用 `docker commit --change` 修补元数据得到（层内容同 0217），
+  Dockerfile 已同步改好但未真正重建（`docker.xuanyuan.me` 403 阻塞 FROM metadata）
+
+### 追加：FunctionGraph 连续三关 —— 内存规格、只读文件系统
+依次暴露三个问题，均已修复并推新镜像：
+
+#### 关 1：函数内存实际配置为 128MB
+日志：`initialize Failed:RuntimeMemoryExceedLimit` `memory used: 123.102MB, billing memory: 128MB`
+- 结论：函数规格是 128MB（非设想的 1024MB），`-Xms192m` 一启动就超限
+- 处置：用户在控制台把内存改为 1024MB
+
+#### 关 2：/opt 只读 + 业务按工作目录写盘
+``` 
+IllegalStateException: 无法创建收件箱目录: /opt/llmai/.team/inbox
+Caused by: AccessDeniedException: /opt/llmai
+    at FileMessageBus.<init>(FileMessageBus.java:43)
+```
+- 根因：上一版为修 .env 加了 `-Duser.dir=/opt/llmai`，而平台以 UID 1003 运行、`/opt` 属 root，
+  项目里多处按工作目录建目录（`llm.team.inbox-dir`、`team-dir`、`worktree-base`）→ 直接 AccessDenied
+- **本地一直没复现的原因**：本地容器以 root 运行，/opt 可写。这是关键教训 —— 本地验证必须
+  加 `--user 1003:1003 --read-only --tmpfs /tmp` 才等价于线上
+- 项目里这些路径本来就可配置（`TeamProperties` 前缀 `llm.team`），但改配置项治标不治本，
+  最终采用：`-Duser.dir=/tmp` 让所有相对写入落到可写区
+
+#### 关 3：.env 不能靠工作目录，也不能放 /tmp
+- `-Dspring.config.import=optional:file:/opt/llmai/.env[.properties]` 绝对路径读取（/opt 只读但可读）
+- 不放 /tmp 的原因：平台可能把 /tmp 挂成 tmpfs，放进去的 .env 会被覆盖丢失
+
+#### 最终 ENTRYPOINT 关键项
+`-Duser.dir=/tmp`、`-Dspring.config.import=optional:file:/opt/llmai/.env[.properties]`、
+`-Dllm.image.save-dir=/tmp/ai_image_files`、`-Dllm.image.upload-dir=/tmp/ai_chat_files`、
+堆 `-Xmx448m` + Metaspace 160m + CodeCache 48m + Direct 64m
+
+#### 严格模拟验证（已通过）
+`docker run --user 1003:1003 --read-only --tmpfs /tmp:rw,exec -m 1024m -w /tmp`
+- `Started AppApplication in 44.825 seconds`
+- `/actuator/health` → 200；未鉴权接口 → 401
+- 证据1：`配置的 llm.skills.roots 目录不存在，已跳过: /tmp/skills`（.env 生效）
+- 证据2：`📬 消息总线初始化完成: /tmp/.team/inbox`（不再 AccessDenied）
+- 内存 337.3MiB / 1GiB
+- 遗留噪音：`⚠️ 未找到 .env 文件`（AppApplication 自带加载器只查 ./ 和 ../），
+  属无害 warning，配置由 spring.config.import 提供
+
+#### 已推送
+`swr.cn-south-4.myhuaweicloud.com/aaron/llmai-app:20261118-1131`
+digest `sha256:3c1c3b026f696770521e5833ad7b7a3de306442a22daa8f62cb690fae4ec0f37`
+
+### ✅ 里程碑：FunctionGraph 函数调用成功（2026-11-18 11:35 北京时间）
+用户控制台实测 `/actuator/health`（GET）：
+- statusCode 200，body（base64 解码）= `{"groups":["liveness","readiness"],"status":"UP"}`
+- 实际内存 332.035MB / 1024MB（与本地严格模拟 337MiB 一致）
+- 执行 509ms（热实例）
+- 日志中 `HikariPool Thread starvation (housekeeper delta=53s)` 为 FaaS 冻结/恢复时钟跳变，无害
+- 累计修复链路：路径 deploy-fg→deploy-gf / 父 pom 位置 / llmai-rbac 模块 / ENTRYPOINT 参数顺序
+  / 日志 stdout / .env 打包 / -Duser.dir=/tmp / spring.config.import 绝对路径 / 内存规格 128→1024MB
+  / JVM 参数重排（-Xmx448m 等）
+
+### 待办（用户侧 / 后续）
+- [ ] FunctionGraph 实测 /auth/login（真实账号）
+- [ ] 镜像按 Dockerfile 真正重建（当前 1131 为 commit --change 修补版；docker.xuanyuan.me 403 阻塞）
+- [ ] git 提交 deploy-gf/ + .dockerignore + task.md
+- [ ] SWR 登录密钥已明文外泄，需重新生成
+
+### 追加：整理部署文档
+新增 `docs/deploy/DEPLOY_FUNCTIONGRAPH.md`（文件清单、.env 打包机制、构建推送命令、
+函数配置表含域名说明、测试事件模板、10 条踩坑全记录、内存预算、本地等价验证方法、
+镜像偏差说明、FAQ）；`docs/README.md` 索引同步登记。
+
+---
+
+## 任务：给所有 REST 接口统一 /api 前缀
+
+**时间**：2026-11-21 19:45
+**状态**：进行中（代码 + 测试完成，待用户验收）
+**事件**：用户要求所有接口加 /api 前缀。调研结论：26 个 Controller 中 22 个已是 /api 前缀，
+缺前缀的有 AiRouterController（3 个 /ai/chat* 接口 + 1 个 /ai/intent）、
+SystemInfoController（/admin/system）、MemoryController（/memory）、WebhookController（/public/hook）；
+AuthController 的 /auth→/api/auth 改动已在工作区（上一轮未提交）。
+同步修改：SecurityConfig 路径、测试断言、.env 示例、docs 中的路径引用。
+**结果**：编译通过；3 个受影响测试全绿（AuthControllerLoginSessionTest/ExceptionReproTest/AiRouterControllerMemoryTest 共 13 用例）；
+app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真实 Redis 报错，已用 git stash 验证 HEAD 基线同样失败（环境性，非本次改动）。
+已提交 1f28d63（含上一轮遗留的 DEPLOY_FUNCTIONGRAPH.md 新文档，本次仅改其中 1 处路径）。
