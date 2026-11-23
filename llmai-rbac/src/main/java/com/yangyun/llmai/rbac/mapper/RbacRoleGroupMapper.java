@@ -6,5 +6,4 @@ import org.apache.ibatis.annotations.Mapper;
 
 /** 角色分组表 Mapper。 */
 @Mapper
-public interface RbacRoleGroupMapper extends BaseMapper<RbacRoleGroupEntity> {
-}
+public interface RbacRoleGroupMapper extends BaseMapper<RbacRoleGroupEntity> {}

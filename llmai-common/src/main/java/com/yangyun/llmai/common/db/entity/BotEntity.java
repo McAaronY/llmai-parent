@@ -10,12 +10,12 @@ import lombok.Data;
 @TableName("bots")
 public class BotEntity {
 
-    @TableId(type = IdType.AUTO)
-    private Long id;
+  @TableId(type = IdType.AUTO)
+  private Long id;
 
-    /** AES 密文 hex */
-    private String token;
+  /** AES 密文 hex */
+  private String token;
 
-    /** 1 启用 / 0 停用 */
-    private Integer active;
+  /** 1 启用 / 0 停用 */
+  private Integer active;
 }

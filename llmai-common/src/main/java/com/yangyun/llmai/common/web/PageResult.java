@@ -1,13 +1,12 @@
 package com.yangyun.llmai.common.web;
 
-import lombok.Data;
-
 import java.util.List;
+import lombok.Data;
 
 /**
  * 通用分页响应载荷。
  *
- * <p>放在 {@code Result.data} 内部，序列化后形如：</p>
+ * <p>放在 {@code Result.data} 内部，序列化后形如：
  *
  * <pre>
  * {
@@ -23,27 +22,27 @@ import java.util.List;
  * }
  * </pre>
  *
- * <p>字段名与 MyBatis-Plus 的 {@code IPage} 保持一致（{@code records}/{@code total}/
- * {@code current}/{@code size}/{@code pages}），转换由
- * {@code com.yangyun.llmai.common.db.PageQuery#toPageResult(IPage, Function)} 完成。</p>
+ * <p>字段名与 MyBatis-Plus 的 {@code IPage} 保持一致（{@code records}/{@code total}/ {@code current}/{@code
+ * size}/{@code pages}），转换由 {@code com.yangyun.llmai.common.db.PageQuery#toPageResult(IPage,
+ * Function)} 完成。
  *
  * @param <T> 单条记录类型
  */
 @Data
 public class PageResult<T> {
 
-    /** 当前页数据。 */
-    private List<T> records;
+  /** 当前页数据。 */
+  private List<T> records;
 
-    /** 总记录数。 */
-    private long total;
+  /** 总记录数。 */
+  private long total;
 
-    /** 当前页码，从 1 开始。 */
-    private long current;
+  /** 当前页码，从 1 开始。 */
+  private long current;
 
-    /** 每页条数。 */
-    private long size;
+  /** 每页条数。 */
+  private long size;
 
-    /** 总页数。 */
-    private long pages;
+  /** 总页数。 */
+  private long pages;
 }

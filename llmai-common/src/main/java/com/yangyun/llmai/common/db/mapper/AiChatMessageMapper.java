@@ -6,5 +6,4 @@ import org.apache.ibatis.annotations.Mapper;
 
 /** AI 消息表 ai_chat_message 的 Mapper（会话历史流水）。 */
 @Mapper
-public interface AiChatMessageMapper extends BaseMapper<AiChatMessageEntity> {
-}
+public interface AiChatMessageMapper extends BaseMapper<AiChatMessageEntity> {}

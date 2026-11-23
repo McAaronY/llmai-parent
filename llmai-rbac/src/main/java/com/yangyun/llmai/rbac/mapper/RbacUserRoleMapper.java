@@ -6,5 +6,4 @@ import org.apache.ibatis.annotations.Mapper;
 
 /** 用户-角色关联表 Mapper。 */
 @Mapper
-public interface RbacUserRoleMapper extends BaseMapper<RbacUserRoleEntity> {
-}
+public interface RbacUserRoleMapper extends BaseMapper<RbacUserRoleEntity> {}

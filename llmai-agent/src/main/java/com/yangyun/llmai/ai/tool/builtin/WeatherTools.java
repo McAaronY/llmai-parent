@@ -1,19 +1,17 @@
 package com.yangyun.llmai.ai.tool.builtin;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.annotation.AgentTool;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.stereotype.Component;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yangyun.llmai.annotation.AgentTool;
-
-
 
 @Component("weatherTools")
 public class WeatherTools {
 
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WeatherTools.class);
+  private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WeatherTools.class);
 
   private final ObjectMapper objectMapper;
   private final HttpClient httpClient;
@@ -22,7 +20,6 @@ public class WeatherTools {
     this.objectMapper = objectMapper;
     this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
   }
-
 
   /** 单入参重载（不做中文名比对），便于旧代码与测试直接调用 */
   public String queryWeather(String city) {
@@ -42,16 +39,23 @@ public class WeatherTools {
    * @param seq 用户从候选清单里选的编号（清单里括号中那个数），未选时传 null
    * @param admin1 省份/地市中文名（候选清单里的原文），未指定时传 null
    */
-  @AgentTool(name = "queryWeather",
-      description = "按城市名查询当日与未来一周天气。city 填城市名拼音（不带「市/县」后缀、不带空格），"
-          + "例：北京→beijing、广州→guangzhou、信宜→xinyi；" + "cityCn 必须照抄用户原文里的中文地名（如「信宜」「珠海」），"
-          + "它是区分同名地点最有效的依据（查信宜时中文接口还会返回新安/信义/新义等近名地方）；"
-          + "漏传 cityCn 时工具会回「【请补全参数】」要求你照抄用户原文的中文地名重调一次。" + "若返回值以「【需要用户选择】」开头，说明存在多个写法相同、量级相当的地点："
-          + "本轮必须把候选清单（含每行括号里的 seq）列给用户、请他回复编号，然后结束回答，" + "禁止用相同参数重复调用本工具（只会拿回同一份清单）；"
-          + "用户选定后调 queryWeather(city=同一个拼音, cityCn=同一个中文地名, seq=用户回复的那个编号) 即可拿到天气。"
-          + "返回值以「【查询地点】」开头时表示已自动锁定城市：必须按返回值里的【回答要求】，" + "在回答开头写明完整地点（省 市 + 地名，如「广东 茂名市 信宜」），"
-          + "不能只复述用户输入的写法，否则用户无法确认查的是哪一处。",
-      schema = """
+  @AgentTool(
+      name = "queryWeather",
+      description =
+          "按城市名查询当日与未来一周天气。city 填城市名拼音（不带「市/县」后缀、不带空格），"
+              + "例：北京→beijing、广州→guangzhou、信宜→xinyi；"
+              + "cityCn 必须照抄用户原文里的中文地名（如「信宜」「珠海」），"
+              + "它是区分同名地点最有效的依据（查信宜时中文接口还会返回新安/信义/新义等近名地方）；"
+              + "漏传 cityCn 时工具会回「【请补全参数】」要求你照抄用户原文的中文地名重调一次。"
+              + "若返回值以「【需要用户选择】」开头，说明存在多个写法相同、量级相当的地点："
+              + "本轮必须把候选清单（含每行括号里的 seq）列给用户、请他回复编号，然后结束回答，"
+              + "禁止用相同参数重复调用本工具（只会拿回同一份清单）；"
+              + "用户选定后调 queryWeather(city=同一个拼音, cityCn=同一个中文地名, seq=用户回复的那个编号) 即可拿到天气。"
+              + "返回值以「【查询地点】」开头时表示已自动锁定城市：必须按返回值里的【回答要求】，"
+              + "在回答开头写明完整地点（省 市 + 地名，如「广东 茂名市 信宜」），"
+              + "不能只复述用户输入的写法，否则用户无法确认查的是哪一处。",
+      schema =
+          """
           {
             "type": "object",
             "properties": {
@@ -74,8 +78,9 @@ public class WeatherTools {
             },
             "required": ["city", "cityCn"]
           }
-          """, agents = {"chatAgent", "toolsAgent"} // 直接声明绑定给哪些 Agent
-  )
+          """,
+      agents = {"chatAgent", "toolsAgent"} // 直接声明绑定给哪些 Agent
+      )
   public String queryWeather(String city, String cityCn, Integer seq, String admin1) {
     if (city == null || city.isBlank()) {
       return "参数 city 不能为空，请填城市名的拼音（例如北京=beijing）";
@@ -101,22 +106,36 @@ public class WeatherTools {
     }
 
     if (outcome.needUserChoice()) {
-      log.info("🌏 天气查询[{}|{}]有 {} 个量级相当的同名候选，返回编号清单让用户选择（参数 seq={}, admin1={}）：{}", keyword,
-          cityCn, outcome.choices().size(), seq, admin1,
+      log.info(
+          "🌏 天气查询[{}|{}]有 {} 个量级相当的同名候选，返回编号清单让用户选择（参数 seq={}, admin1={}）：{}",
+          keyword,
+          cityCn,
+          outcome.choices().size(),
+          seq,
+          admin1,
           outcome.choices().stream().map(n -> n.seq() + "." + n.candidate().name()).toList());
       return GeoCandidates.askUserText(keyword, outcome.choices(), outcome.note());
     }
 
     GeoCandidates.Candidate picked = outcome.picked();
-    log.info("🌏 天气查询[{}|{}]锁定地点: {}（{}）候选 {} 条，seq={}, admin1={}", keyword, cityCn,
-        picked.describe(), picked.latitude() + "," + picked.longitude(), ranked.size(), seq,
+    log.info(
+        "🌏 天气查询[{}|{}]锁定地点: {}（{}）候选 {} 条，seq={}, admin1={}",
+        keyword,
+        cityCn,
+        picked.describe(),
+        picked.latitude() + "," + picked.longitude(),
+        ranked.size(),
+        seq,
         admin1);
     return GeoCandidates.locatedText(picked, cityCn != null ? cityCn : keyword, outcome.note())
         + Tools.getWeatherApi(httpClient, picked.latitude(), picked.longitude());
   }
 
-  @AgentTool(name = "dayNews", description = "根据用户输入的内容获取相关的新闻",
-      schema = """
+  @AgentTool(
+      name = "dayNews",
+      description = "根据用户输入的内容获取相关的新闻",
+      schema =
+          """
           {
             "type": "object",
             "properties": {
@@ -133,9 +152,8 @@ public class WeatherTools {
           }
           """,
       agents = {"chatAgent", "toolsAgent"} // 直接声明绑定给哪些 Agent
-  )
+      )
   public String dayNews(String category, String content) {
     return Tools.getNew(httpClient, category);
   }
-
 }

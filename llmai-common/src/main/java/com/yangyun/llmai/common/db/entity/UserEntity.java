@@ -10,19 +10,17 @@ import lombok.Data;
 @TableName("users")
 public class UserEntity {
 
-    @TableId(type = IdType.AUTO)
-    private Long id;
+  @TableId(type = IdType.AUTO)
+  private Long id;
 
-    private String username;
+  private String username;
 
-    /** bcrypt 哈希 */
-    private String password;
+  /** bcrypt 哈希 */
+  private String password;
 
-    /** 'user' | 'admin' */
-    private String role;
+  /** 'user' | 'admin' */
+  private String role;
 
-    /**
-     * 密码版本号：每次修改密码自增，用于让旧 JWT 失效。 签发 token 时把当前值写入 claims， 校验时与 DB 实时值比对，不一致 → 401。
-     */
-    private Integer passwordVersion;
+  /** 密码版本号：每次修改密码自增，用于让旧 JWT 失效。 签发 token 时把当前值写入 claims， 校验时与 DB 实时值比对，不一致 → 401。 */
+  private Integer passwordVersion;
 }

@@ -1,43 +1,43 @@
 package com.yangyun.llmai.common.db;
 
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 
 /**
  * 数据库 Schema 初始化（对应 Go internal/database/database.go）。
  *
- * <p>
- * 启动时同步执行：幂等建表 → 兼容旧库补 role 列 → bots.token 唯一索引 → 种子数据（默认管理员 xiaoyang/admin）。在 Web 容器接受请求前完成，消除竞态。
- * </p>
+ * <p>启动时同步执行：幂等建表 → 兼容旧库补 role 列 → bots.token 唯一索引 → 种子数据（默认管理员 xiaoyang/admin）。在 Web
+ * 容器接受请求前完成，消除竞态。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class SchemaInitializer {
 
-    private final JdbcTemplate jdbcTemplate;
-    private final PasswordEncoder passwordEncoder;
+  private final JdbcTemplate jdbcTemplate;
+  private final PasswordEncoder passwordEncoder;
 
-    @jakarta.annotation.PostConstruct
-    public void init() {
-        try {
-            createTables();
-            ensureRoleColumn();
-            ensurePasswordVersionColumn();
-            ensureBotsTokenUniqueIndex();
-            seedAdmin();
-            log.info("数据库 Schema 初始化完成");
-        } catch (Exception e) {
-            log.error("数据库初始化失败，应用退出", e);
-            throw new IllegalStateException("数据库初始化失败：" + e.getMessage(), e);
-        }
+  @jakarta.annotation.PostConstruct
+  public void init() {
+    try {
+      createTables();
+      ensureRoleColumn();
+      ensurePasswordVersionColumn();
+      ensureBotsTokenUniqueIndex();
+      seedAdmin();
+      log.info("数据库 Schema 初始化完成");
+    } catch (Exception e) {
+      log.error("数据库初始化失败，应用退出", e);
+      throw new IllegalStateException("数据库初始化失败：" + e.getMessage(), e);
     }
+  }
 
-    private void createTables() {
-        jdbcTemplate.execute("""
+  private void createTables() {
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS t_users (
                     user_id       BIGINT PRIMARY KEY COMMENT '用户唯一标识',
                     username      VARCHAR(100) COMMENT '用户名',
@@ -46,7 +46,8 @@ public class SchemaInitializer {
                     first_message DATETIME NULL COMMENT '首次发送消息时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表（旧版）'
                 """);
-        jdbcTemplate.execute("""
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS users (
                     id       BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     username VARCHAR(100) COMMENT '用户名',
@@ -54,14 +55,16 @@ public class SchemaInitializer {
                     role     VARCHAR(20) NOT NULL DEFAULT 'user' COMMENT '角色：user/admin'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表'
                 """);
-        jdbcTemplate.execute("""
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS bots (
                     id     BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     token  TEXT COMMENT 'Bot令牌（Telegram Bot API Token）',
                     active INT NOT NULL DEFAULT 1 COMMENT '是否启用：1启用 0禁用'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Bot配置表'
                 """);
-        jdbcTemplate.execute("""
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS user_message (
                     id           BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     token        TEXT COMMENT 'Bot令牌',
@@ -74,8 +77,9 @@ public class SchemaInitializer {
                     created_at   DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户消息记录表'
                 """);
-        // 日志预留表（当前仅建表未使用，保留占位）
-        jdbcTemplate.execute("""
+    // 日志预留表（当前仅建表未使用，保留占位）
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS logs (
                     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     bot_token  TEXT COMMENT 'Bot令牌',
@@ -84,8 +88,9 @@ public class SchemaInitializer {
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统日志表（预留）'
                 """);
-        // 博客文章表（blogs）：用户可发布、编辑、删除自己的文章
-        jdbcTemplate.execute("""
+    // 博客文章表（blogs）：用户可发布、编辑、删除自己的文章
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS blogs (
                     id           BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     author_id    BIGINT NOT NULL COMMENT '作者用户ID',
@@ -102,8 +107,9 @@ public class SchemaInitializer {
                     INDEX idx_blogs_status_published (status, published_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='博客文章表'
                 """);
-        // 博客评论表（blog_comments）：任意登录用户可对博客发表评论
-        jdbcTemplate.execute("""
+    // 博客评论表（blog_comments）：任意登录用户可对博客发表评论
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS blog_comments (
                     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     blog_id    BIGINT NOT NULL COMMENT '关联博客文章ID',
@@ -114,8 +120,9 @@ public class SchemaInitializer {
                     INDEX idx_blog_comments_author (author_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='博客评论表'
                 """);
-        // AI 大模型会话表（ai_chat_session）：登录用户的会话与用户绑定，重启不丢
-        jdbcTemplate.execute("""
+    // AI 大模型会话表（ai_chat_session）：登录用户的会话与用户绑定，重启不丢
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS ai_chat_session (
                     id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     session_id        VARCHAR(64) NOT NULL COMMENT '会话唯一标识',
@@ -132,8 +139,9 @@ public class SchemaInitializer {
                     INDEX idx_ai_chat_session_user (user_id, updated_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI会话表'
                 """);
-        // AI 大模型消息表（ai_chat_message）：每轮问答各存一条，模型名对外统一「YYL 模型」
-        jdbcTemplate.execute("""
+    // AI 大模型消息表（ai_chat_message）：每轮问答各存一条，模型名对外统一「YYL 模型」
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS ai_chat_message (
                     id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     session_id        VARCHAR(64) NOT NULL COMMENT '关联会话ID',
@@ -152,8 +160,9 @@ public class SchemaInitializer {
                     INDEX idx_ai_chat_message_user (user_id, id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI消息表'
                 """);
-        // 办公自动化 - 公告通知表 oa_announcements
-        jdbcTemplate.execute("""
+    // 办公自动化 - 公告通知表 oa_announcements
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS oa_announcements (
                     id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     title           VARCHAR(255) NOT NULL COMMENT '公告标题',
@@ -168,8 +177,9 @@ public class SchemaInitializer {
                     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA公告通知表'
                 """);
-        // 办公自动化 - 请假申请表 oa_leave_requests
-        jdbcTemplate.execute("""
+    // 办公自动化 - 请假申请表 oa_leave_requests
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS oa_leave_requests (
                     id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     applicant_id    BIGINT NOT NULL COMMENT '申请人用户ID',
@@ -186,8 +196,9 @@ public class SchemaInitializer {
                     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA请假申请表'
                 """);
-        // 办公自动化 - 考勤记录表 oa_attendance
-        jdbcTemplate.execute("""
+    // 办公自动化 - 考勤记录表 oa_attendance
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS oa_attendance (
                     id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     user_id         BIGINT NOT NULL COMMENT '员工用户ID',
@@ -206,8 +217,9 @@ public class SchemaInitializer {
                     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA考勤记录表'
                 """);
-        // 制造执行系统 - 生产计划表 mes_production_plans
-        jdbcTemplate.execute("""
+    // 制造执行系统 - 生产计划表 mes_production_plans
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS mes_production_plans (
                     id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     plan_code       VARCHAR(100) NOT NULL COMMENT '计划编号',
@@ -225,8 +237,9 @@ public class SchemaInitializer {
                     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES生产计划表'
                 """);
-        // 制造执行系统 - 工单表 mes_work_orders
-        jdbcTemplate.execute("""
+    // 制造执行系统 - 工单表 mes_work_orders
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS mes_work_orders (
                     id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     work_order_code VARCHAR(100) NOT NULL COMMENT '工单编号',
@@ -250,8 +263,9 @@ public class SchemaInitializer {
                     updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单表'
                 """);
-        // 制造执行系统 - 质量检验记录表 mes_quality_inspections
-        jdbcTemplate.execute("""
+    // 制造执行系统 - 质量检验记录表 mes_quality_inspections
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS mes_quality_inspections (
                     id                  BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     inspection_batch_no VARCHAR(100) NOT NULL COMMENT '检验批次号',
@@ -271,8 +285,9 @@ public class SchemaInitializer {
                     updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES质量检验记录表'
                 """);
-        // 角色权限管理 - 角色分组表 rbac_role_group
-        jdbcTemplate.execute("""
+    // 角色权限管理 - 角色分组表 rbac_role_group
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS rbac_role_group (
                     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     code       VARCHAR(50) NOT NULL COMMENT '分组编码（唯一）',
@@ -284,8 +299,9 @@ public class SchemaInitializer {
                     UNIQUE KEY uk_rbac_role_group_code (code)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色分组表'
                 """);
-        // 角色权限管理 - 角色表 rbac_role
-        jdbcTemplate.execute("""
+    // 角色权限管理 - 角色表 rbac_role
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS rbac_role (
                     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     code       VARCHAR(50) NOT NULL COMMENT '角色编码（唯一）',
@@ -299,8 +315,9 @@ public class SchemaInitializer {
                     INDEX idx_rbac_role_group (group_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色表'
                 """);
-        // 角色权限管理 - 用户-角色关联表 rbac_user_role
-        jdbcTemplate.execute("""
+    // 角色权限管理 - 用户-角色关联表 rbac_user_role
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS rbac_user_role (
                     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     user_id    BIGINT NOT NULL COMMENT '用户ID（users.id）',
@@ -310,8 +327,9 @@ public class SchemaInitializer {
                     INDEX idx_rbac_user_role_role (role_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户-角色关联表'
                 """);
-        // 角色权限管理 - API 权限点表 rbac_api_permission
-        jdbcTemplate.execute("""
+    // 角色权限管理 - API 权限点表 rbac_api_permission
+    jdbcTemplate.execute(
+        """
                 CREATE TABLE IF NOT EXISTS rbac_api_permission (
                     id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
                     method        VARCHAR(16) NOT NULL DEFAULT 'ALL' COMMENT 'HTTP方法：GET/POST/PUT/DELETE/PATCH/ALL',
@@ -323,82 +341,91 @@ public class SchemaInitializer {
                     INDEX idx_rbac_api_perm_method_path (method, path)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='API权限点表'
                 """);
-        seedRbacRoles();
-    }
+    seedRbacRoles();
+  }
 
-    /** 种子角色：admin（超管）/ user（普通用户），幂等 INSERT IGNORE。 */
-    private void seedRbacRoles() {
-        jdbcTemplate.execute("""
+  /** 种子角色：admin（超管）/ user（普通用户），幂等 INSERT IGNORE。 */
+  private void seedRbacRoles() {
+    jdbcTemplate.execute(
+        """
                 INSERT IGNORE INTO rbac_role_group (code, name, sort_order)
                 VALUES ('platform', '平台管理组', 1)
                 """);
-        jdbcTemplate.execute("""
+    jdbcTemplate.execute(
+        """
                 INSERT IGNORE INTO rbac_role (code, name, builtin)
                 VALUES ('admin', '管理员', 1)
                 """);
-        jdbcTemplate.execute("""
+    jdbcTemplate.execute(
+        """
                 INSERT IGNORE INTO rbac_role (code, name, builtin)
                 VALUES ('user', '普通用户', 1)
                 """);
-    }
+  }
 
-    /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */
-    private void ensureRoleColumn() {
-        Integer count = jdbcTemplate.queryForObject("""
+  /** 兼容旧库：users 表无 role 列则补列（对应 PRAGMA table_info 检查）。 */
+  private void ensureRoleColumn() {
+    Integer count =
+        jdbcTemplate.queryForObject(
+            """
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE()
                   AND TABLE_NAME = 'users'
                   AND COLUMN_NAME = 'role'
-                """, Integer.class);
-        if (count == null || count == 0) {
-            jdbcTemplate.execute(
-                    "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'");
-            log.info("已为 users 表补充 role 列");
-        }
+                """,
+            Integer.class);
+    if (count == null || count == 0) {
+      jdbcTemplate.execute("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'");
+      log.info("已为 users 表补充 role 列");
     }
+  }
 
-    /**
-     * 兼容旧库：users 表无 password_version 列则补列（默认 0）。 用于让"修改密码后旧 JWT 失效"功能平滑上线。
-     */
-    private void ensurePasswordVersionColumn() {
-        Integer count = jdbcTemplate.queryForObject("""
+  /** 兼容旧库：users 表无 password_version 列则补列（默认 0）。 用于让"修改密码后旧 JWT 失效"功能平滑上线。 */
+  private void ensurePasswordVersionColumn() {
+    Integer count =
+        jdbcTemplate.queryForObject(
+            """
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE()
                   AND TABLE_NAME = 'users'
                   AND COLUMN_NAME = 'password_version'
-                """, Integer.class);
-        if (count == null || count == 0) {
-            jdbcTemplate.execute(
-                    "ALTER TABLE users ADD COLUMN password_version INT NOT NULL DEFAULT 0");
-            // 老用户历史密码都没"变更过"，显式置 0 以匹配未来新签发的 token claim
-            jdbcTemplate.execute(
-                    "UPDATE users SET password_version = 0 WHERE password_version IS NULL");
-            log.info("已为 users 表补充 password_version 列");
-        }
+                """,
+            Integer.class);
+    if (count == null || count == 0) {
+      jdbcTemplate.execute("ALTER TABLE users ADD COLUMN password_version INT NOT NULL DEFAULT 0");
+      // 老用户历史密码都没"变更过"，显式置 0 以匹配未来新签发的 token claim
+      jdbcTemplate.execute("UPDATE users SET password_version = 0 WHERE password_version IS NULL");
+      log.info("已为 users 表补充 password_version 列");
     }
+  }
 
-    /** 迁移规格 15.2：给 bots.token 加唯一索引，保证 upsert 幂等。 */
-    private void ensureBotsTokenUniqueIndex() {
-        Integer count = jdbcTemplate.queryForObject("""
+  /** 迁移规格 15.2：给 bots.token 加唯一索引，保证 upsert 幂等。 */
+  private void ensureBotsTokenUniqueIndex() {
+    Integer count =
+        jdbcTemplate.queryForObject(
+            """
                 SELECT COUNT(*) FROM information_schema.STATISTICS
                 WHERE TABLE_SCHEMA = DATABASE()
                   AND TABLE_NAME = 'bots'
                   AND INDEX_NAME = 'uk_bots_token'
-                """, Integer.class);
-        if (count == null || count == 0) {
-            jdbcTemplate.execute("ALTER TABLE bots ADD UNIQUE KEY uk_bots_token (token(255))");
-            log.info("已为 bots.token 创建唯一索引");
-        }
+                """,
+            Integer.class);
+    if (count == null || count == 0) {
+      jdbcTemplate.execute("ALTER TABLE bots ADD UNIQUE KEY uk_bots_token (token(255))");
+      log.info("已为 bots.token 创建唯一索引");
     }
+  }
 
-    /** 种子数据：users 表为空时插入默认管理员 xiaoyang / admin。 */
-    private void seedAdmin() {
-        Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
-        if (total != null && total == 0) {
-            jdbcTemplate.update(
-                    "INSERT INTO users(username, password, role) VALUES (?, ?, ?)",
-                    "xiaoyang", passwordEncoder.encode("admin12345"), "admin");
-            log.info("已插入默认管理员 xiaoyang");
-        }
+  /** 种子数据：users 表为空时插入默认管理员 xiaoyang / admin。 */
+  private void seedAdmin() {
+    Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
+    if (total != null && total == 0) {
+      jdbcTemplate.update(
+          "INSERT INTO users(username, password, role) VALUES (?, ?, ?)",
+          "xiaoyang",
+          passwordEncoder.encode("admin12345"),
+          "admin");
+      log.info("已插入默认管理员 xiaoyang");
     }
+  }
 }

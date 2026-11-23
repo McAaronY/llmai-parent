@@ -1,9 +1,9 @@
 package com.yangyun.llmai.common.db.entity;
 
-import java.util.Date;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.util.Date;
 import lombok.Data;
 
 /** Telegram 消息流水表 user_message。token 为 AES 密文 hex。 */
@@ -11,23 +11,23 @@ import lombok.Data;
 @TableName("user_message")
 public class UserMessageEntity {
 
-    @TableId(type = IdType.AUTO)
-    private Long id;
+  @TableId(type = IdType.AUTO)
+  private Long id;
 
-    private String token;
+  private String token;
 
-    private Long userId;
+  private Long userId;
 
-    private Long messageId;
+  private Long messageId;
 
-    private Long videoId;
+  private Long videoId;
 
-    private String fileName;
+  private String fileName;
 
-    /** text | photo | video | file | voice | callback | announcement */
-    private String messageType;
+  /** text | photo | video | file | voice | callback | announcement */
+  private String messageType;
 
-    private String content;
+  private String content;
 
-    private Date createdAt;
+  private Date createdAt;
 }

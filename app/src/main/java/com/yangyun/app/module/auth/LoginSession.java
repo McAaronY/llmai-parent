@@ -5,8 +5,8 @@ import java.time.Instant;
 /**
  * 服务端登录会话（存 Redis，key {@code llmai:login:session:<tokenHash>}）。
  *
- * <p>只保存登录态需要的最小信息，**不保存 token 明文**：
- * {@code tokenHash} 由 {@code LoginSessionStore} 用 SHA-256 计算后拼进 key。</p>
+ * <p>只保存登录态需要的最小信息，**不保存 token 明文**： {@code tokenHash} 由 {@code LoginSessionStore} 用 SHA-256 计算后拼进
+ * key。
  *
  * @param userId 用户主键
  * @param username 用户名（与 JWT 的 {@code sub}/{@code username} 一致）
@@ -18,12 +18,11 @@ import java.time.Instant;
  * @param userAgent 登录来源 User-Agent，超长已截断
  */
 public record LoginSession(
-        Long userId,
-        String username,
-        String role,
-        int passwordVersion,
-        Instant loginAt,
-        Instant expiresAt,
-        String clientIp,
-        String userAgent) {
-}
+    Long userId,
+    String username,
+    String role,
+    int passwordVersion,
+    Instant loginAt,
+    Instant expiresAt,
+    String clientIp,
+    String userAgent) {}

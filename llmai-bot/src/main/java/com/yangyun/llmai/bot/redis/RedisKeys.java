@@ -23,54 +23,53 @@ import java.time.format.DateTimeFormatter;
  */
 public final class RedisKeys {
 
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
+  private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
 
-    private RedisKeys() {
-    }
+  private RedisKeys() {}
 
-    public static final String ACTIVE_BOTS = "bot:active";
+  public static final String ACTIVE_BOTS = "bot:active";
 
-    public static String userKey(String h, long userId) {
-        return "bot:user:" + h + ":" + userId;
-    }
+  public static String userKey(String h, long userId) {
+    return "bot:user:" + h + ":" + userId;
+  }
 
-    public static String muteKey(String h, long userId) {
-        return "bot:mute:" + h + ":" + userId;
-    }
+  public static String muteKey(String h, long userId) {
+    return "bot:mute:" + h + ":" + userId;
+  }
 
-    public static String mutesIndexKey(String h) {
-        return "bot:mutes:" + h;
-    }
+  public static String mutesIndexKey(String h) {
+    return "bot:mutes:" + h;
+  }
 
-    public static String muteGateKey(String h, long userId) {
-        return "bot:mutegate:" + h + ":" + userId;
-    }
+  public static String muteGateKey(String h, long userId) {
+    return "bot:mutegate:" + h + ":" + userId;
+  }
 
-    public static String rateLimitKey(String h, long userId, long minuteBucket) {
-        return "bot:rl:" + h + ":" + userId + ":" + minuteBucket;
-    }
+  public static String rateLimitKey(String h, long userId, long minuteBucket) {
+    return "bot:rl:" + h + ":" + userId + ":" + minuteBucket;
+  }
 
-    public static String gameKey(String h, long userId) {
-        return "bot:game:" + h + ":" + userId;
-    }
+  public static String gameKey(String h, long userId) {
+    return "bot:game:" + h + ":" + userId;
+  }
 
-    public static String rankKey(String h) {
-        return "bot:rank:" + h;
-    }
+  public static String rankKey(String h) {
+    return "bot:rank:" + h;
+  }
 
-    public static String rankNameKey(String h) {
-        return "bot:rankname:" + h;
-    }
+  public static String rankNameKey(String h) {
+    return "bot:rankname:" + h;
+  }
 
-    public static String configKey(String h) {
-        return "bot:cfg:" + h;
-    }
+  public static String configKey(String h) {
+    return "bot:cfg:" + h;
+  }
 
-    public static String recentKey(String h) {
-        return "bot:recent:" + h;
-    }
+  public static String recentKey(String h) {
+    return "bot:recent:" + h;
+  }
 
-    public static String statKey(String h, LocalDate day) {
-        return "bot:stat:" + h + ":" + day.format(DAY);
-    }
+  public static String statKey(String h, LocalDate day) {
+    return "bot:stat:" + h + ":" + day.format(DAY);
+  }
 }

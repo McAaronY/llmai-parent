@@ -9,17 +9,16 @@ import com.yangyun.llmai.oa.service.AttendanceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.Date;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Date;
-
 /**
  * 办公自动化 - 考勤记录管理接口。
  *
- * <p>所有响应统一为 {@link Result} 结构（{@code code}/{@code message}/{@code data}）。
- * HTTP 状态保持 200，业务错误由 {@code body.code} 表达。</p>
+ * <p>所有响应统一为 {@link Result} 结构（{@code code}/{@code message}/{@code data}）。 HTTP 状态保持 200，业务错误由
+ * {@code body.code} 表达。
  */
 @Slf4j
 @RestController
@@ -28,65 +27,66 @@ import java.util.Date;
 @Tag(name = "OA 考勤管理", description = "办公自动化系统考勤打卡、查询、统计等功能")
 public class AttendanceController {
 
-    private final AttendanceService attendanceService;
+  private final AttendanceService attendanceService;
 
-    @PostMapping
-    @Operation(summary = "创建考勤记录")
-    public Result<IdResponse> create(@Valid @RequestBody AttendanceDtos.CreateAttendanceRequest req) {
-        Long id = attendanceService.createAttendance(req);
-        return Resp.ok(IdResponse.of(id));
-    }
+  @PostMapping
+  @Operation(summary = "创建考勤记录")
+  public Result<IdResponse> create(@Valid @RequestBody AttendanceDtos.CreateAttendanceRequest req) {
+    Long id = attendanceService.createAttendance(req);
+    return Resp.ok(IdResponse.of(id));
+  }
 
-    @PutMapping("/{id}")
-    @Operation(summary = "更新考勤记录")
-    public Result<Void> update(@PathVariable Long id, @Valid @RequestBody AttendanceDtos.UpdateAttendanceRequest req) {
-        attendanceService.updateAttendance(id, req);
-        return Resp.okMsg("ok");
-    }
+  @PutMapping("/{id}")
+  @Operation(summary = "更新考勤记录")
+  public Result<Void> update(
+      @PathVariable Long id, @Valid @RequestBody AttendanceDtos.UpdateAttendanceRequest req) {
+    attendanceService.updateAttendance(id, req);
+    return Resp.okMsg("ok");
+  }
 
-    @DeleteMapping("/{id}")
-    @Operation(summary = "删除考勤记录")
-    public Result<Void> delete(@PathVariable Long id) {
-        attendanceService.deleteAttendance(id);
-        return Resp.okMsg("ok");
-    }
+  @DeleteMapping("/{id}")
+  @Operation(summary = "删除考勤记录")
+  public Result<Void> delete(@PathVariable Long id) {
+    attendanceService.deleteAttendance(id);
+    return Resp.okMsg("ok");
+  }
 
-    @GetMapping("/{id}")
-    @Operation(summary = "获取考勤记录详情")
-    public Result<AttendanceDtos.AttendanceResponse> getById(@PathVariable Long id) {
-        return Resp.ok(attendanceService.getAttendanceById(id));
-    }
+  @GetMapping("/{id}")
+  @Operation(summary = "获取考勤记录详情")
+  public Result<AttendanceDtos.AttendanceResponse> getById(@PathVariable Long id) {
+    return Resp.ok(attendanceService.getAttendanceById(id));
+  }
 
-    @GetMapping
-    @Operation(summary = "查询考勤记录列表")
-    public Result<PageResult<AttendanceDtos.AttendanceResponse>> list(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize,
-            @RequestParam(required = false) Long userId,
-            @RequestParam(required = false) java.util.Date dateFrom,
-            @RequestParam(required = false) java.util.Date dateTo) {
-        return Resp.ok(attendanceService.listAttendances(page, pageSize, userId, dateFrom, dateTo));
-    }
+  @GetMapping
+  @Operation(summary = "查询考勤记录列表")
+  public Result<PageResult<AttendanceDtos.AttendanceResponse>> list(
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int pageSize,
+      @RequestParam(required = false) Long userId,
+      @RequestParam(required = false) java.util.Date dateFrom,
+      @RequestParam(required = false) java.util.Date dateTo) {
+    return Resp.ok(attendanceService.listAttendances(page, pageSize, userId, dateFrom, dateTo));
+  }
 
-    @PostMapping("/clock-in")
-    @Operation(summary = "上班打卡")
-    public Result<IdResponse> clockIn(@RequestParam Long userId,
-                                               @RequestParam(required = false) String location) {
-        Long id = attendanceService.clockIn(userId, location);
-        return Resp.ok(IdResponse.of(id));
-    }
+  @PostMapping("/clock-in")
+  @Operation(summary = "上班打卡")
+  public Result<IdResponse> clockIn(
+      @RequestParam Long userId, @RequestParam(required = false) String location) {
+    Long id = attendanceService.clockIn(userId, location);
+    return Resp.ok(IdResponse.of(id));
+  }
 
-    @PostMapping("/clock-out")
-    @Operation(summary = "下班打卡")
-    public Result<IdResponse> clockOut(@RequestParam Long userId,
-                                                @RequestParam(required = false) String location) {
-        Long id = attendanceService.clockOut(userId, location);
-        return Resp.ok(IdResponse.of(id));
-    }
+  @PostMapping("/clock-out")
+  @Operation(summary = "下班打卡")
+  public Result<IdResponse> clockOut(
+      @RequestParam Long userId, @RequestParam(required = false) String location) {
+    Long id = attendanceService.clockOut(userId, location);
+    return Resp.ok(IdResponse.of(id));
+  }
 
-    @GetMapping("/today/{userId}")
-    @Operation(summary = "获取今日考勤记录", description = "当天无记录时 data 为 null")
-    public Result<AttendanceDtos.AttendanceResponse> getToday(@PathVariable Long userId) {
-        return Resp.ok(attendanceService.getAttendanceByUserAndDate(userId, new Date()));
-    }
+  @GetMapping("/today/{userId}")
+  @Operation(summary = "获取今日考勤记录", description = "当天无记录时 data 为 null")
+  public Result<AttendanceDtos.AttendanceResponse> getToday(@PathVariable Long userId) {
+    return Resp.ok(attendanceService.getAttendanceByUserAndDate(userId, new Date()));
+  }
 }

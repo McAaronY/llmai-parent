@@ -1,8 +1,8 @@
 package com.yangyun.llmai.common.db.entity;
 
-import java.util.Date;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.util.Date;
 import lombok.Data;
 
 /** Telegram 用户绑定表 t_users（bot 的粉丝）。 */
@@ -10,16 +10,15 @@ import lombok.Data;
 @TableName("t_users")
 public class TUserEntity {
 
-    /** Telegram 用户 ID（upsert 冲突键） */
-    @TableId
-    private Long userId;
+  /** Telegram 用户 ID（upsert 冲突键） */
+  @TableId private Long userId;
 
-    private String username;
+  private String username;
 
-    private Long chatId;
+  private Long chatId;
 
-    /** 所属 bot token（AES 加密后的密文 hex） */
-    private String token;
+  /** 所属 bot token（AES 加密后的密文 hex） */
+  private String token;
 
-    private Date firstMessage;
+  private Date firstMessage;
 }
