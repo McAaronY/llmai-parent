@@ -915,3 +915,28 @@ AuthController 的 /auth→/api/auth 改动已在工作区（上一轮未提交�
 **结果**：编译通过；3 个受影响测试全绿（AuthControllerLoginSessionTest/ExceptionReproTest/AiRouterControllerMemoryTest 共 13 用例）；
 app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真实 Redis 报错，已用 git stash 验证 HEAD 基线同样失败（环境性，非本次改动）。
 已提交 1f28d63（含上一轮遗留的 DEPLOY_FUNCTIONGRAPH.md 新文档，本次仅改其中 1 处路径）。
+
+---
+
+## 任务：父 pom 增加 fmt-maven-plugin（Google Java 格式）
+
+**时间**：2026-11-21
+**状态**：待测试（插件已生效并全量格式化完成，待用户验收 + 提交）
+**事件**：用户要求在父工程 `pom.xml` 增加 `com.spotify.fmt:fmt-maven-plugin:2.23`，绑定 `format` goal。
+
+### 改动
+1. `pom.xml`：`<build><plugins>` 中新增 fmt-maven-plugin（version 2.23，execution 绑定 format goal，
+   随 `mvn compile` 生命周期自动执行）。
+2. 运行 `mvn fmt:format` 全量格式化：**404 个 Java 文件**被重排（43853+/40780-，纯缩进/换行/对齐变化，
+   无逻辑改动）。
+
+### 验证（实际执行）
+- `mvn -o -DskipTests install` → BUILD SUCCESS（12 模块）
+- `mvn -o -pl llmai-oa,llmai-mes,llmai-rbac,llmai-auth test` → oa 20/20、mes 39/39、rbac 16/16、auth 37/37 全绿
+- `mvn fmt:check` 首跑：llmai-annotation 4 文件、llmai-common 40 文件不合规 → format 后全部通过
+
+### 说明 / 待确认
+- 工作区既存未提交改动（非本次产生）：`app/pom.xml`（spring-boot 插件 wait/maxAttempts 配置，+6 行）、
+  `.dockerignore`、`deploy-gf/`、`ai_image_files/` 下 2 张图片。
+- 404 个文件的格式化 diff 较大，提交时建议单独一个 commit（“chore: apply Google Java Format”）与功能改动分开。
+- 未 git commit，待用户确认后提交。
