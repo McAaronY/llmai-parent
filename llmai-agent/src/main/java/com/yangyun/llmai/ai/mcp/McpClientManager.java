@@ -10,6 +10,10 @@ import io.micrometer.core.instrument.Tags;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.client.transport.ServerParameters;
+import io.modelcontextprotocol.client.transport.StdioClientTransport;
+import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -24,10 +28,16 @@ import org.springframework.stereotype.Component;
 /**
  * 统一管理所有 MCP Server。
  *
- * <p>使用 {@link HttpClientStreamableHttpTransport}（对应 MCP Streamable HTTP 传输，协议版本 {@code
- * 2025-06-18}）。
+ * <p>使用两种传输：
  *
- * <p>4 个关键调优（详见 {@link #connect} 第 2 步）：
+ * <ul>
+ *   <li>{@code transport-type: http}（默认）—— {@link HttpClientStreamableHttpTransport}，对应 MCP
+ *       Streamable HTTP 传输，协议版本 {@code 2025-06-18}；
+ *   <li>{@code transport-type: stdio} —— {@link StdioClientTransport}，拉本地子进程（npx / node / python
+ *       等）通过 标准输入输出通信。
+ * </ul>
+ *
+ * <p>HTTP 传输的 4 个关键调优（详见 {@link #createHttpTransport}）：
  *
  * <ul>
  *   <li><b>endpoint(baseUri)</b>：SDK 默认 endpoint="/mcp"，拼接后会丢掉 URL 里的子路径， 导致 reconnect 阶段 GET 到错误的
@@ -187,80 +197,39 @@ public class McpClientManager {
       log.info("⏭ MCP server [{}] 未启用，跳过", serverName);
       return;
     }
-    if (cfg.getUrl() == null || cfg.getUrl().isBlank()) {
-      log.warn("⚠ MCP server [{}] 缺少 url，跳过", serverName);
+    // 两种传输的必填项不同：缺配置只跳过该 server，不能影响应用启动
+    if (cfg.isStdio()) {
+      if (cfg.getCommand() == null || cfg.getCommand().isBlank()) {
+        log.warn("⚠ MCP server [{}] transport-type=stdio 但未配置 command，跳过启动", serverName);
+        return;
+      }
+    } else if (cfg.getUrl() == null || cfg.getUrl().isBlank()) {
+      log.warn("⚠ MCP server [{}] transport-type=http 但未配置 url，跳过启动", serverName);
       return;
     }
+
+    boolean stdio = cfg.isStdio();
     long startNanos = System.nanoTime();
     try {
-      // 1. 解析鉴权信息（server 级别 > 全局）
-      McpProperties.McpAuth auth = properties.getMcp();
-      String apiKey =
-          (cfg.getApiKey() != null && !cfg.getApiKey().isBlank())
-              ? cfg.getApiKey()
-              : auth.getApiKey();
-      String authHeader =
-          (cfg.getAuthHeader() != null && !cfg.getAuthHeader().isBlank())
-              ? cfg.getAuthHeader()
-              : auth.getAuthHeader();
-      String authPrefix =
-          (cfg.getAuthPrefix() != null) ? cfg.getAuthPrefix() : auth.getAuthPrefix();
+      // 1. 按传输类型构造传输层（stdio = 本地子进程，http = Streamable HTTP）
+      McpClientTransport transport =
+          stdio ? createStdioTransport(serverName, cfg) : createHttpTransport(serverName, cfg);
 
-      // 2. 构造 Streamable HTTP 传输 + SSE 容错包装。
-      //
-      //    关键调优点 a/b/c 在 builder，d 是再包一层传输装饰器：
-      //    a) .endpoint(cfg.getUrl()) —— SDK builder 默认 endpoint = "/mcp"，
-      //       与 baseUri = "https://fuyao.aicubes.cn/mcp/a-share" 用 URI.resolve() 拼接后
-      //       会变成 "https://fuyao.aicubes.cn/mcp"（子路径 /a-share 被丢掉），
-      //       reconnect 阶段 GET /mcp 会被 CDN 301 重定向到文档站首页 <html>，
-      //       SSE 解析器拿到 <html> 当非法响应抛 "Invalid SSE response. Status code: 301"。
-      //       把 endpoint 设为与 baseUri 完全相同的绝对 URL 后，
-      //       resolveUri 会原样返回（Utils.isUnderBaseUri 校验通过），POST/GET 都打到 /mcp/<server>。
-      //    b) .openConnectionOnStartup(false) —— 不主动 GET SSE 长连接，
-      //       fuyao 服务端不接受 SSE，GET 会被返回 405 + JSON 错误。
-      //       关掉后 SDK 只在服务端明确说要用 SSE 时才升级通道。
-      //    c) .supportedProtocolVersions(...) —— 注意 SDK 取 list 的【最后一个】元素
-      //       作为 initialize 里上报的协议版本（LifecycleInitializer#doInitialize），
-      //       fuyao 当前回的是 2024-11-05，保持原有顺序不变。
-      HttpClientStreamableHttpTransport httpTransport =
-          HttpClientStreamableHttpTransport.builder(cfg.getUrl())
-              .endpoint(cfg.getUrl())
-              .openConnectionOnStartup(false)
-              .supportedProtocolVersions(List.of("2025-06-18", "2025-03-26", "2024-11-05"))
-              .customizeRequest(
-                  req -> {
-                    if (apiKey != null && !apiKey.isBlank()) {
-                      String value =
-                          (authPrefix == null || authPrefix.isBlank())
-                              ? apiKey
-                              : authPrefix + " " + apiKey;
-                      req.header(authHeader, value);
-                    }
-                  })
-              .build();
-
-      //    d) 包一层 SseTolerantTransport —— fuyao 不支持 SSE 长连接，SDK 在拿到
-      //       Mcp-Session-Id 后会自己发一个 GET 去开 SSE 通道，服务端返回 405 + JSON，
-      //       SDK 会把它当非法 SSE 帧，并通过内部异常回调打出
-      //       "WARN Handling exception" + 几十行 reactor 堆栈。
-      //       包装后：这类 405 / 非法 SSE 响应只打一行日志然后跳过，其他异常照旧交给 SDK。
-      SseTolerantTransport transport = new SseTolerantTransport(serverName, httpTransport);
-      transports.put(serverName, transport);
-
-      // 3. 构造同步客户端 + 握手
+      // 2. 构造同步客户端 + 握手
       McpSyncClient client =
           McpClient.sync(transport)
               .requestTimeout(Duration.ofMillis(cfg.getRequestTimeoutMs()))
               .build();
 
-      // 尝试初始化。POST initialize 完成后 SDK 会异步去开 SSE 通道（失败也不影响使用）；
+      // 尝试初始化。HTTP 模式下 POST initialize 完成后 SDK 会异步去开 SSE 通道（失败也不影响使用）；
       // 极端情况下该异常会冒到 initialize() 这里。由于 POST 握手已成功、协议已协商、
       // sessionId 已分配，fuyao 又不需要 SSE（一次性 POST/响应足够），
       // 这里把 405 / 非法 SSE 异常归为可忽略：只打一行日志，继续使用 session。
+      // stdio 模式不存在 SSE 问题，初始化失败一律按真错误处理。
       try {
         client.initialize();
       } catch (Exception initEx) {
-        if (McpSseErrors.isIgnorable(initEx)) {
+        if (!stdio && McpSseErrors.isIgnorable(initEx)) {
           log.info(
               "⏭ MCP [{}] initialize 阶段开 SSE 通道失败（服务端不支持 SSE），已跳过，" + "POST 握手已完成、可正常调用工具: {}",
               serverName,
@@ -271,7 +240,7 @@ public class McpClientManager {
       }
       clients.put(serverName, client);
 
-      // 4. 拉远端工具列表，注册到 ToolFactory
+      // 3. 拉远端工具列表，注册到 ToolFactory
       List<McpSchema.Tool> remoteTools = client.listTools().tools();
       Set<String> registered = new HashSet<>();
       for (McpSchema.Tool remoteTool : remoteTools) {
@@ -285,15 +254,16 @@ public class McpClientManager {
       // ===== 埋点：连接成功 =====
       recordConnectMetric(serverName, "success", elapsedMs, remoteTools.size());
       log.info(
-          "✅ MCP [{}] 连接成功（{} 个工具已注册，耗时 {}ms）: {}",
+          "✅ MCP [{}] 连接成功（{} 传输，{} 个工具已注册，耗时 {}ms）: {}",
           serverName,
+          cfg.isStdio() ? "stdio" : "http",
           remoteTools.size(),
           elapsedMs,
           remoteTools.stream().map(McpSchema.Tool::name).toList());
     } catch (Exception e) {
       long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
       recordConnectMetric(serverName, "failure", elapsedMs, 0);
-      if (McpSseErrors.isIgnorable(e)) {
+      if (!stdio && McpSseErrors.isIgnorable(e)) {
         // 服务端不支持 SSE（405 / 非法 SSE 帧）：只输出一行日志，不打堆栈
         log.warn(
             "❌ MCP [{}] 连接未完成（服务端 SSE 不可用，耗时 {}ms），已跳过: {}",
@@ -308,6 +278,85 @@ public class McpClientManager {
         transports.remove(serverName);
       }
     }
+  }
+
+  /**
+   * 构造 stdio 传输：把配置的 command / args / env 变成子进程启动参数。
+   *
+   * <p>SDK 用 {@code ProcessBuilder.environment().putAll()} 叠加环境变量，因此这里只需传差异项； 子进程 stderr
+   * 必须消费，否则管道写满会把 MCP server 阻塞住。
+   *
+   * <p>包内可见，便于单元测试直接断言传输类型。
+   */
+  McpClientTransport createStdioTransport(String serverName, McpProperties.McpServerConfig cfg) {
+    ServerParameters params =
+        ServerParameters.builder(cfg.getCommand())
+            .args(cfg.getArgs() == null ? List.of() : cfg.getArgs())
+            .env(cfg.getEnv() == null ? Map.of() : cfg.getEnv())
+            .build();
+    StdioClientTransport transport =
+        new StdioClientTransport(params, new JacksonMcpJsonMapper(objectMapper));
+    transport.setStdErrorHandler(line -> log.warn("MCP [{}] stderr: {}", serverName, line));
+    log.info("🧩 MCP [{}] 使用 stdio 传输，命令: {} {}", serverName, cfg.getCommand(), cfg.getArgs());
+    return transport;
+  }
+
+  /**
+   * 构造 Streamable HTTP 传输 + SSE 容错包装。
+   *
+   * <p>关键调优点 a/b/c 在 builder，d 是再包一层传输装饰器：
+   *
+   * <ul>
+   *   <li>a) {@code .endpoint(cfg.getUrl())} —— SDK builder 默认 endpoint = "/mcp"， 与 baseUri =
+   *       "https://fuyao.aicubes.cn/mcp/a-share" 用 URI.resolve() 拼接后会变成
+   *       "https://fuyao.aicubes.cn/mcp"（子路径 /a-share 被丢掉）， reconnect 阶段 GET /mcp 会被 CDN 301
+   *       重定向到文档站首页 &lt;html&gt;， SSE 解析器拿到 &lt;html&gt; 当非法响应抛 "Invalid SSE response. Status code:
+   *       301"。 把 endpoint 设为与 baseUri 完全相同的绝对 URL 后， resolveUri 会原样返回（Utils.isUnderBaseUri
+   *       校验通过），POST/GET 都打到 /mcp/&lt;server&gt;。
+   *   <li>b) {@code .openConnectionOnStartup(false)} —— 不主动 GET SSE 长连接， fuyao 服务端不接受 SSE，GET 会被返回
+   *       405 + JSON 错误。 关掉后 SDK 只在服务端明确说要用 SSE 时才升级通道。
+   *   <li>c) {@code .supportedProtocolVersions(...)} —— 注意 SDK 取 list 的【最后一个】元素 作为 initialize
+   *       里上报的协议版本 （LifecycleInitializer#doInitialize）， fuyao 当前回的是 2024-11-05，保持原有顺序不变。
+   *   <li>d) 包一层 {@link SseTolerantTransport} —— fuyao 不支持 SSE 长连接，SDK 在拿到 Mcp-Session-Id 后会自己发一个
+   *       GET 去开 SSE 通道，服务端返回 405 + JSON， SDK 会把它当非法 SSE 帧，并通过内部异常回调打出 "WARN Handling exception" +
+   *       几十行 reactor 堆栈。 包装后：这类 405 / 非法 SSE 响应只打一行日志然后跳过，其他异常照旧交给 SDK。
+   * </ul>
+   *
+   * <p>包内可见，便于单元测试直接断言传输类型。
+   */
+  McpClientTransport createHttpTransport(String serverName, McpProperties.McpServerConfig cfg) {
+    // 解析鉴权信息（server 级别 > 全局）
+    McpProperties.McpAuth auth = properties.getMcp();
+    String apiKey =
+        (cfg.getApiKey() != null && !cfg.getApiKey().isBlank())
+            ? cfg.getApiKey()
+            : auth.getApiKey();
+    String authHeader =
+        (cfg.getAuthHeader() != null && !cfg.getAuthHeader().isBlank())
+            ? cfg.getAuthHeader()
+            : auth.getAuthHeader();
+    String authPrefix = (cfg.getAuthPrefix() != null) ? cfg.getAuthPrefix() : auth.getAuthPrefix();
+
+    HttpClientStreamableHttpTransport httpTransport =
+        HttpClientStreamableHttpTransport.builder(cfg.getUrl())
+            .endpoint(cfg.getUrl())
+            .openConnectionOnStartup(false)
+            .supportedProtocolVersions(List.of("2025-06-18", "2025-03-26", "2024-11-05"))
+            .customizeRequest(
+                req -> {
+                  if (apiKey != null && !apiKey.isBlank()) {
+                    String value =
+                        (authPrefix == null || authPrefix.isBlank())
+                            ? apiKey
+                            : authPrefix + " " + apiKey;
+                    req.header(authHeader, value);
+                  }
+                })
+            .build();
+
+    SseTolerantTransport transport = new SseTolerantTransport(serverName, httpTransport);
+    transports.put(serverName, transport);
+    return transport;
   }
 
   /** 指定 server 被跳过的非法 SSE / 405 异常次数（未连接时返回 0） */

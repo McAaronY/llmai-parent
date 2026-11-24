@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.tool.ToolFactory;
+import io.modelcontextprotocol.client.transport.StdioClientTransport;
+import io.modelcontextprotocol.spec.McpClientTransport;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -51,6 +54,54 @@ class McpClientManagerTest {
     IllegalArgumentException ex =
         assertThrows(IllegalArgumentException.class, () -> mgr.reload("not-configured"));
     assertTrue(ex.getMessage().contains("未配置"));
+  }
+
+  @Test
+  void stdio_server_without_command_should_be_skipped() {
+    ToolFactory tf = new ToolFactory(om);
+    McpProperties props = new McpProperties();
+
+    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
+    cfg.setTransportType(McpProperties.TRANSPORT_STDIO);
+    // 故意不配 command：只跳过该 server，不影响应用启动
+    props.getMcpServers().put("local-no-command", cfg);
+
+    McpClientManager mgr = new McpClientManager(props, tf);
+    assertDoesNotThrow(mgr::init);
+    assertTrue(mgr.activeServers().isEmpty(), "缺 command 的 stdio server 不应被启动");
+    mgr.shutdown();
+  }
+
+  @Test
+  void stdio_transport_should_be_created_from_command_and_args() {
+    ToolFactory tf = new ToolFactory(om);
+    McpProperties props = new McpProperties();
+    McpClientManager mgr = new McpClientManager(props, tf);
+
+    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
+    cfg.setTransportType(McpProperties.TRANSPORT_STDIO);
+    cfg.setCommand("npx");
+    cfg.setArgs(List.of("-y", "@modelcontextprotocol/server-filesystem", "/tmp"));
+
+    McpClientTransport transport = mgr.createStdioTransport("local-filesystem", cfg);
+    assertInstanceOf(StdioClientTransport.class, transport, "stdio 配置应创建 StdioClientTransport");
+    // 仅创建 transport，不拉起子进程，所以这里直接关闭即可
+    assertDoesNotThrow(transport::close);
+  }
+
+  @Test
+  void http_transport_should_be_created_by_default() {
+    ToolFactory tf = new ToolFactory(om);
+    McpProperties props = new McpProperties();
+    McpClientManager mgr = new McpClientManager(props, tf);
+
+    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
+    cfg.setUrl("https://fuyao.aicubes.cn/mcp/a-share");
+
+    McpClientTransport transport = mgr.createHttpTransport("fuyao-a-share", cfg);
+    assertInstanceOf(SseTolerantTransport.class, transport, "未指定 transport-type 时应走 HTTP 传输");
+    assertFalse(cfg.isStdio());
+    assertDoesNotThrow(transport::close);
   }
 
   /** 真实连通性测试：需设置 FUYAO_API_KEY 环境变量才会执行。 跳过时（默认）也算通过 —— CI 环境通常没有 key。 */

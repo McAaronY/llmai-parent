@@ -940,3 +940,42 @@ app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真
   `.dockerignore`、`deploy-gf/`、`ai_image_files/` 下 2 张图片。
 - 404 个文件的格式化 diff 较大，提交时建议单独一个 commit（“chore: apply Google Java Format”）与功能改动分开。
 - 未 git commit，待用户确认后提交。
+
+---
+
+## 任务：MCP 支持 stdio 传输模式
+
+**时间**：2026-11-24 14:15
+**状态**：待测试（代码 + 单测完成，待用户验收）
+**事件**：用户询问 MCP 是否支持 stdio 模型，确认需要后要求扩展支持。调研结论：SDK `io.modelcontextprotocol.sdk:mcp:0.18.4`
+自带 `StdioClientTransport` / `ServerParameters`，项目侧仅实现了 `HttpClientStreamableHttpTransport`，无 stdio 分支。
+
+### 改动清单
+
+1. `llmai-agent/.../mcp/McpProperties.java`
+   - 新增常量 `TRANSPORT_HTTP` / `TRANSPORT_STDIO`
+   - `McpServerConfig` 新增 `transportType`（默认 http）、`command`、`args`、`env` 及 `isStdio()`
+2. `llmai-agent/.../mcp/McpClientManager.java`
+   - `connect()` 按 `transportType` 分支；原 HTTP 构造逻辑抽到 `createHttpTransport()`，新增 `createStdioTransport()`
+   - 必填项校验：stdio 缺 `command` / http 缺 `url` → 只打 WARN 并跳过该 server，**不影响应用启动**
+   - stdio 子进程 stderr 转发到日志（避免管道写满阻塞）
+   - SSE 容错仅对 HTTP 生效，stdio 初始化失败按真错误处理
+   - 两个工厂方法改为包内可见，便于单测断言
+3. `app/.../controller/McpAdminController.java`：`GET /api/admin/mcp/servers` 增加 `transportType` / `command` 字段
+4. `llmai-agent/src/test/.../McpClientManagerTest.java`：新增 3 个用例（缺 command 跳过、stdio 创建 StdioClientTransport、默认走 HTTP）
+5. 文档：`docs/mcp/MCP_INTEGRATION_GUIDE.md` 新增 4.5 stdio 配置章节 + 支持矩阵更新；`application-dev.yml` 增加注释态 stdio 示例
+
+### 验证（实际执行）
+
+- `mvn -o -pl llmai-agent,app -am compile -DskipTests` → BUILD SUCCESS（fmt 插件未产生额外格式变动）
+- `mvn -o -pl llmai-agent test -Dtest='com.yangyun.llmai.ai.mcp.*Test'` → 20 用例，0 失败，4 跳过（均为需 FUYAO_API_KEY 的真实联通测试）
+- `ruby -ryaml` 解析 `application-dev.yml` 通过，mcp-servers 仍为原 4 个（示例处于注释态）
+
+### 未验证
+
+- 真实 stdio MCP server（npx / node / python 子进程）的握手与工具调用：本环境不允许安装第三方包，
+  需用户在部署主机/镜像内实际配置后验证。
+
+### 异常记录
+
+- 首次编辑 `task.md` 时误用 write 覆盖了历史记录（977 行 → 30 行），已立即 `git checkout -- task.md` 完整恢复后改为追加。

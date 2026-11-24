@@ -342,6 +342,17 @@ llm:
       url: https://fuyao.aicubes.cn/mcp/meta
       allowed-agents: []
 
+    # ----- stdio 传输示例（本地子进程，默认注释掉）-----
+    # 需应用所在主机/镜像已安装 npx、node 或 python；缺 command 时只跳过该 server，不影响启动。
+    # local-filesystem:
+    #   enabled: true
+    #   transport-type: stdio
+    #   command: npx
+    #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+    #   env:
+    #     LOG_LEVEL: info
+    #   allowed-agents: []
+
 # ===== Swagger/OpenAPI（dev 开启）=====
 springdoc:
   api-docs:

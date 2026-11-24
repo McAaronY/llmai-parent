@@ -44,9 +44,9 @@ llm:
 
 | 协议版本 | 传输 | Java SDK 类 | 当前代码是否开箱即用 |
 |----------|------|-------------|----------------------|
-| **2025-06-18 / 2025-03-26** | Streamable HTTP（推荐） | `HttpClientStreamableHttpTransport` | ✅ 是（默认） |
+| **2025-06-18 / 2025-03-26** | Streamable HTTP（推荐） | `HttpClientStreamableHttpTransport` | ✅ 是（默认，`transport-type: http`） |
 | **2024-11-05** | HTTP+SSE（双端点） | `HttpClientSseClientTransport` | ⚠️ 需要切换 transport |
-| 早期（`2024-06` 之前）| stdio（仅本地进程） | — | ❌ 不支持（HTTP 客户端） |
+| 任何版本 | stdio（本地子进程） | `StdioClientTransport` | ✅ 是（`transport-type: stdio`） |
 
 ### 3.3 高德 MCP（典型示例）
 
@@ -173,6 +173,45 @@ mcp-servers:
     request-timeout-ms: 30000    # 单次工具调用超时，默认 15000ms
     max-response-size: 16777216  # 响应体上限（字节），默认 16MB
 ```
+
+### 4.5 stdio（本地子进程）传输
+
+`transport-type: stdio` 时项目会用 `StdioClientTransport` 拉起本地子进程，通过标准输入输出通信，
+适合 `npx @modelcontextprotocol/server-*`、本地 Python/Node 写的 MCP server。
+
+```yaml
+llm:
+  mcp-servers:
+    local-filesystem:
+      enabled: true
+      transport-type: stdio              # 不写则默认 http
+      command: npx                       # 必填：可执行命令
+      args:                              # 必填：参数列表（可为空）
+        - "-y"
+        - "@modelcontextprotocol/server-filesystem"
+        - "/tmp"
+      env:                               # 可选：附加环境变量（叠加在系统环境变量之上）
+        LOG_LEVEL: info
+      allowed-agents: []
+      request-timeout-ms: 30000
+```
+
+| 配置项 | 必填 | 说明 |
+|--------|------|------|
+| `transport-type` | ✗ | `http`（默认）\| `stdio` |
+| `command` | stdio 必填 | 可执行文件名，需在 `PATH` 中或写绝对路径 |
+| `args` | stdio 必填 | 启动参数列表 |
+| `env` | ✗ | 附加环境变量，SDK 会 `putAll` 到继承的环境变量上 |
+| `url` | http 必填 | stdio 模式下忽略 |
+
+**行为说明**
+
+1. `transport-type: stdio` 但缺 `command` / `args` → 只打印一条 WARN 并跳过该 server，**不影响应用启动**；
+2. 子进程 stderr 会被转发到应用日志（`MCP [<name>] stderr: ...`），避免管道写满把 MCP server 阻塞；
+3. 子进程生命周期跟随应用：`@PreDestroy` / 管理台 `disconnect` 会关闭进程；
+4. 管理台接口 `GET /api/admin/mcp/servers` 的 `transportType` / `command` 字段可直接看到当前传输方式。
+
+> 注意：stdio 模式拉起的子进程运行在**应用所在主机**上，容器部署时需确保镜像内已安装 `npx`/`node`/`python` 等命令。
 
 ---
 

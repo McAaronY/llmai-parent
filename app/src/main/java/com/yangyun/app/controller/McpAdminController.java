@@ -56,7 +56,11 @@ public class McpAdminController {
               Map<String, Object> row = new LinkedHashMap<>();
               row.put("name", name);
               row.put("enabled", cfg.isEnabled());
+              row.put(
+                  "transportType",
+                  cfg.isStdio() ? McpProperties.TRANSPORT_STDIO : McpProperties.TRANSPORT_HTTP);
               row.put("url", cfg.getUrl());
+              row.put("command", cfg.getCommand());
               row.put("connected", active.contains(name));
               row.put("toolCount", mcpClientManager.toolsOf(name).size());
               row.put("allowedAgents", cfg.getAllowedAgents());

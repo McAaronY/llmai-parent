@@ -20,10 +20,23 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *       enabled: true
  *       url: https://fuyao.aicubes.cn/mcp/a-share
  *       allowed-agents: []            # 空 = 全局可用
+ *     local-filesystem:               # stdio 示例（本地子进程）
+ *       enabled: true
+ *       transport-type: stdio
+ *       command: npx
+ *       args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+ *       env:
+ *         LOG_LEVEL: info
  * </pre>
  */
 @ConfigurationProperties(prefix = "llm")
 public class McpProperties {
+
+  /** 传输类型常量：Streamable HTTP（默认） */
+  public static final String TRANSPORT_HTTP = "http";
+
+  /** 传输类型常量：stdio 本地子进程 */
+  public static final String TRANSPORT_STDIO = "stdio";
 
   /** 4 个 MCP server 共用的 API Key（读取自环境变量 FUYAO_API_KEY） */
   private McpAuth mcp = new McpAuth();
@@ -98,6 +111,18 @@ public class McpProperties {
     /** HTTP 连接超时（毫秒） */
     private int connectTimeoutMs = 10000;
 
+    /** 传输类型：{@code http}（默认，Streamable HTTP）或 {@code stdio}（本地子进程） */
+    private String transportType = TRANSPORT_HTTP;
+
+    /** stdio 模式：启动命令（如 npx / node / python），必填 */
+    private String command;
+
+    /** stdio 模式：启动参数 */
+    private List<String> args = new ArrayList<>();
+
+    /** stdio 模式：附加环境变量（会叠加到操作系统继承的环境变量之上） */
+    private Map<String, String> env = new HashMap<>();
+
     public boolean isEnabled() {
       return enabled;
     }
@@ -160,6 +185,43 @@ public class McpProperties {
 
     public void setConnectTimeoutMs(int connectTimeoutMs) {
       this.connectTimeoutMs = connectTimeoutMs;
+    }
+
+    public String getTransportType() {
+      return transportType;
+    }
+
+    public void setTransportType(String transportType) {
+      this.transportType = transportType;
+    }
+
+    public String getCommand() {
+      return command;
+    }
+
+    public void setCommand(String command) {
+      this.command = command;
+    }
+
+    public List<String> getArgs() {
+      return args;
+    }
+
+    public void setArgs(List<String> args) {
+      this.args = args == null ? new ArrayList<>() : args;
+    }
+
+    public Map<String, String> getEnv() {
+      return env;
+    }
+
+    public void setEnv(Map<String, String> env) {
+      this.env = env == null ? new HashMap<>() : env;
+    }
+
+    /** 是否为 stdio 传输模式 */
+    public boolean isStdio() {
+      return TRANSPORT_STDIO.equalsIgnoreCase(transportType);
     }
   }
 
