@@ -234,7 +234,10 @@ public class ModelProviderRegistry {
   }
 
   private static boolean notBlank(String value) {
-    return value != null && !value.isBlank();
+    if (value == null || value.isBlank()) return false;
+    // 拦截未解析的 Spring 占位符 ${...}，将其视为缺失，触发 fallback 继承全局配置
+    if (value.startsWith("${") && value.endsWith("}")) return false;
+    return true;
   }
 
   private static boolean isBlank(String value) {

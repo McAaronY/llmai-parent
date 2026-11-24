@@ -89,6 +89,9 @@ public class DefaultModelRouter implements ModelRouter {
   }
 
   private static boolean notBlank(String s) {
-    return s != null && !s.isBlank();
+    if (s == null || s.isBlank()) return false;
+    // 拦截未解析的 Spring 占位符 ${...}，将其视为缺失，触发 fallback 继承全局配置
+    if (s.startsWith("${") && s.endsWith("}")) return false;
+    return true;
   }
 }
