@@ -213,6 +213,35 @@ llm:
 
 > 注意：stdio 模式拉起的子进程运行在**应用所在主机**上，容器部署时需确保镜像内已安装 `npx`/`node`/`python` 等命令。
 
+#### 已实测案例：shotcut-mcp（PyPI 1.30.0，uvx 运行）
+
+```yaml
+shotcut:
+  enabled: true
+  transport-type: stdio
+  command: /usr/local/bin/uvx
+  args: ["--with", "cryptography<50", "shotcut-mcp"]
+  env:
+    MELT_BIN: /Applications/Shotcut.app/Contents/MacOS/melt
+    FFPROBE_BIN: /Applications/Shotcut.app/Contents/MacOS/ffprobe
+  request-timeout-ms: 120000
+```
+
+实测踩坑（重要）：
+
+1. PyPI 包 1.30.0 与 GitHub main 分支的工具集/环境变量**不一致**：
+   - 只有 14 个工具（无 `shotcut_status` / `shotcut_doctor`）；
+   - 只认 `MELT_BIN` / `FFPROBE_BIN`，**不读** `SHOTCUT_PATH` / `SHOTCUT_MELT_PATH`；
+   - 不配 `MELT_BIN` 时 `render` 报 `melt binary not found: melt`（默认值 `melt` 不在 PATH）。
+2. `command` 要写绝对路径：应用由 GUI/IDE 启动时 `PATH` 可能不含 `~/.local/bin` 或 Homebrew 目录。
+3. 首次运行 `uvx` 需要解析/下载环境（几秒到几十秒），故把 `request-timeout-ms` 调大；
+   离线环境可在 `args` 前置 `--offline`（需缓存已就绪）。
+4. 本机实测：640×360/30fps、2 段 2s 素材 + 0.5s 转场 + 字幕，渲染耗时 2.19s、产出 21.8KB mp4；
+   验证用例见 `McpStdioShotcutE2ETest`（需 `SHOTCUT_MCP_E2E=1` 等环境变量）。
+5. 容器内**不可用**：项目镜像基础层是 `eclipse-temurin:21-jre-alpine`（musl），无 python/uv/Shotcut，
+   且 Shotcut 官方 Linux 包依赖 glibc 与图形库；FunctionGraph 1024MB / 60s 超时也支撑不了渲染。
+   生产保持该 server 关闭（目前只配在 `application-dev.yml`）。
+
 ---
 
 ## 五、底层实现：`McpClientManager` 的关键调优点

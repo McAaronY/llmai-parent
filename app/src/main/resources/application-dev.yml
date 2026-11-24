@@ -349,11 +349,12 @@ llm:
       command: /usr/local/bin/uvx     # 必须绝对路径：应用由 GUI/IDE 启动时 PATH 可能不含 Homebrew
       args: ["--with", "cryptography<50", "shotcut-mcp"]
       env:
-        # Shotcut 通常能自动发现；若 shotcut_doctor 报路径缺失，再补以下四项
-        SHOTCUT_PATH: /Applications/Shotcut.app
-        # SHOTCUT_MELT_PATH: /Applications/Shotcut.app/Contents/MacOS/melt
-        # SHOTCUT_FFMPEG_PATH: /Applications/Shotcut.app/Contents/MacOS/ffmpeg
-        # SHOTCUT_FFPROBE_PATH: /Applications/Shotcut.app/Contents/MacOS/ffprobe
+        # PyPI 1.30.0 只认 MELT_BIN / FFPROBE_BIN（默认值 "melt" / "ffprobe" 不在 PATH 上），
+        # 不配这两项时 render 会直接报 "melt binary not found: melt"。
+        MELT_BIN: /Applications/Shotcut.app/Contents/MacOS/melt
+        FFPROBE_BIN: /Applications/Shotcut.app/Contents/MacOS/ffprobe
+        # 项目文件目录与可访问根目录（不配则落在 ~/shotcut-mcp-projects）
+        # SHOTCUT_MCP_WORKDIR: /Users/yangyunli/shotcut-mcp-projects
       allowed-agents: []              # 空 = 全 Agent 可用；建议后续收窄到视频专用 agent
       request-timeout-ms: 120000      # uvx 首次解析环境较慢，且渲染类工具耗时长
 

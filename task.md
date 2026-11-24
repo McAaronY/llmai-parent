@@ -979,3 +979,48 @@ app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真
 ### 异常记录
 
 - 首次编辑 `task.md` 时误用 write 覆盖了历史记录（977 行 → 30 行），已立即 `git checkout -- task.md` 完整恢复后改为追加。
+
+---
+
+## 任务：验证 shotcut-mcp 真实产出 + 容器可用性
+
+**时间**：2026-11-24 15:05
+**状态**：已完成（本地链路实测通过；容器结论为不可用）
+**事件**：用户要求验证上一轮标注的"未验证"两项：create_project/render 真实产出、生产容器内 uvx/Shotcut 可用性。
+
+### 验证方法（实际执行）
+
+1. 用 Shotcut 自带 ffmpeg 生成 2 段 2s 测试素材（testsrc / smptebars，640×360@30）到 /tmp；
+2. 先直接以 stdio JSON-RPC 驱动 uvx 版 shotcut-mcp 跑全链路：
+   create_project → add_clip×2 → set_transition(0.5s) → append_text_overlay → get_timeline → project_info → render；
+3. 再用本项目 Java 链路（McpClientManager + ToolFactory.invoke）跑 create_project → add_clip → render
+   （新增 opt-in 测试 McpStdioShotcutE2ETest）；
+4. 用 Shotcut 自带 ffprobe/ffmpeg 校验输出并抽帧目视确认；
+5. 容器部分：读 deploy-gf/Dockerfile.fg（基础镜像/依赖）静态分析；docker daemon 未运行，无法实跑容器。
+
+### 结果
+
+- 全链路产出成功：3.5s 时间线（2 段 + 0.5s 转场 + 字幕），render 5.58s，输出 51043 B mp4，
+  ffprobe 显示 h264 640×360 30fps + aac，时长 3.52s；抽帧图像可见 SMPTE 彩条与 "E2E OK" 字幕。
+- Java 链路同样成功：2s 时间线，render 2.19s，输出 21851 B，rendered_duration 2.005s。
+- **发现真实缺陷并修复**：PyPI 包 1.30.0 只读 `MELT_BIN` / `FFPROBE_BIN`，不读 `SHOTCUT_PATH`；
+  原配置写的是 SHOTCUT_PATH，对照实验确认不配 MELT_BIN 时 render 报 `melt binary not found: melt`。
+  已改为 MELT_BIN / FFPROBE_BIN 绝对路径。
+- 容器不可用：基础层 `eclipse-temurin:21-jre-alpine`（musl），无 python/uv/Shotcut，且 Shotcut Linux 版依赖
+  glibc + 图形库，FunctionGraph 1024MB/60s 也支撑不了渲染；生产未配 mcp（仅 application-dev.yml），实际不受影响。
+
+### 交付
+
+- `app/src/main/resources/application-dev.yml`：shotcut 的 env 改为 MELT_BIN / FFPROBE_BIN
+- `llmai-agent/src/test/.../McpStdioShotcutE2ETest.java`：新增 opt-in 真实产出测试（默认跳过）
+- `docs/mcp/MCP_INTEGRATION_GUIDE.md`：补充 shotcut-mcp 实测案例与 5 条踩坑、容器限制
+- 临时验证文件（/tmp 下素材、mp4、帧图、探测脚本）已清理
+
+### 未验证
+
+- 容器内实际运行（docker daemon 未启动，未实测）
+- Shotcut 26.8.1 新版本兼容性（本机为 25.08）
+
+### 异常记录
+
+- 无
