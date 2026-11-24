@@ -104,6 +104,35 @@ class McpClientManagerTest {
     assertDoesNotThrow(transport::close);
   }
 
+  /**
+   * 真实 stdio 联通测试：需 {@code SHOTCUT_MCP_E2E=1} 且本机已装 uvx + shotcut-mcp 时才执行。
+   *
+   * <p>验证连接器能把 uvx 拉起来、完成 MCP 握手并拿到工具列表。
+   */
+  @Test
+  @EnabledIfEnvironmentVariable(named = "SHOTCUT_MCP_E2E", matches = "1")
+  void real_stdio_connect_to_shotcut() {
+    ToolFactory tf = new ToolFactory(om);
+    McpProperties props = new McpProperties();
+
+    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
+    cfg.setTransportType(McpProperties.TRANSPORT_STDIO);
+    cfg.setCommand("/usr/local/bin/uvx");
+    cfg.setArgs(List.of("--with", "cryptography<50", "shotcut-mcp"));
+    cfg.setRequestTimeoutMs(120000);
+    props.getMcpServers().put("shotcut", cfg);
+
+    McpClientManager mgr = new McpClientManager(props, tf);
+    try {
+      mgr.init();
+      assertTrue(mgr.activeServers().contains("shotcut"), "shotcut 应该已通过 stdio 连上");
+      assertFalse(mgr.toolsOf("shotcut").isEmpty(), "至少应注册一个工具");
+      System.out.println("✅ 已注册 shotcut 工具: " + mgr.toolsOf("shotcut"));
+    } finally {
+      mgr.shutdown();
+    }
+  }
+
   /** 真实连通性测试：需设置 FUYAO_API_KEY 环境变量才会执行。 跳过时（默认）也算通过 —— CI 环境通常没有 key。 */
   @Test
   @EnabledIfEnvironmentVariable(named = "FUYAO_API_KEY", matches = ".+")

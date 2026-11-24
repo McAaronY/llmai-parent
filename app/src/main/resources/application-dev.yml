@@ -342,6 +342,21 @@ llm:
       url: https://fuyao.aicubes.cn/mcp/meta
       allowed-agents: []
 
+    # ----- stdio：Shotcut 视频剪辑（uvx 运行，需本机已装 Shotcut）-----
+    shotcut:
+      enabled: true
+      transport-type: stdio
+      command: /usr/local/bin/uvx     # 必须绝对路径：应用由 GUI/IDE 启动时 PATH 可能不含 Homebrew
+      args: ["--with", "cryptography<50", "shotcut-mcp"]
+      env:
+        # Shotcut 通常能自动发现；若 shotcut_doctor 报路径缺失，再补以下四项
+        SHOTCUT_PATH: /Applications/Shotcut.app
+        # SHOTCUT_MELT_PATH: /Applications/Shotcut.app/Contents/MacOS/melt
+        # SHOTCUT_FFMPEG_PATH: /Applications/Shotcut.app/Contents/MacOS/ffmpeg
+        # SHOTCUT_FFPROBE_PATH: /Applications/Shotcut.app/Contents/MacOS/ffprobe
+      allowed-agents: []              # 空 = 全 Agent 可用；建议后续收窄到视频专用 agent
+      request-timeout-ms: 120000      # uvx 首次解析环境较慢，且渲染类工具耗时长
+
     # ----- stdio 传输示例（本地子进程，默认注释掉）-----
     # 需应用所在主机/镜像已安装 npx、node 或 python；缺 command 时只跳过该 server，不影响启动。
     # local-filesystem:
