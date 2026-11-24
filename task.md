@@ -1024,3 +1024,50 @@ app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真
 ### 异常记录
 
 - 无
+
+---
+
+## 任务：videoAgent 接入 shotcut-mcp 剪辑 + 使用文档
+
+**时间**：2026-11-24 15:40
+**状态**：待用户验收（配置 + 文档完成；对话全链路实测受环境限制未跑）
+**事件**：用户问"怎么让 shotcut-mcp 给我剪辑视频"，要求"做完并出一个文档"。
+
+### 改动清单
+
+1. `app/src/main/resources/application-dev.yml`
+   - 新增 `videoAgent`：desc、12 行 system-prompt（工作流/秒数语义/失败处理约定）、
+     route-example（7 条剪辑话术）、显式绑定 14 个 `shotcut__*` 工具（agent 写了 tools 只取交集，
+     不会拿到全部全局工具）
+   - `shotcut` 的 `allowed-agents` 由 `[]` 收窄为 `[videoAgent]`，其他 Agent 看不到渲染类工具
+2. `docs/mcp/VIDEO_AGENT_GUIDE.md`（新增，约 11KB）：30 秒上手 curl 示例、7 类话术对照、
+   14 个工具参数表、秒数语义坑、软/硬失败对照表、错误速查、前端接口说明（复用 /api/ai/chat）、
+   启动排查、验证记录
+3. `docs/README.md`：mcp 专题 4 份 → 5 份，登记新文档
+4. `docs/mcp/MCP_INTEGRATION_GUIDE.md`：补一行指向 VIDEO_AGENT_GUIDE 的链接
+
+### 关键调研结论
+
+- 工具"软失败"形态已实测：素材/工程不存在、渲染失败均返回 `isError=false` +
+  `{"error": "...", "code": "..."}` JSON（clip_not_found / project_not_found / render_failed /
+  output_dir_not_found）；参数校验失败才是 `isError=true`（SDK 抛异常，框架转 ToolOutcome.error 不重试）。
+  因此 system-prompt 里要求模型识别 error+code 转述并给修正建议，不谎报成功。
+- `POST /api/ai/chat` 支持 `agent=videoAgent` 直连跳过意图识别；不传则走意图路由（route-example 已登记）。
+- 生产 yml 无 mcp 配置，videoAgent 是 dev-only 能力，与容器不可用结论一致。
+
+### 验证（实际执行）
+
+- `ruby -ryaml` 解析 application-dev.yml：videoAgent 14 工具 / system-prompt 12 行 /
+  shotcut allowed-agents=[videoAgent]，全部正确
+- 软/硬失败形态实测（stdio 直连）：4 个场景输出已记录在文档错误对照表
+- llmai-agent 模块既有 MCP 测试上一轮已全绿（22 用例 0 失败）
+
+### 未验证
+
+- `POST /api/ai/chat` 对话全链路（意图路由/模型调用）：本机 MySQL/Redis 未运行，dev 应用无法启动
+  （与此前 1f28d83 提交记录的环境性限制一致：8 个 @SpringBootTest 基线即失败）。
+  用户启动本地 MySQL/Redis 后按文档"30 秒上手"一节复测即可。
+
+### 异常记录
+
+- 无

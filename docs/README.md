@@ -111,7 +111,7 @@
 | `OA_MES_Flowable_API_Guide.md` | OA/MES 工作流联调指南 |
 | `RBAC_API_REQUIREMENT.md` | RBAC 多角色权限：角色分组/角色/用户授权/API 权限点接口与全局测试指引 |
 
-### `mcp/` — MCP 专题（4 份）
+### `mcp/` — MCP 专题（5 份）
 
 | 文档 | 阅读顺序 |
 |---|---|
@@ -119,6 +119,7 @@
 | `README_MCP.md` | ② 再看部署：从零接入 + 调优 + FAQ |
 | `MCP_INTEGRATION_GUIDE.md` | ③ 接新 server 时看：如何对接任意标准 MCP server |
 | `MCP_TROUBLESHOOTING.md` | ④ 出问题看：fuyao 接入 6 个坑的现象/根因/教训 |
+| `VIDEO_AGENT_GUIDE.md` | ⑤ 剪视频看：videoAgent + shotcut-mcp 使用指南（话术/工具/排错） |
 
 ### `database/` — 数据（3 份）
 

@@ -212,6 +212,7 @@ llm:
 4. 管理台接口 `GET /api/admin/mcp/servers` 的 `transportType` / `command` 字段可直接看到当前传输方式。
 
 > 注意：stdio 模式拉起的子进程运行在**应用所在主机**上，容器部署时需确保镜像内已安装 `npx`/`node`/`python` 等命令。
+> 完整的用户使用指南（videoAgent 话术、工具清单、错误对照）见 [VIDEO_AGENT_GUIDE.md](./VIDEO_AGENT_GUIDE.md)。
 
 #### 已实测案例：shotcut-mcp（PyPI 1.30.0，uvx 运行）
 

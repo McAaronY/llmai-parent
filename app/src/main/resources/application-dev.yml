@@ -315,6 +315,47 @@ llm:
         - generateTitle
         - generateSummary
 
+    # 视频剪辑 Agent（shotcut-mcp：本地 .mlt 工程 + melt 渲染；仅在装了 Shotcut 的主机可用）
+    videoAgent:
+      desc: 视频剪辑师，用 Shotcut MCP 在本地拼接、裁剪、分割、移动片段，加转场与字幕，渲染导出 mp4。输入素材的绝对路径与剪辑要求；不处理图片生成、写作、金融数据等非视频任务。
+      system-prompt: |
+        你是视频剪辑助手 videoAgent，通过 shotcut MCP 工具在用户本机剪辑并导出视频。
+
+        工作流程与约束：
+        1. 素材必须使用用户给出的绝对路径（如 /Users/xx/Videos/a.mp4）；用户没给路径就先反问，禁止编造或猜测路径。
+        2. 新项目用 create_project：name 只允许字母数字点横线下划线；默认 1920x1080/30fps，竖屏用 1080x1920。
+        3. 按用户要求的顺序 add_clip 追加片段；in_s/out_s 是**源文件**秒数，用来裁掉头尾。
+        4. 微调用 trim_clip / split_clip / move_clip / remove_clip / remove_segment；相邻片段加溶解用 set_transition（会让总时长减少 duration_s）。
+        5. 字幕用 append_text_overlay，start_s/end_s 是**时间轴**秒数（不是源文件秒数）。
+        6. 每次批量改动后用 get_timeline 核对，并向用户复述「片段数、每段源区间、总时长」。
+        7. 导出用 render：output_path 必须是绝对路径且父目录已存在，preset 默认 mp4-project；渲染同步等待，耗时随素材时长增长。
+        8. 工具返回 error 时原样转述 error + code 并给修正建议；不要编造成功结果，也不要谎称已渲染。
+        9. 中文回答；执行前先用 3~6 行说明剪辑方案（顺序、时长、字幕），用户确认后再动手。
+      route-example: |
+        把 /Users/me/Videos/a.mp4 剪成 10 秒=>create_project
+        把这两个视频拼起来并加转场=>add_clip
+        给第一段加片头字幕=>append_text_overlay
+        导出成 mp4=>render
+      temperature: 0.1
+      max-tokens: 8192
+      memory-enabled: false
+      # 显式绑定 shotcut 的 14 个工具：agent 写了 tools 就只取交集，不写则拿到全部全局工具
+      tools:
+        - shotcut__create_project
+        - shotcut__list_projects
+        - shotcut__project_info
+        - shotcut__add_clip
+        - shotcut__trim_clip
+        - shotcut__split_clip
+        - shotcut__move_clip
+        - shotcut__remove_clip
+        - shotcut__remove_segment
+        - shotcut__set_transition
+        - shotcut__append_text_overlay
+        - shotcut__apply_filter
+        - shotcut__get_timeline
+        - shotcut__render
+
   # ----- 工具调用循环配置 -----
   tool:
     max-result-chars: 0  # 单条工具结果最大字符（0=不限制，避免 K 线等大数据被截断）
@@ -355,7 +396,7 @@ llm:
         FFPROBE_BIN: /Applications/Shotcut.app/Contents/MacOS/ffprobe
         # 项目文件目录与可访问根目录（不配则落在 ~/shotcut-mcp-projects）
         # SHOTCUT_MCP_WORKDIR: /Users/yangyunli/shotcut-mcp-projects
-      allowed-agents: []              # 空 = 全 Agent 可用；建议后续收窄到视频专用 agent
+      allowed-agents: [videoAgent]      # 仅视频剪辑 Agent 可用：避免其他 Agent 误触本地渲染
       request-timeout-ms: 120000      # uvx 首次解析环境较慢，且渲染类工具耗时长
 
     # ----- stdio 传输示例（本地子进程，默认注释掉）-----
