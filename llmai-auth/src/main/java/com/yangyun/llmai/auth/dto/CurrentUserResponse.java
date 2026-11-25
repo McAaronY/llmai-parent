@@ -23,10 +23,27 @@ public record CurrentUserResponse(
     Long issuedAt,
     Long expiresAt) {
 
-  /** 安全从 {@link Number}（Integer/Long 都可能，jjwt 行为）取 long 值，null/非数字则返回 0。 */
+  /**
+   * 安全把 claims 值转成秒级时间戳，null 或不认识的类型返回 0。
+   *
+   * <p>三种来源都要兼容：
+   *
+   * <ul>
+   *   <li>{@link Number}：jjwt 直接解析或自定义 claim（如 user_id）；
+   *   <li>{@link Instant}：Spring Security 的 {@code MappedJwtClaimSetConverter} 会把 {@code
+   *       iat/exp/nbf} 默认转成 Instant，{@code /auth/me} 走的就是这条路径，只判 Number 会得到 0；
+   *   <li>{@link java.util.Date}：旧版解析器把时间声明还原成 Date 的兜底。
+   * </ul>
+   */
   private static long safeLong(Object o) {
     if (o instanceof Number n) {
       return n.longValue();
+    }
+    if (o instanceof Instant instant) {
+      return instant.getEpochSecond();
+    }
+    if (o instanceof java.util.Date date) {
+      return date.toInstant().getEpochSecond();
     }
     return 0L;
   }

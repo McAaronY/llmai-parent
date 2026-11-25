@@ -3,6 +3,7 @@ package com.yangyun.llmai.auth.dto;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yangyun.llmai.common.db.entity.UserEntity;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -100,6 +101,32 @@ class CurrentUserResponseTest {
     assertThat(r.issuedAt()).isZero();
     assertThat(r.expiresAt()).isZero();
     assertThat(r.userId()).isEqualTo(1L);
+  }
+
+  @Test
+  void of_overload_acceptsInstantClaimFromSpringSecurity() {
+    // Spring Security 的 MappedJwtClaimSetConverter 把 iat/exp 转成 Instant，
+    // 之前只判 Number 导致 /auth/me 返回 expiresAt=0
+    UserEntity u = entity(1L, "bob", "user", 0);
+    Instant issuedAt = Instant.ofEpochSecond(1700000000L);
+    Instant expiresAt = Instant.ofEpochSecond(1700003600L);
+
+    CurrentUserResponse r = CurrentUserResponse.of(u, 1L, issuedAt, expiresAt);
+
+    assertThat(r.issuedAt()).isEqualTo(1700000000L);
+    assertThat(r.expiresAt()).isEqualTo(1700003600L);
+  }
+
+  @Test
+  void of_overload_acceptsDateClaim() {
+    UserEntity u = entity(1L, "bob", "user", 0);
+    java.util.Date issuedAt = java.util.Date.from(Instant.ofEpochSecond(1700000000L));
+    java.util.Date expiresAt = java.util.Date.from(Instant.ofEpochSecond(1700003600L));
+
+    CurrentUserResponse r = CurrentUserResponse.of(u, 1L, issuedAt, expiresAt);
+
+    assertThat(r.issuedAt()).isEqualTo(1700000000L);
+    assertThat(r.expiresAt()).isEqualTo(1700003600L);
   }
 
   @Test
