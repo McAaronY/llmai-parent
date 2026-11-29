@@ -1071,3 +1071,86 @@ app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真
 ### 异常记录
 
 - 无
+
+---
+
+## 任务：Flowable 节点事件/角色绑定/审批 后端能力补全
+
+**时间**：2026-11-29 开始
+**状态：已结束（用户确认提交；端到端需数据库可达环境复测，见"未验证/遗留"）
+**需求来源**：用户指向前端 `/flowable` 页面（my-world/src/features/flowable），要求后端补全：
+1. 每个节点可配置事件（开始/结果），事件能返回节点相关内容
+2. 每个节点可绑定角色或用户
+3. 节点有审批流程（通过/退回）
+
+### 前端契约调研结论（my-world/src/features/flowable）
+- 前端已在调但后端缺失的接口：`POST /api/flowable/deploy`（JSON xml+processKey+processName / multipart file）、
+  `GET /api/flowable/process-instances/{id}/diagram`（期望 data.xml，前端用 bpmn-js 渲染）
+- 已有接口保持兼容：deploy-demo / start/{key} / tasks?assignee / complete/{taskId}
+- 前端现有"事件"面板只绑 timer/message/signal/error 事件定义；节点级事件/角色/审批为本次新增能力，前端 UI 后续扩展（出需求文档）
+
+### 技术方案（已定，避免过度工程）
+- 节点配置走"数据库 + 引擎级全局监听器"，前端配事件**不需要重新部署 BPMN**
+- 新表 2 张：`flowable_node_configs`（节点配置：角色/用户/事件开关/退回目标节点）、
+  `flowable_node_events`（节点事件记录：start/complete/cancel + 流程变量快照=节点内容）
+- 监听器：`FlowableEventListener` 订阅 ENTITY_CREATED(task)→按配置绑 candidateGroups/candidateUsers/assignee；
+  ACTIVITY_STARTED/COMPLETED/CANCELLED→写节点事件记录（含变量快照）
+- 审批：approve/reject 接口，写 `approved` 变量 + 评论；reject 可传目标节点（changeActivityState）或走 BPMN 条件 `${approved==false}`
+- Flowable 6.8.0 API 全部从本地 jar javap 核实，未猜
+
+### 任务清单
+- [ ] entity + mapper（FlowableNodeConfigEntity / FlowableNodeEventEntity）
+- [ ] DTO（FlowableDtos）
+- [ ] Service：节点配置 CRUD、审批（approve/reject）、部署/图/实例/任务详情
+- [ ] ProcessEventListener（角色绑定 + 节点事件记录）
+- [ ] FlowableController 扩展（前端契约 2 接口 + 新功能接口）
+- [ ] FlowableConfig 注册监听器 + FlowableSchemaInitializer（开关控制建表）
+- [ ] MapperScan / schema.sql / migrations/004
+- [ ] 单元测试（Mockito）
+- [ ] 文档：docs/frontend 前端需求文档
+- [ ] 构建 + 测试验证
+
+### 实现方案（最终落地）
+- **节点配置**（`flowable_node_configs` 表）：按 `processDefinitionKey:activityId` 存角色(users/roles 逗号分隔)、
+  事件开关（eventStart/eventResult）、退回目标节点（rejectTarget）。存库不存 BPMN XML，**改配置无需重新部署**。
+- **节点事件**（`flowable_node_events` 表）：引擎全局监听器 `ProcessEventListener` 订阅
+  ACTIVITY_STARTED/COMPLETED/CANCELLED（仅 userTask 节点），nodeContext 存事件时刻流程变量 JSON 快照（"节点内容"）。
+- **角色/用户绑定**：ENTITY_CREATED(任务) 回调内直接改内存任务实体（TaskEntityImpl.addCandidateGroups/
+  addCandidateUsers），由引擎统一持久化（回调在命令上下文内，调 taskService 会脏读）。
+- **审批**：`POST /tasks/{id}/approval`。approve → 写 `approved=true` 变量 + 评论，完成任务走 BPMN 条件分支；
+  reject → `approved=false`，有目标节点（请求 targetActivityId 或节点配置 rejectTarget）时
+  changeActivityState 直接跳转，无目标时走 BPMN `${approved == false}` 分支。权限：办理人/候选用户/候选角色/admin。
+- **建表**：DDL 单一定义在 `llmai-flowable/src/main/resources/sql/flowable-node.sql`（幂等），
+  `FlowableSchemaInitializer` 仅用 ScriptUtils 执行该文件（应用户要求不硬编码建表语句）；
+  同步登记 `migrations/004_flowable_node.sql` 与 `schema.sql`（三处内容一致）。
+- **前端契约补全**：补齐前端已在调的 `POST /deploy`（JSON + multipart）、
+  `GET /process-instances/{id}/diagram`（返回 BPMN XML，6.8.0 无 ProcessDiagramGenerator，前端 bpmn-js 渲染），
+  及节点配置/节点事件/审批全套新接口。
+
+### 任务清单完成情况
+- [x] entity + mapper（FlowableNodeConfigEntity / FlowableNodeEventEntity）
+- [x] DTO（FlowableDtos，含校验注解）
+- [x] Service：NodeConfigService（配置 CRUD + 归一化）、ProcessService（部署/启动/图/任务/审批）、BpmnModelReader、CurrentUser
+- [x] ProcessEventListener（角色绑定 + 节点事件记录，含配置本地缓存 TTL 60s、异常不阻断流程）
+- [x] FlowableController 扩展（20 个接口，swagger 分组 flowable）
+- [x] FlowableConfig 注册监听器（setEventListeners 判空 —— 新建 conf 的 getEventListeners 返回 null，启动 NPE 已修）
+- [x] FlowableSchemaInitializer（ScriptUtils 执行 SQL 资源文件）+ migrations/004 + schema.sql
+- [x] MapperScan 注册 flowable.mapper；pom 补 spring-security-core/oauth2-jose（编译期）、springdoc、starter-test
+- [x] 单元测试：BpmnModelReaderTest(6) + NodeConfigServiceTest(8) + ProcessServiceTest(9) = 23/23 全绿
+- [x] 文档：docs/frontend/OA_MES_Flowable_API_Requirement.md Flowable 章节重写（含前端改造建议 5 条）
+- [x] 构建：`mvn -o -DskipTests install` 12 模块 BUILD SUCCESS
+
+### 异常记录
+| 次数 | 现象 | 原因 | 处理 |
+|---|---|---|---|
+| 1 | 启动失败 `Cannot invoke "Collection.toArray()" because "c" is null` | 新 new 的 SpringProcessEngineConfiguration 在 init() 前 getEventListeners() 返回 null | setEventListeners 前判空 |
+| 2 | 编译失败：FlowableActivityEvent 包名/getExecution()/equalsAny/findFlowElement/getOnTransaction 常量 | 6.8.0 实际 API 与假设不符 | 全部 javap/源码核实后修正（事件类在 org.flowable.engine.delegate.event 包，getExecution 在 FlowableProcessEngineEvent 上） |
+| 3 | 端到端启动卡在 SchemaInitializer | 本机到远程 TiDB（gateway01.eu-central-1.prod.aws.tidbcloud.com:4000）30s 拿不到 JDBC 连接 | 既有环境网络限制（与此前 @SpringBootTest 基线失败同源），端到端未跑通 |
+
+### 未验证 / 遗留（需用户确认）
+1. **端到端未跑通**：数据库连接在本机网络下不可用。已验证到：监听器注册代码路径执行过（启动走到 Bean 装配、
+   Flowable 配置类实例化成功才在 DB 连接处失败）；真实引擎建表/流程部署/事件落库需在数据库可达环境执行
+   `--llmai.flowable.enabled=true` 验证。
+2. 任务列表 `GET /tasks` 不传 assignee 返回全部任务（管理视角）；"我的待办"前端需自行过滤（文档已注明）。
+3. `FlowableService` 旧 4 方法保留（兼容前端旧调用路径 `/start/{key}`、`/complete/{id}`），与新 ProcessService 并存。
+4. 未 git commit（按规范待用户验收后提交）。

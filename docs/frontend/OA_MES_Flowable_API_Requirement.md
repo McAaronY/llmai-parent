@@ -133,12 +133,121 @@
 
 基础路径：`/api/flowable`
 
+> 总开关：`llmai.flowable.enabled`（默认关闭）。关闭时以下接口均 404/403，前端需容错。
+> 节点标识约定：`nodeKey = processDefinitionKey:activityId`（如 `leaveRequest:approve`），
+> 路径中含冒号，前端拼接 URL 时注意不要对冒号做 percent-encoding 以外的额外处理。
+
+### 部署与查询
+
 | 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
 |------|------|------|----------|----------|
-| POST | `/deploy-demo` | 部署示例流程（硬编码简单 BPMN） | 无 | `Deployment` 对象 |
-| POST | `/start/{processKey}` | 启动流程实例 | Path: `processKey` (String) | `ProcessInstance` 对象 |
-| GET | `/tasks` | 获取任务列表 | Query: `assignee` (String) | `List<Task>` |
-| POST | `/complete/{taskId}` | 完成任务 | Path: `taskId` (String) | 无数据（仅 message） |
+| POST | `/deploy-demo` | 部署示例流程（含审批 userTask） | 无 | `Deployment`（含 `id`/`name`） |
+| POST | `/deploy` | 部署流程（JSON，来自流程编辑器） | Body: `DeployRequest`（`xml` 必填；`processKey`/`processName` 可选，缺省取 XML 内第一个流程） | `DeployResponse`（`id`/`name`） |
+| POST | `/deploy`（multipart） | 部署流程（文件上传） | `file`（.bpmn/.xml）+ 可选 `processKey`/`processName` | `DeployResponse` |
+| GET | `/process-definitions` | 流程定义列表（每 key 最新） | 无 | `List<ProcessDefinitionResponse>`（`id`/`key`/`name`/`version`/`deploymentId`） |
+| GET | `/process-definitions/{definitionId}/diagram` | 流程定义图 | Path | `DiagramResponse`（`xml` + `activeActivityIds=[]`） |
+| GET | `/process-instances/{instanceId}/diagram` | 流程实例图（高亮当前节点） | Path | `DiagramResponse`（`xml` + `activeActivityIds`） |
+
+> 流程图接口返回 BPMN XML（`data.xml`），前端用现有 bpmn-js 只读查看器渲染；
+> 实例模式下 `activeActivityIds` 用于高亮当前活动节点。
+
+### 流程实例
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| POST | `/start` | 启动流程（可带变量） | Body: `StartProcessRequest`（`processKey` 必填；`businessKey`/`variables` 可选） | `ProcessInstanceResponse` |
+| POST | `/start/{processKey}` | 启动流程（兼容旧接口，无变量） | Path | `ProcessInstance` |
+| GET | `/process-instances/{instanceId}` | 实例状态（含已结束） | Path | `ProcessInstanceResponse`（`finished`/`activityIds`/`activityNames`） |
+
+### 任务
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| GET | `/tasks` | 任务列表 | Query: `assignee`（可选，空查全部） | `List<Task>` |
+| GET | `/tasks/{taskId}` | 任务详情 | Path | `TaskDetailResponse`（任务字段 + `nodeConfig` + `variables`） |
+| POST | `/complete/{taskId}` | 完成任务（兼容旧接口） | Path | 无数据 |
+| POST | `/tasks/{taskId}/approval` | **审批（通过/退回）** | Path + Body: `ApprovalRequest` | `ApprovalResponse` |
+
+**审批请求 `ApprovalRequest`**：
+```json
+{
+  "action": "approve",            // approve 通过 / reject 退回
+  "comment": "同意，按计划执行",  // 可选，审批意见（记入引擎评论）
+  "targetActivityId": "apply",    // 可选，退回跳转目标节点；缺省用节点配置 rejectTarget
+  "variables": { "dayCount": 3 }  // 可选，审批时追加/覆盖的流程变量（节点内容）
+}
+```
+
+**审批响应 `ApprovalResponse`**：`taskId`/`action`/`comment`/`processFinished`（流程是否已结束）/`activeActivityIds`（审批后当前节点，可用于前端刷新高亮）。
+
+**退回语义（两种写法均支持）**：
+1. 指定目标节点（请求 `targetActivityId` 或节点配置 `rejectTarget`）→ 引擎直接跳转到该节点，重新创建该节点任务；
+2. 无目标 → 完成任务并写变量 `approved=false`，由 BPMN 条件分支（如 `${approved == false}`）决定走向。
+
+通过时流程变量 `approved=true`；两种动作都会写 `approvedBy`（用户ID）、`approvedAt`（时间）。
+
+### 节点配置（角色/用户/事件/退回目标）
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| POST | `/node-configs/{nodeKey}` | 保存节点配置（upsert） | Path: `nodeKey` + Body: `NodeConfigRequest` | `NodeConfigResponse` |
+| GET | `/node-configs/{nodeKey}` | 查询节点配置（未配置返回 data=null） | Path | `NodeConfigResponse` |
+| DELETE | `/node-configs/{nodeKey}` | 删除节点配置 | Path | 无数据 |
+| GET | `/node-configs?processDefinitionKey=xxx` | 某流程下全部节点配置 | Query | `List<NodeConfigResponse>` |
+
+**节点配置请求 `NodeConfigRequest`**：
+```json
+{
+  "roles": "admin,manager",   // 角色编码，逗号分隔（对应 RBAC 角色）
+  "users": "1,2",             // 用户ID，逗号分隔；角色与用户任一命中即可处理任务
+  "eventStart": 1,            // 记录节点开始事件：1 是 0 否
+  "eventResult": 1,           // 记录节点结果事件（完成/取消）：1 是 0 否
+  "rejectTarget": "apply"     // 审批退回跳转目标节点 activityId（可选）
+}
+```
+
+**生效时机**：保存配置后，**新创建**的任务自动获得 `candidateGroups`/`candidateUsers`
+（已存在的任务不追溯）；事件开关对**新发生**的节点事件生效。
+修改配置**无需重新部署流程**。
+
+### 节点事件（开始/结果 + 节点内容）
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| GET | `/process-instances/{instanceId}/node-events` | 实例的节点事件列表（按发生顺序） | Path | `List<NodeEventResponse>` |
+| GET | `/node-events/{id}` | 单条节点事件 | Path: `id` (Long) | `NodeEventResponse` |
+
+**节点事件 `NodeEventResponse`**：
+```json
+{
+  "id": 1,
+  "processInstanceId": "pi-xxx",
+  "processDefinitionKey": "leaveRequest",
+  "activityId": "approve",
+  "activityName": "主管审批",
+  "eventType": "start",          // start 开始 / complete 完成 / cancel 取消
+  "nodeContext": "{\"days\":3,\"reason\":\"病假\"}",  // 节点内容：事件时刻流程变量 JSON 快照
+  "occurredAt": "2026-11-29T10:00:00"
+}
+```
+
+> `nodeContext` 是 JSON 字符串，前端 `JSON.parse` 后展示/编辑；事件只记录
+> 开启了 `eventStart`/`eventResult` 的 userTask 节点。
+
+### 前端建议改造点（对应本次后端能力）
+
+1. **事件面板升级为「节点配置」**：现面板只绑 timer/message/signal/error 事件定义（BPMN 层）；
+   新增 tab 或区块走 `POST /node-configs/{nodeKey}` 配置 start/result 事件、角色、用户、退回目标。
+   `nodeKey` 由选中节点的 `processKey + ':' + element.id` 拼出（processKey 即编辑器顶部的流程 Key）。
+2. **任务表格「完成」按钮改「审批」**：弹层提供 通过/退回 + 意见输入；退回可选目标节点
+   （节点下拉来源：流程图 XML 解析出的 userTask 列表）。调 `POST /tasks/{taskId}/approval`。
+3. **流程图实例模式高亮**：`diagram` 接口已返回 `activeActivityIds`，在 bpmn-js 上用
+   `elementRegistry` 给对应节点加 class（如 `highlight`）即可。
+4. **节点事件展示**：实例详情抽屉里调 `GET /process-instances/{id}/node-events`，
+   时间线展示 start/complete/cancel，`nodeContext` 展开为变量表。
+5. **任务可见性**：任务列表 `assignee` 不传返回全部任务（管理视角）；
+   「我的待办」需前端按登录用户过滤（`assignee == 当前用户` 或候选命中，后端无单独 my-tasks 接口，
+   如需可后续补）。
 
 ---
 

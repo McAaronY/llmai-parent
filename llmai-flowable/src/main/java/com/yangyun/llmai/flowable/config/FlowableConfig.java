@@ -1,7 +1,12 @@
 package com.yangyun.llmai.flowable.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.flowable.listener.ProcessEventListener;
 import com.yangyun.llmai.flowable.service.FlowableService;
+import java.util.ArrayList;
+import java.util.List;
 import javax.sql.DataSource;
+import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
 import org.flowable.spring.SpringProcessEngineConfiguration;
@@ -10,14 +15,20 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 /**
- * Flowable 配置类，用于显式创建 FlowableService Bean 和 ProcessEngine. 这样可以确保在需要时正确注入 Flowable 引擎服务。
+ * Flowable 配置类，手工装配 ProcessEngine 与节点事件监听器。
  *
- * <p>由 {@code llmai.flowable.enabled} 开关控制，<b>默认关闭</b>。 关闭时本类不注册任何 Bean，引擎不会初始化、不会建表、不会启动异步执行器。
- * {@code FlowableController} 与 Swagger 的 flowable 分组使用同一个开关，一并关闭。
+ * <p>由 {@code llmai.flowable.enabled} 开关控制，<b>默认关闭</b>。关闭时本类不注册任何 Bean，
+ * 引擎不初始化、不建表、不启动异步执行器。打开后首次启动会先建业务表（节点配置/事件）， 再由引擎自动创建 ACT_/RUT_/HIS_
+ * 引擎表（databaseSchemaUpdate=true）。
+ *
+ * <p>监听器注册方式：引擎构建前把 {@link ProcessEventListener} 并入配置的 eventListeners （引擎在 {@code
+ * buildProcessEngine} 时拷贝该列表到自身），构建后再回填 RepositoryService （监听器按流程定义ID反查 key，避免与引擎构建产生循环依赖）。
  */
+@Slf4j
 @Configuration
 @Lazy
 @ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
@@ -25,29 +36,57 @@ public class FlowableConfig {
 
   @Autowired private DataSource dataSource;
 
+  @Autowired private JdbcTemplate jdbcTemplate;
+
+  @Autowired private ObjectMapper objectMapper;
+
   @Autowired(required = false)
   private DataSourceTransactionManager transactionManager;
 
   @Bean
   @Lazy
-  public SpringProcessEngineConfiguration processEngineConfiguration() {
+  public ProcessEventListener processEventListener() {
+    return new ProcessEventListener(jdbcTemplate, objectMapper);
+  }
+
+  @Bean
+  @Lazy
+  public SpringProcessEngineConfiguration processEngineConfiguration(
+      ProcessEventListener processEventListener) {
     SpringProcessEngineConfiguration conf = new SpringProcessEngineConfiguration();
     conf.setDataSource(dataSource);
     if (transactionManager != null) {
       conf.setTransactionManager(transactionManager);
     }
-    // 自动更新数据库 schema 以匹配 Flowable 引擎版本
+    // 自动更新数据库 schema 以匹配 Flowable 引擎版本（ACT_/RUT_/HIS_ 表）
     conf.setDatabaseSchemaUpdate(ProcessEngineConfiguration.DB_SCHEMA_UPDATE_TRUE);
-    // 禁用 EventRegistry / IdmEngine 默认 configurator（ServiceLoader 会无条件加载它们，导致启动时连接数据库做 Liquibase 校验）
+    // 禁用 EventRegistry / IdmEngine 默认 configurator（ServiceLoader 会无条件加载它们，
+    // 导致启动时连接数据库做 Liquibase 校验）
     conf.setDisableEventRegistry(true);
     conf.setDisableIdmEngine(true);
+    // 注册节点事件监听器（任务角色绑定 + 节点开始/结果事件记录）。
+    // 注意：新构建的 conf 此时 getEventListeners() 尚未初始化返回 null，需先判空再拷贝。
+    List<org.flowable.common.engine.api.delegate.event.FlowableEventListener> listeners =
+        conf.getEventListeners() == null
+            ? new ArrayList<>()
+            : new ArrayList<>(conf.getEventListeners());
+    listeners.add(processEventListener);
+    conf.setEventListeners(listeners);
+    // 异步执行器：默认激活，保证 timer 等定时事件可触发
+    conf.setAsyncExecutorActivate(true);
     return conf;
   }
 
   @Bean
   @Lazy
-  public ProcessEngine processEngine(SpringProcessEngineConfiguration processEngineConfiguration) {
-    return processEngineConfiguration.buildProcessEngine();
+  public ProcessEngine processEngine(
+      SpringProcessEngineConfiguration processEngineConfiguration,
+      ProcessEventListener processEventListener) {
+    ProcessEngine engine = processEngineConfiguration.buildProcessEngine();
+    // 引擎构建完成后回填 RepositoryService（监听器按流程定义ID反查 key）
+    processEventListener.bindRepositoryService(engine.getRepositoryService());
+    log.info("Flowable 引擎已启动，节点事件监听器已注册");
+    return engine;
   }
 
   @Bean
