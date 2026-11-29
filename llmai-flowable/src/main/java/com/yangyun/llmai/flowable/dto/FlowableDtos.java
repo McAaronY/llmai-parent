@@ -76,6 +76,21 @@ public class FlowableDtos {
     private boolean finished;
   }
 
+  /**
+   * 任务列表项。 不能用 Flowable 的 Task 实体直接返回：其 candidates/identityLinks 等懒加载属性 在命令上下文外被 Jackson 序列化时会
+   * NPE（CommandContext 已关闭）。
+   */
+  @Data
+  public static class TaskResponse {
+    private String id;
+    private String name;
+    private String description;
+    private String assignee;
+    private Date createTime;
+    private String processInstanceId;
+    private String processDefinitionId;
+  }
+
   /** 任务详情（含节点配置与流程变量）。 */
   @Data
   public static class TaskDetailResponse {

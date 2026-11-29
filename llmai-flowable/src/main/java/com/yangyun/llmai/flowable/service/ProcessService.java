@@ -289,15 +289,30 @@ public class ProcessService {
   //  任务
   // ============================================================
 
-  /** 任务列表（assignee 为空时查全部）。 */
-  public List<Task> listTasks(String assignee) {
+  /**
+   * 任务列表（assignee 为空时查全部）。 注意：Flowable 6.8 的 taskAssignee(null) 会抛
+   * FlowableIllegalArgumentException，必须判空后才可调。
+   */
+  public List<FlowableDtos.TaskResponse> listTasks(String assignee) {
     TaskService taskService = processEngine.getTaskService();
-    return taskService
-        .createTaskQuery()
-        .taskAssignee(assignee)
-        .orderByTaskCreateTime()
-        .desc()
-        .list();
+    var query = taskService.createTaskQuery().orderByTaskCreateTime().desc();
+    if (assignee != null && !assignee.isBlank()) {
+      query = query.taskAssignee(assignee.trim());
+    }
+    return query.list().stream().map(this::toTaskResponse).toList();
+  }
+
+  /** Task 实体 → 前端 DTO（避开引擎实体在命令上下文外序列化懒加载属性的 NPE）。 */
+  private FlowableDtos.TaskResponse toTaskResponse(Task task) {
+    FlowableDtos.TaskResponse r = new FlowableDtos.TaskResponse();
+    r.setId(task.getId());
+    r.setName(task.getName());
+    r.setDescription(task.getDescription());
+    r.setAssignee(task.getAssignee());
+    r.setCreateTime(task.getCreateTime());
+    r.setProcessInstanceId(task.getProcessInstanceId());
+    r.setProcessDefinitionId(task.getProcessDefinitionId());
+    return r;
   }
 
   /** 任务详情（含节点配置与流程变量）。 */

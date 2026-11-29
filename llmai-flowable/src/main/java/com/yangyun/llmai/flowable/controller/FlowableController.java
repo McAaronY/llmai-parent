@@ -12,7 +12,6 @@ import jakarta.validation.Valid;
 import java.util.List;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.runtime.ProcessInstance;
-import org.flowable.task.api.Task;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.*;
@@ -149,7 +148,7 @@ public class FlowableController {
   /** 任务列表（assignee 可选）。 */
   @GetMapping("/tasks")
   @Operation(summary = "任务列表")
-  public Result<List<Task>> getTasks(
+  public Result<List<FlowableDtos.TaskResponse>> getTasks(
       @RequestParam(value = "assignee", required = false) String assignee) {
     return Resp.ok(processService.listTasks(assignee));
   }
