@@ -58,6 +58,11 @@ public class FlowableConfig {
     if (transactionManager != null) {
       conf.setTransactionManager(transactionManager);
     }
+    // 修复多库场景下的跨库误判：6.8 的 isTablePresent 在未设 databaseCatalog 时
+    // 走 getTables(catalog=null)，MySQL JDBC 会跨当前用户可见的所有库查表。
+    // 同一实例存在已建过 Flowable 表的老库时，空目标库会被误判为"表已存在"而跳过建表，
+    // 随后读 schema.version 报 Table doesn't exist。显式锁定当前目标库。
+    conf.setDatabaseCatalog(currentDatabase());
     // 自动更新数据库 schema 以匹配 Flowable 引擎版本（ACT_/RUT_/HIS_ 表）
     conf.setDatabaseSchemaUpdate(ProcessEngineConfiguration.DB_SCHEMA_UPDATE_TRUE);
     // 禁用 EventRegistry / IdmEngine 默认 configurator（ServiceLoader 会无条件加载它们，
@@ -72,9 +77,19 @@ public class FlowableConfig {
             : new ArrayList<>(conf.getEventListeners());
     listeners.add(processEventListener);
     conf.setEventListeners(listeners);
-    // 异步执行器：默认激活，保证 timer 等定时事件可触发
+    // 异步执行器：默认激活，保证 timer 等定时事件可触发。
+    // buildProcessEngine 内部顺序为先建表/升级、后启动执行器，无需额外控制启动时机。
     conf.setAsyncExecutorActivate(true);
     return conf;
+  }
+
+  /** 当前数据源连接的目标库名（MySQL 中 catalog 即 database）。 */
+  private String currentDatabase() {
+    String database = jdbcTemplate.queryForObject("SELECT DATABASE()", String.class);
+    if (database != null && !database.isBlank()) {
+      return database;
+    }
+    throw new IllegalStateException("无法确定目标数据库名（SELECT DATABASE() 返回空），Flowable 建表无法锁定库");
   }
 
   @Bean

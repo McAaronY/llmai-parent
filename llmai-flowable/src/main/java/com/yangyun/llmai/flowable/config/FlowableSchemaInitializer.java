@@ -5,7 +5,6 @@ import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
@@ -19,9 +18,12 @@ import org.springframework.stereotype.Component;
  *
  * <p>仅在 {@code llmai.flowable.enabled=true} 时注册。引擎自身的 ACT_/RUT_/HIS_ 表由 Flowable 引擎
  * databaseSchemaUpdate 负责，不在此处理。
+ *
+ * <p>注意：本类不能加 {@code @Lazy}——懒加载组件无人注入时 {@code @PostConstruct} 永不触发， 业务表将不被创建（曾因此导致
+ * flowable_node_configs/events 缺失）。饿加载，应用启动即建表；业务表不依赖 Flowable 引擎的 ACT 与 HIS 系列表
+ * （事件监听器运行时才写业务表，彼时引擎已就绪）。
  */
 @Slf4j
-@Lazy
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
