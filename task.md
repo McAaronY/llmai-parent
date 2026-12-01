@@ -1169,3 +1169,18 @@ node-configs CRUD / diagram×2 / node-events）。核对中发现并修复 2 个
 2. 任务列表 GET /tasks 不传 assignee 返回全部任务（管理视角）；"我的待办"前端需自行过滤（文档已注明）。
 3. FlowableService 旧 4 方法保留（兼容前端旧调用路径 /start/{key}、/complete/{id}），与新 ProcessService 并存。
 4. 本地测试版文件未提交（deploy/Dockerfile.test、docker-compose.test.yml 有意不入库）；local.env 含真实密钥已入 .gitignore。
+
+### Swagger-ui 修复（fat jar 下 404）与容器启动方式（2026-12-01）
+- 根因：springdoc 注册的 `classpath:/META-INF/resources/webjars/` 定位器，在
+  fat jar（BOOT-INF/lib 嵌套 jar）结构下访问不到 swagger-ui 依赖包内的 webjars，
+  结果 `/swagger-ui/index.html` 全量 404（被 GlobalExceptionHandler 兜底成 code=500 JSON）。
+- 修复：在 `application-dev.yml` 显式声明 `spring.web.resources.static-locations`，
+  指向 `classpath:/META-INF/resources/webjars/` 与 `classpath:/META-INF/resources/`。
+- 验证（容器内）：`/swagger-ui/index.html` 200、`swagger-ui-bundle.js` 200、
+  `swagger-ui.css` 200、`swagger-initializer.js` 200、`/v3/api-docs` 200。
+- 容器启动注意：`docker compose` 在此环境不可用（无 compose 插件/二进制），
+  改用 `docker run --entrypoint java --env-file local.env` 手动建容器。
+  基础镜像 llmai-app:test 的 entrypoint 是 prod 版（含 --spring.profiles.active=prod 与
+  -Dserver.port=8000），必须显式 --entrypoint 覆盖，否则应用以 prod 起、8000 端口、
+  dev profile 形同虚设。
+- 容器健康：`curl /actuator/health` → HTTP 200（dev profile + flowable enabled）。
