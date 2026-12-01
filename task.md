@@ -1145,12 +1145,27 @@ app 全量 129 用例中 8 个 @SpringBootTest 因测试环境缺 JWT_SECRET/真
 |---|---|---|---|
 | 1 | 启动失败 `Cannot invoke "Collection.toArray()" because "c" is null` | 新 new 的 SpringProcessEngineConfiguration 在 init() 前 getEventListeners() 返回 null | setEventListeners 前判空 |
 | 2 | 编译失败：FlowableActivityEvent 包名/getExecution()/equalsAny/findFlowElement/getOnTransaction 常量 | 6.8.0 实际 API 与假设不符 | 全部 javap/源码核实后修正（事件类在 org.flowable.engine.delegate.event 包，getExecution 在 FlowableProcessEngineEvent 上） |
-| 3 | 端到端启动卡在 SchemaInitializer | 本机到远程 TiDB（gateway01.eu-central-1.prod.aws.tidbcloud.com:4000）30s 拿不到 JDBC 连接 | 既有环境网络限制（与此前 @SpringBootTest 基线失败同源），端到端未跑通 |
+| 3 | 端到端启动卡在 SchemaInitializer | 本机到远程 TiDB（gateway01.eu-central-1.prod.aws.tidbcloud.com:4000）30s 拿不到 JDBC 连接 | 已用本地 MySQL/Redis + local.env（.env 的本地派生拷贝，不提交）完成端到端验证 |
+| 4 | 空库启动崩：ACT_GE_PROPERTY doesn't exist | 同实例多库且目标库为空、连接用户跨库可见时，Flowable 6.8 isTablePresent 走 getTables(catalog=null) 查到老库 ACT_RU_EXECUTION，误判表已存在而跳过建表 | setDatabaseCatalog(SELECT DATABASE()) 锁定目标库（commit 69f4f1b） |
+| 5 | 业务表 flowable_node_configs/events 未创建 | FlowableSchemaInitializer 带 @Lazy，无人注入时 @PostConstruct 永不触发 | 移除 @Lazy 改饿加载（commit 69f4f1b） |
+| 6 | GET /tasks 不传 assignee 返回 code=500 | 两个叠加：taskAssignee(null) 抛 FlowableIllegalArgumentException；Task 实体 Jackson 序列化 candidates 懒加载属性在命令上下文外 NPE | 判空后才加条件 + 新增 TaskResponse DTO 对齐前端字段（commit 77e1d38） |
+
+### 端到端验证结果（本地 Docker 测试版：llmai-app:test + 本地 MySQL/Redis）
+已跑通全链路并全部 200：登录 → 部署（JSON + 校验）→ 节点配置（角色/事件/退回目标）→ 启动实例 →
+任务列表 → 审批通过（approved=true 走 BPMN 条件分支）→ 审批退回（changeActivityState 跳回 apply）。
+节点事件全链路落库正确：apply start（快照 {reason,days}）→ apply complete → approve start → approve cancel → apply start。
+角色绑定验证：ACT_RU_IDENTITYLINK.GROUP_ID_ = user/admin（按节点配置生效）。
+
+### 前端 flowable 功能逐项核对结论（对照 src/features/flowable/）
+13 个接口全部覆盖（deploy-demo / deploy×2 / start/{key} / tasks / complete/{id} / approval /
+node-configs CRUD / diagram×2 / node-events）。核对中发现并修复 2 个 500（见上表 #6）。
+残留（不阻塞）：前端 flowable-types.ts 的 NodeConfigResponse 声明了 nodeKey 字段但后端未返回，
+前端实际从未读取（面板自拼 processKey:activityId），仅类型定义冗余；若前端将来改读该字段，
+后端需补 nodeKey 返回。
 
 ### 未验证 / 遗留（需用户确认）
-1. **端到端未跑通**：数据库连接在本机网络下不可用。已验证到：监听器注册代码路径执行过（启动走到 Bean 装配、
-   Flowable 配置类实例化成功才在 DB 连接处失败）；真实引擎建表/流程部署/事件落库需在数据库可达环境执行
-   `--llmai.flowable.enabled=true` 验证。
-2. 任务列表 `GET /tasks` 不传 assignee 返回全部任务（管理视角）；"我的待办"前端需自行过滤（文档已注明）。
-3. `FlowableService` 旧 4 方法保留（兼容前端旧调用路径 `/start/{key}`、`/complete/{id}`），与新 ProcessService 并存。
-4. 未 git commit（按规范待用户验收后提交）。
+1. ~~端到端未跑通~~ 已闭环（见上节）。注意：本机启动约 11 分钟（shotcut MCP stdio 连接超时拖慢，
+   已设 LLM_MCP_SERVERS_SHOTCUT_ENABLED=false 后未再观察，属环境性能不影响功能）。
+2. 任务列表 GET /tasks 不传 assignee 返回全部任务（管理视角）；"我的待办"前端需自行过滤（文档已注明）。
+3. FlowableService 旧 4 方法保留（兼容前端旧调用路径 /start/{key}、/complete/{id}），与新 ProcessService 并存。
+4. 本地测试版文件未提交（deploy/Dockerfile.test、docker-compose.test.yml 有意不入库）；local.env 含真实密钥已入 .gitignore。
