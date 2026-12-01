@@ -1184,3 +1184,33 @@ node-configs CRUD / diagram×2 / node-events）。核对中发现并修复 2 个
   -Dserver.port=8000），必须显式 --entrypoint 覆盖，否则应用以 prod 起、8000 端口、
   dev profile 形同虚设。
 - 容器健康：`curl /actuator/health` → HTTP 200（dev profile + flowable enabled）。
+
+### docker compose 用法与本机环境（2026-12-01 补充）
+本机 Docker 是 **colima**（不是 Docker Desktop），`docker compose` 插件原本不可用，原因：
+- `~/.docker/cli-plugins/docker-compose` 是指向 `/Applications/Docker.app/...` 的**断链**（Docker Desktop 未安装）；
+- `/usr/local/bin/docker-compose` 未建立。
+
+本机已装 brew `docker-compose 2.29.7`，两个可执行文件：
+- 独立二进制：`/usr/local/Cellar/docker-compose/2.29.7/bin/docker-compose`
+- 插件副本：`/usr/local/Cellar/docker-compose/2.29.7/lib/docker/cli-plugins/docker-compose`
+
+修复（仅重指断链，未安装任何新软件）：`ln -sf` 把 `~/.docker/cli-plugins/docker-compose` 指到上面插件副本，
+之后 `docker compose` 正常（Compose version 2.29.7）。
+另：colima 默认没有 `host.docker.internal`，compose 文件已补 `extra_hosts: host.docker.internal:host-gateway`，
+否则容器连不上宿主机 3307 MySQL / 6387 Redis。
+
+容器现由 compose 托管：`docker compose -f deploy/docker-compose.test.yml up -d`（健康检查约 45 秒 200）。
+
+### 图片访问（GET /api/ai/images/**）实测结果
+| 场景 | 结果 |
+|---|---|
+| `GET /api/ai/images/img_20261117_172257451_bcb1.jpg`（不带 token） | **200**，`image/jpeg`，178778 字节，可正常渲染 |
+| `DELETE` 同路径（不带 token） | 401（写操作仍要求鉴权） |
+| `POST` 同路径（不带 token） | 401 |
+| `/api/flowable/tasks`（不带 token） | 401（其它 /api 仍要求鉴权） |
+| `GET not_exist.png` | 404（文件名白名单拒绝） |
+| `GET ../../etc/passwd` | 400（路径穿越拦截） |
+
+结论：浏览器 `<img src>` 免 token 取图可用；白名单 + 根目录双闸仍生效；未放开任何写权限。
+注意：出图目录为 `/opt/llmai/ai_image_files`（`llm.image.save-dir` 默认值，CWD=/opt/llmai），
+图片必须落在该目录才能被读取；容器重建后该目录内容不保留（未挂卷）。
