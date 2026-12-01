@@ -256,3 +256,60 @@ mvn -pl llmai-mes -am test
    并发创建可能重号。
 7. **`result` 默认值与代码不一致**：DDL 中 `mes_quality_inspections.result` 默认 `'pass'`，
    代码始终显式写 `pending`。若绕过 Service 直插数据，会得到 `pass` 记录。
+
+---
+
+## 7. 前端需求 → 后端接口缺口（待补）
+
+> 来源：前端 `my-world/docs/mes/requirements.md`（MES 生产管理需求文档 v1.1）。
+> 该文档描述的是完整生产流程（计划 → 执行 → 报工 → 审核 → 检验 → 入库），
+> 但本模块当前只实现了**三个子模块的 CRUD + 状态迁移**。
+> 下面逐条标注「前端需求有、后端接口没有」的部分，供后续排期；
+> 前端已按缺口做了降级（按钮隐藏 / 功能标注"规划项"），不会出现调不存在的接口。
+
+### 7.1 完全没有对应接口（必须新增）
+
+| # | 前端需求（requirements.md 章节） | 期望接口 | 当前状态 | 影响 |
+|---|---|---|---|---|
+| 1 | **报工流水**（§4.4）：一次报工 = 一条记录（数量/良品/不良品/时间/操作人），工单累计值由记录汇总 | `POST /api/mes/work-orders/{id}/reports`<br>`GET /api/mes/work-orders/{id}/reports` | ❌ 无。只有 `POST /{id}/complete` 一次性提交 `actualQuantity` / `defectQuantity` | 无法展示逐次报工历史，也无法在完工前看到中间进度；员工只能在完工时一次性填数 |
+| 2 | **异常上报**（§4.5）：机器故障 / 物料 / 工艺异常上报，记录永久保留 | `POST /api/mes/work-orders/{id}/exceptions`<br>`GET .../exceptions` | ❌ 无。目前只能用 `POST /{id}/pause` 把状态置 `paused`，没有任何异常原因/类型记录 | 异常信息丢失，无法追溯停机原因，也无法统计异常类型分布 |
+| 3 | **完工审核**（§4.6）：员工提交完工 → 组长审核（通过/返工/延期/报废） | `POST /api/mes/work-orders/{id}/review`<br>（`decision` = `pass` / `rework` / `delay` / `scrap`） | ❌ 无。`complete` 直接把状态置 `completed`，没有"待审核"中间态 | 组长审核环节整个缺失；工单完工即终态，无法返工 |
+| 4 | **返工**（§4.6）：审核不通过 → 返工，可多轮，返工轮次 +1 | `POST /{id}/rework` 或审核接口的 `rework` 分支 + `rework_round` 字段 | ❌ 无。`completed` 是终态，**无法回退到 `in_progress`** | 返工只能新建工单绕过，历史断裂；多轮返工无法统计 |
+| 5 | **报废**（§4.6）：审核/检验判定报废，与"计划取消"语义区分 | `POST /{id}/scrap`（或独立 `scrapped` 状态） | ⚠️ 只能 `PUT /{id}` 提交 `status=cancelled` | 报废与取消共用 `cancelled`，语义混淆；需靠 `remark` + 不良品数区分 |
+| 6 | **入库**（§5.4）：检验合格后入库 | `POST /api/mes/work-orders/{id}/inbound` 或独立入库单模块 | ❌ 无 | 合格后流程断在"记结论"，没有库存动作（前端文档已标本期不做） |
+
+### 7.2 部分支持（需补字段或语义）
+
+| # | 前端需求 | 现有能力 | 差距 |
+|---|---|---|---|
+| 1 | **延期**（§4.6）：审核时改计划完成时间 | `PUT /{id}` 可改 `plannedEndTime` | 接口有，但缺"延期"语义标记（延期次数 / 延后原因），无法统计延期率 |
+| 2 | **我的工单**（§4.1）：员工登录看当天分配给自己、按时间排序 | `GET /` 支持 `assigneeId` + `plannedStartTimeFrom/To` | ✅ 已支持，前端已实现（`MyWorkOrdersView`）。**无需后端改动**，仅确认排序：列表默认排序需保证按 `plannedStartTime` 正序 |
+| 3 | **工单互斥**（§7 边界规则 2）：同一工单同时只允许一个 assignee | `PUT /{id}` 可改 `assigneeId` | 接口有，但没有并发保护：两人同时 `start` 同一工单都会成功；需 `start` 时校验 `assigneeId` 是否等于当前用户（或乐观锁） |
+| 4 | **数据权限**（§2.2）：员工只能操作分配给自己的工单 | 当前 `WorkOrderService` 无归属校验（见 §6.1） | 需在 `start` / `pause` / `resume` / `complete` 校验 `assignee_id = 当前用户 id` |
+
+### 7.3 RBAC 权限点配置缺口（非接口，属数据配置）
+
+前端 `requirements.md` §2.2 的角色矩阵与 `RBAC_ROLE_TEST.md` 实测权限点对比后，
+以下配置需要补齐（`rbac_api_permission` 数据，不是代码）：
+
+| # | 问题 | 现状 | 建议 |
+|---|---|---|---|
+| 1 | **质检员无法登记结论** | 权限点 1 只配了 `GET /api/mes/quality-inspections/**` | 补 `POST /api/mes/quality-inspections/**` 给 `quality`（否则点"登记结论"必 403） |
+| 2 | **普通员工无任何 MES 权限** | `staff` 只配了 OA 考勤/请假 | 若"员工领工单"由 `staff` 承担，需补工单读写权限点；否则明确由 `technician` 承担 |
+| 3 | **生产组长无专用角色** | 计划/工单写权限在 `finance` / `warehouse` | 建 `team_leader` 角色并按需迁权，或在文档明确由现有角色兼任 |
+| 4 | **机器人账号** | 无专用角色 | 规划：调度系统代注册的 `user` 账号绑 `staff`（依赖 #2 先补权限点） |
+
+### 7.4 前端当前降级策略（已实现，便于联调时不误判为 Bug）
+
+| 模块 | 处理 |
+|---|---|
+| 报工流水 | 不展示进度历史；完工时一次填 `actualQuantity` + `defectQuantity` |
+| 异常上报 | 不提供入口；用"暂停"替代（无原因记录） |
+| 完工审核 | 不展示审核步骤；`complete` 后即为终态只读 |
+| 返工 / 报废 | 不提供按钮；只能取消（`cancelled`） |
+| 质检登记结论 | 仅 `admin` / `ceo` 可见按钮（`quality` 因缺 POST 权限点不可见） |
+| 入库 | 不做 |
+
+> 以上标注仅描述现状，不代表最终产品范围；缺口接口落地后，
+> 前端 `requirements.md` §4.4 ~ §4.6、§5.4 的"规划项"说明与 `use-mes-permission.ts`
+> 的 `INSPECTION_WRITER_ROLES` 需同步更新。
