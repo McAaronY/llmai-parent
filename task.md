@@ -1214,3 +1214,24 @@ node-configs CRUD / diagram×2 / node-events）。核对中发现并修复 2 个
 结论：浏览器 `<img src>` 免 token 取图可用；白名单 + 根目录双闸仍生效；未放开任何写权限。
 注意：出图目录为 `/opt/llmai/ai_image_files`（`llm.image.save-dir` 默认值，CWD=/opt/llmai），
 图片必须落在该目录才能被读取；容器重建后该目录内容不保留（未挂卷）。
+
+---
+
+## 收尾（2026-12-01）
+状态：**已结束**（用户确认"收尾"）
+
+本次修复清单：
+1. swagger-ui 在 fat jar 下 404 → `application-dev.yml` 显式声明 webjars 静态资源位置（commit 75d7c15）
+2. `/api/ai/images/**` GET 免鉴权 → SecurityConfig 放行只读，写操作仍鉴权（commit dcd9d75）
+3. 本机 `docker compose` 不可用 → 修复断链，改用 compose 托管容器（文档记录）
+4. 测试版容器启动踩坑（基础镜像 prod entrypoint 劫持 / 缺 env_file / 缺 host.docker.internal / YAML duplicate key）全部闭环
+
+验证结论（全部实测）：
+- swagger-ui 静态资源与 /v3/api-docs 全 200，页面可正常打开
+- 图片免 token 200 image/jpeg；写操作 401；非法名 404；穿越 400
+- 容器 health 200（compose 托管，约 45 秒就绪）
+
+遗留（不影响使用）：
+- 出图目录 /opt/llmai/ai_image_files 未挂卷，容器重建后丢失（需要持久化时加 volume）
+- 前端 NodeConfigResponse.nodeKey 字段后端不返回（前端从未读取，仅类型冗余）
+- 测试版文件（deploy/Dockerfile.test、deploy/docker-compose.test.yml）有意不入库
