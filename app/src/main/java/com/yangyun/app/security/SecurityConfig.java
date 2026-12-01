@@ -112,6 +112,11 @@ public class SecurityConfig {
                         "/api/blog/posts/*",
                         "/api/blog/posts/*/comments")
                     .permitAll()
+                    // AI 生成图片：<img src="/api/ai/images/..."> 由浏览器自动发起，
+                    // 不带 Authorization 头，必须放行 GET 才能在 Markdown 里渲染。
+                    // 文件名白名单 + 根目录双闸仍在后端校验，不放开写权限。
+                    .requestMatchers(HttpMethod.GET, "/api/ai/images/**")
+                    .permitAll()
                     .requestMatchers("/api/admin/**")
                     .hasRole("ADMIN")
                     // Bot 后台管理：仅管理员可操作禁言/配置/排行等

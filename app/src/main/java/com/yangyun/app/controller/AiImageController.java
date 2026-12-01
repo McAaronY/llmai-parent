@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p><b>返回二进制，不套 {@code Result} 三段式</b>：按项目规范 6.6， 文件下载 / 二进制流不走统一响应包装，由 {@code produces} 决定。
  *
- * <p>路径挂在 {@code /api/**} 下，{@code SecurityConfig} 已要求携带 JWT—— 生成的图属于用户内容，不能免鉴权公开。
+ * <p>GET 由浏览器 <code>&lt;img src&gt;</code> 自动发起，不带 Authorization 头， 故在 {@code SecurityConfig} 中放行
+ * GET /api/ai/images/**；文件名白名单 + 根目录双闸仍在后端校验。
  */
 @Slf4j
 @RestController
