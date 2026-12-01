@@ -36,6 +36,14 @@ spring:
           max-wait: 5000ms        # 获取连接最大等待时间
         shutdown-timeout: 2000ms  # 关闭连接超时
 
+  # ===== Swagger/webjars 静态资源位置 =====
+  # fat jar（BOOT-INF/lib 嵌套 jar）下，classpath:/META-INF/resources/ 定位器
+  # 访问不到 swagger-ui 嵌套 jar 内的 webjars；显式声明后可命中。
+  web:
+    resources:
+      static-locations: classpath:/META-INF/resources/webjars/,classpath:/META-INF/resources/
+      add-mappings: true
+
 # ===== 服务中枢配置（dev 默认值，长度满足启动校验即可）=====
   flowable:
     database-schema-update: none
@@ -416,11 +424,11 @@ springdoc:
     path: /v3/api-docs
     enabled: true
   swagger-ui:
+    enabled: true
     path: /swagger-ui.html
     operations-sorter: alpha
     tags-sorter: alpha
     try-it-out-enabled: true
-
 
 ### ===和风天气
 he:
