@@ -44,6 +44,13 @@ services:
       - ../local.env
     environment:
       PORT: "8081"
+      # 容器内 127.0.0.1 指向容器自身，不通宿主机上的 docker 映射端口；
+      # local.env 写的是宿主机地址（127.0.0.1），这里覆盖成 host.docker.internal 供容器使用
+      # （compose environment 优先级高于 env_file，可确定生效）
+      MYSQL_HOST: host.docker.internal
+      REDIS_HOST: host.docker.internal
+      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3307/llmai_flowable_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=false
+      STORAGE_MINIO_ENDPOINT: http://host.docker.internal:9000
     # 覆盖基础镜像的 FG ENTRYPOINT（prod profile / 8000 端口 / -Duser.dir=/tmp 均不适用本地）
     entrypoint:
       [

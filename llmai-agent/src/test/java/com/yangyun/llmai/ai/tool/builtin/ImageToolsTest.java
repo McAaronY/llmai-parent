@@ -8,6 +8,9 @@ import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
+import com.yangyun.llmai.file.storage.FileRecordService;
+import com.yangyun.llmai.file.storage.LocalFileStorage;
+import com.yangyun.llmai.file.storage.StorageProperties;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,6 +26,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 /**
  * 图片生成工具的边界测试（不联网：出图通道换成桩实现）。
@@ -53,15 +57,23 @@ class ImageToolsTest {
   void setUp() {
     props = new ImageToolProperties();
     props.setModel(REAL_MODEL);
-    props.setSaveDir(tempDir.resolve("ai_image_files").toString());
-    props.setUploadDir(tempDir.resolve("ai_chat_files").toString());
+    // 与生产一致：saveDir/uploadDir 是相对目录名（对象键前缀）；存储根 = tempDir
+    props.setSaveDir("ai_image_files");
+    props.setUploadDir("ai_chat_files");
 
     agentProps = new AgentConfigProperties();
     agentProps.setBaseUrl(BASE_URL);
     agentProps.setApiKey("sk-test-key");
 
     gateway = new StubGateway();
-    tools = new ImageTools(props, agentProps, gateway, new HttpToolProperties());
+    // 存储用本地磁盘桩（根 = tempDir，对象键 ai_image_files/x 落 tempDir/ai_image_files/x）；审计记录 mock 掉
+    StorageProperties storageProps = new StorageProperties();
+    storageProps.setRoot(tempDir.toString());
+    com.yangyun.llmai.file.storage.FileStorage storage = new LocalFileStorage(storageProps);
+    FileRecordService fileRecordService = Mockito.mock(FileRecordService.class);
+    tools =
+        new ImageTools(
+            props, agentProps, gateway, new HttpToolProperties(), storage, fileRecordService);
   }
 
   // ==================== 1. 开关与配置 ====================
@@ -167,7 +179,7 @@ class ImageToolsTest {
     assertThat(gateway.apiKeys).containsExactly("sk-test-key");
     assertThat(gateway.urls).containsExactly(BASE_URL + "/images/generations");
 
-    List<Path> saved = Files.list(Path.of(props.getSaveDir())).toList();
+    List<Path> saved = Files.list(tempDir.resolve(props.getSaveDir())).toList();
     assertThat(saved).hasSize(1);
     assertThat(Files.readString(saved.getFirst())).isEqualTo("hello-image");
   }
@@ -184,7 +196,7 @@ class ImageToolsTest {
 
     assertThat(outcome.error()).isFalse();
     assertThat(outcome.text()).contains(".jpg)").doesNotContain(".png)");
-    List<Path> saved = Files.list(Path.of(props.getSaveDir())).toList();
+    List<Path> saved = Files.list(tempDir.resolve(props.getSaveDir())).toList();
     assertThat(saved).hasSize(1);
     assertThat(Files.size(saved.getFirst())).isLessThanOrEqualTo(props.getCompressTargetBytes());
   }
@@ -198,7 +210,7 @@ class ImageToolsTest {
     ToolOutcome outcome = tools.generateImage("海边日落", null, null);
 
     assertThat(outcome.text()).contains("/api/ai/images/img_");
-    assertThat(Files.list(Path.of(props.getSaveDir()))).hasSize(1);
+    assertThat(Files.list(tempDir.resolve(props.getSaveDir()))).hasSize(1);
   }
 
   @Test
@@ -210,7 +222,7 @@ class ImageToolsTest {
     ToolOutcome outcome = tools.generateImage("海边日落", null, null);
 
     assertThat(outcome.text()).contains("https://8.8.8.8/a.png");
-    assertThat(Files.exists(Path.of(props.getSaveDir()))).isFalse();
+    assertThat(Files.exists(tempDir.resolve(props.getSaveDir()))).isFalse();
   }
 
   @Test
@@ -246,7 +258,7 @@ class ImageToolsTest {
     ToolOutcome outcome = tools.generateImage("一只柴犬", null, null);
 
     assertThat(outcome.error()).isTrue();
-    assertThat(Files.exists(Path.of(props.getSaveDir()))).isFalse();
+    assertThat(Files.exists(tempDir.resolve(props.getSaveDir()))).isFalse();
   }
 
   // ==================== 4. 供应商错误分类 ====================
@@ -286,7 +298,7 @@ class ImageToolsTest {
     @Test
     @DisplayName("用上传目录里的图片：转成 data URL 放进参考图字段")
     void uploadedImageBecomesDataUrl() throws Exception {
-      Path uploadDir = Path.of(props.getUploadDir());
+      Path uploadDir = tempDir.resolve(props.getUploadDir());
       Files.createDirectories(uploadDir);
       Files.write(uploadDir.resolve("photo.png"), "raw-image-bytes".getBytes());
 
@@ -308,14 +320,14 @@ class ImageToolsTest {
     @Test
     @DisplayName("参考图可以是上一轮生成的图（生成目录也允许）")
     void generatedImageCanbeReused() throws Exception {
-      Path saveDir = Path.of(props.getSaveDir());
+      Path saveDir = tempDir.resolve(props.getSaveDir());
       Files.createDirectories(saveDir);
       String firstName = tools.newFileName("png");
       Files.write(saveDir.resolve(firstName), "prev".getBytes());
 
       gateway.response(json("{\"data\":[{\"b64_json\":\"" + b64("out") + "\"}]}"));
       ToolOutcome outcome =
-          tools.generateImageFromImage("加一场雪", null, saveDir + "/" + firstName, null);
+          tools.generateImageFromImage("加一场雪", null, props.getSaveDir() + "/" + firstName, null);
 
       assertThat(outcome.error()).isFalse();
       assertThat((List<?>) body().get("image")).hasSize(1);
@@ -335,7 +347,7 @@ class ImageToolsTest {
     @Test
     @DisplayName("非图片扩展名：拒掉并说明支持的格式")
     void nonImageExtensionRejected() throws Exception {
-      Path uploadDir = Path.of(props.getUploadDir());
+      Path uploadDir = tempDir.resolve(props.getUploadDir());
       Files.createDirectories(uploadDir);
       Files.write(uploadDir.resolve("secret.txt"), "top secret".getBytes());
 
@@ -350,7 +362,7 @@ class ImageToolsTest {
     @DisplayName("参考图太大：拒掉，不把几 MB base64 塞进请求")
     void oversizeReferenceRejected() throws Exception {
       props.setMaxReferenceImageBytes(4);
-      Path uploadDir = Path.of(props.getUploadDir());
+      Path uploadDir = tempDir.resolve(props.getUploadDir());
       Files.createDirectories(uploadDir);
       Files.write(uploadDir.resolve("big.png"), "way-too-long".getBytes());
 
@@ -403,7 +415,7 @@ class ImageToolsTest {
     @Test
     @DisplayName("本地参考图：以文件字节走 multipart 到 /images/edits，不走 JSON")
     void localFileSentAsMultipart() throws Exception {
-      Path uploadDir = Path.of(props.getUploadDir());
+      Path uploadDir = tempDir.resolve(props.getUploadDir());
       Files.createDirectories(uploadDir);
       Files.write(uploadDir.resolve("photo.png"), "raw-image".getBytes());
 
@@ -448,7 +460,7 @@ class ImageToolsTest {
     @Test
     @DisplayName("非图片扩展名的本机参考图：拒掉，不发请求")
     void nonImageExtensionRejectedInEditsMode() throws Exception {
-      Path uploadDir = Path.of(props.getUploadDir());
+      Path uploadDir = tempDir.resolve(props.getUploadDir());
       Files.createDirectories(uploadDir);
       Files.write(uploadDir.resolve("doc.txt"), "not an image".getBytes());
 

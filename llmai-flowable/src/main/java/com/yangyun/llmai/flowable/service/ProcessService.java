@@ -25,6 +25,7 @@ import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ActivityInstance;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.task.api.Task;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -45,6 +46,9 @@ import org.springframework.web.multipart.MultipartFile;
  */
 @Slf4j
 @Service
+// 与 FlowableConfig 同一开关：引擎关闭时（默认）不装配本服务，
+// 否则 ProcessEngine 缺失导致整个 ApplicationContext 起不来
+@ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class ProcessService {
 

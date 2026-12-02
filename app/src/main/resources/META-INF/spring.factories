@@ -1,0 +1,10 @@
+# Spring Boot 4：EnvironmentPostProcessor 唯一有效的注册文件是 META-INF/spring.factories。
+# 注意（2026-07 排查结论，勿再改错）：
+#   1. 不要再建 META-INF/spring/org.springframework.boot.env.EnvironmentPostProcessor 这类
+#      "接口全名当文件名"的路径——框架从不读它（那是 AutoConfiguration.imports 的形态，不通用）。
+#      历史教训：DotenvEnvironmentPostProcessor 曾因注册在错误路径而从未被执行过（死代码）。
+#   2. key 用新接口 org.springframework.boot.EnvironmentPostProcessor（Boot 4 官方形态）；
+#      旧包名 org.springframework.boot.env.EnvironmentPostProcessor 虽被兼容加载
+#      （loadDeprecatedPostProcessors + Adapter），但已废弃，新注册一律用新 key。
+org.springframework.boot.EnvironmentPostProcessor=\
+com.yangyun.app.config.DotenvEnvironmentPostProcessor

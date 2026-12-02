@@ -34,6 +34,12 @@
             <artifactId>llmai-annotation</artifactId>
         </dependency>
 
+        <!-- 文件与存储抽象：ImageTools 生成图落 FileStorage（local / minio 可切换） -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-file</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>

@@ -7,16 +7,14 @@ import com.yangyun.llmai.ai.config.HttpToolProperties;
 import com.yangyun.llmai.ai.config.ImageToolProperties;
 import com.yangyun.llmai.ai.tool.ToolOutcome;
 import com.yangyun.llmai.annotation.AgentTool;
+import com.yangyun.llmai.file.storage.FileRecordService;
+import com.yangyun.llmai.file.storage.FileStorage;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -67,20 +65,31 @@ public class ImageTools {
 
   private final HttpToolProperties httpToolProperties;
 
+  /** 生成图/参考图统一走主存储（local / minio 按配置切换），不再直接写磁盘 */
+  private final FileStorage storage;
+
+  /** 上传审计：每次生成图落一条 file_records */
+  private final FileRecordService fileRecordService;
+
   public ImageTools(
       ImageToolProperties props,
       AgentConfigProperties agentProps,
       ImageGateway gateway,
-      HttpToolProperties httpToolProperties) {
+      HttpToolProperties httpToolProperties,
+      FileStorage storage,
+      FileRecordService fileRecordService) {
     this.props = props;
     this.agentProps = agentProps;
     this.gateway = gateway;
     this.httpToolProperties = httpToolProperties;
     this.urlGuard = new HttpUrlGuard(httpToolProperties);
+    this.storage = storage;
+    this.fileRecordService = fileRecordService;
     log.info(
-        "🖼️ 图片生成工具就绪: 开关={} 出图模型={} 目录={} 单张上限={}MB 尺寸={}",
+        "🖼️ 图片生成工具就绪: 开关={} 出图模型={} 存储={}({}) 单张上限={}MB 尺寸={}",
         props.isEnabled(),
         props.getModel().isBlank() ? "(未配置)" : "<内部名>",
+        storage.type(),
         props.getSaveDir(),
         props.getMaxImageBytes() / 1024 / 1024,
         props.getAllowedSizes());
@@ -476,23 +485,37 @@ public class ImageTools {
   }
 
   /**
-   * 落盘：先过单张上限，再压到 {@code llm.image.compress-target-bytes} 以内（压不到就按最大压缩比）。
+   * 落盘：先过单张上限，再压到 {@code llm.image.compress-target-bytes} 以内（压不到就按最大压缩比）。 产物写入主存储（local /
+   * minio）并落一条 file_records 审计记录。
    *
    * @return 最终文件名（压缩后可能从 png 变成 jpg）
    */
-  private String writeImage(byte[] bytes, String preferredExtension) throws IOException {
+  private String writeImage(byte[] bytes, String preferredExtension) {
     if (bytes.length > props.getMaxImageBytes()) {
-      throw new IOException(
+      throw new IllegalStateException(
           "图片 " + bytes.length + " 字节，超过单张上限 " + props.getMaxImageBytes() + " 字节");
     }
-    Path dir = Paths.get(props.getSaveDir()).toAbsolutePath().normalize();
-    Files.createDirectories(dir);
 
     ImageCompressor.Result compressed =
         ImageCompressor.compress(bytes, props.getCompressTargetBytes());
     String extension = compressed.extension() != null ? compressed.extension() : preferredExtension;
     String fileName = newFileName(extension);
-    Files.write(dir.resolve(fileName), compressed.bytes());
+    String key = imageKey(fileName);
+    try {
+      storage.put(key, compressed.bytes(), mimeOf(extension));
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("生成图写入存储失败: " + key, e);
+    }
+    fileRecordService.recordUpload(
+        key,
+        fileName,
+        compressed.bytes().length,
+        mimeOf(extension),
+        storage.type(),
+        FileRecordService.SOURCE_AI_IMAGE,
+        null,
+        null,
+        null);
     if (compressed.bytes().length > props.getCompressTargetBytes()) {
       log.warn(
           "🖼️ 压缩后仍超过目标体积（已按最大压缩比）: {} 原始={}B 压后={}B 目标={}B",
@@ -501,9 +524,29 @@ public class ImageTools {
           compressed.bytes().length,
           props.getCompressTargetBytes());
     } else {
-      log.info("🖼️ 图片落盘: {} 原始={}B 压后={}B", fileName, bytes.length, compressed.bytes().length);
+      log.info(
+          "🖼️ 图片已入存储({}): {} 原始={}B 压后={}B",
+          storage.type(),
+          fileName,
+          bytes.length,
+          compressed.bytes().length);
     }
     return fileName;
+  }
+
+  /** 生成图的对象键：saveDir（当目录前缀）+ 文件名。saveDir 默认 ai_image_files，与前端 /api/ai/images 前缀同口径。 */
+  private String imageKey(String fileName) {
+    String dir =
+        props.getSaveDir() == null || props.getSaveDir().isBlank()
+            ? "ai_image_files"
+            : props.getSaveDir().trim();
+    while (dir.startsWith("/")) {
+      dir = dir.substring(1);
+    }
+    while (dir.endsWith("/")) {
+      dir = dir.substring(0, dir.length() - 1);
+    }
+    return dir + "/" + fileName;
   }
 
   /** 外链图片按配置下载存本地；下载失败返回 null（调用方退回外链） */
@@ -545,23 +588,17 @@ public class ImageTools {
 
   /** 图生图(edits)把参考图统一转成字节：filePath 优先，否则 imageUrl（下载） */
   private RefResult resolveReferenceForEdits(String imageUrl, String filePath) {
-    return filePath != null ? localReferenceForEdits(filePath) : remoteReferenceForEdits(imageUrl);
-  }
-
-  /** 本机参考图：只在两个白名单目录里取，转成字节。 */
-  private RefResult localReferenceForEdits(String filePath) {
-    Path file;
-    try {
-      file = resolveWithinAllowedDirs(filePath);
-    } catch (IllegalArgumentException e) {
-      return new RefResult(
-          ToolOutcome.terminal(
-              "图片路径不合法："
-                  + e.getMessage()
-                  + "。只能使用用户上传或本工具生成的图片，请把 /ai/chat 上传返回里的「本地路径」原样填进 filePath。"),
-          null);
+    if (filePath != null) {
+      String key = resolveReferenceKey(filePath);
+      if (key == null) {
+        return new RefResult(
+            ToolOutcome.terminal(
+                "图片路径不合法：参考图只能取「用户上传的图片」或「本工具刚生成的图片」。" + "请把 /ai/chat 上传返回里的「存储对象键」原样填进 filePath。"),
+            null);
+      }
+      return referenceFromKey(key);
     }
-    return referenceFromFile(file);
+    return remoteReferenceForEdits(imageUrl);
   }
 
   /** 远程参考图：先过 SSRF 检查再下载到内存。 */
@@ -594,9 +631,10 @@ public class ImageTools {
     }
   }
 
-  /** 校验并读取一个本地图片文件（扩展名/大小都按配置钉死） */
-  private RefResult referenceFromFile(Path file) {
-    String ext = rawExtension(file.getFileName().toString());
+  /** 校验并读取参考图（扩展名/大小都按配置钉死）：字节从主存储读，key 由 resolveReferenceKey 解析 */
+  private RefResult referenceFromKey(String key) {
+    String fileName = key.substring(key.lastIndexOf('/') + 1);
+    String ext = rawExtension(fileName);
     if (!IMAGE_EXTENSIONS.contains(ext)) {
       return new RefResult(
           ToolOutcome.terminal(
@@ -607,32 +645,38 @@ public class ImageTools {
                   + "。请把图片链接里的类型确认给用户，不要重复调用。"),
           null);
     }
-    if (!Files.isRegularFile(file)) {
+    byte[] bytes = readReferenceBytes(key);
+    if (bytes == null) {
       return new RefResult(
-          ToolOutcome.error(
-              "找不到图片文件：" + file.getFileName() + "。请确认用户已经上传过图片（或先调 generateImage 生成一张），再调本工具。"),
+          ToolOutcome.error("找不到图片文件：" + fileName + "。请确认用户已经上传过图片（或先调 generateImage 生成一张），再调本工具。"),
           null);
     }
-    try {
-      long size = Files.size(file);
-      if (size > props.getMaxReferenceImageBytes()) {
-        return new RefResult(
-            ToolOutcome.terminal(
-                "参考图太大（"
-                    + size / 1024 / 1024
-                    + "MB，上限 "
-                    + props.getMaxReferenceImageBytes() / 1024 / 1024
-                    + "MB）。"
-                    + "请让用户换一张小一点的图，或直接用文字描述（generateImage）。"),
-            null);
-      }
-      byte[] bytes = Files.readAllBytes(file);
-      log.info("🖼️ 参考图已读取: 文件={} 字节={}", file.getFileName(), size);
-      return new RefResult(null, new Reference(bytes, mimeOf(ext), file.getFileName().toString()));
-    } catch (IOException e) {
-      log.error("🖼️ 读参考图失败: {}", file, e);
+    if (bytes.length > props.getMaxReferenceImageBytes()) {
       return new RefResult(
-          ToolOutcome.error("读取参考图失败（" + safeReason(e) + "）。请让用户重新上传一次图片再试。"), null);
+          ToolOutcome.terminal(
+              "参考图太大（"
+                  + bytes.length / 1024 / 1024
+                  + "MB，上限 "
+                  + props.getMaxReferenceImageBytes() / 1024 / 1024
+                  + "MB）。"
+                  + "请让用户换一张小一点的图，或直接用文字描述（generateImage）。"),
+          null);
+    }
+    log.info("🖼️ 参考图已读取: key={} 存储={} 字节={}", key, storage.type(), bytes.length);
+    return new RefResult(null, new Reference(bytes, mimeOf(ext), fileName));
+  }
+
+  /** 从主存储读参考图字节；读不到返回 null */
+  private byte[] readReferenceBytes(String key) {
+    try {
+      byte[] bytes = storage.get(key);
+      if (bytes == null) {
+        log.warn("🖼️ 参考图在存储中不存在: {}（type={}）", key, storage.type());
+      }
+      return bytes;
+    } catch (RuntimeException e) {
+      log.error("🖼️ 参考图读取失败: {} {}", key, e.toString());
+      return null;
     }
   }
 
@@ -659,22 +703,15 @@ public class ImageTools {
   /**
    * 读本机图片转 data URL：只允许 {@code uploadDir}（上传目录）与 {@code saveDir}（生成目录）之内的文件。
    *
-   * <p>为什么不放开任意路径：这个入参由大模型拼装，放开就等于「模型可以让服务端读任意文件并 传给第三方接口」，用户私密文件、配置文件都会被读走。
+   * <p>为什么不放开任意键：这个入参由大模型拼装，放开就等于「模型可以让服务端读任意对象并 传给第三方接口」，用户私密文件、配置文件都会被读走。
    */
   private ToolOutcome readLocalImageAsDataUrl(String input) {
-    Path file;
-    try {
-      file = resolveWithinAllowedDirs(input);
-    } catch (IllegalArgumentException e) {
+    String key = resolveReferenceKey(input);
+    if (key == null) {
       return ToolOutcome.terminal(
-          "图片路径不合法："
-              + e.getMessage()
-              + "。只能使用用户上传或本工具生成的图片，请把 /ai/chat 上传返回里的「本地路径」原样填进 filePath。");
+          "图片路径不合法：参考图只能取「用户上传的图片」或「本工具刚生成的图片」。" + "请把 /ai/chat 上传返回里的「存储对象键」原样填进 filePath。");
     }
-    if (file == null || !Files.isRegularFile(file)) {
-      return ToolOutcome.error("找不到图片文件：" + input + "。请确认用户已经上传过图片（或先调 generateImage 生成一张），再调本工具。");
-    }
-    String extension = rawExtension(file.getFileName().toString());
+    String extension = rawExtension(key.substring(key.lastIndexOf('/') + 1));
     if (!IMAGE_EXTENSIONS.contains(extension)) {
       return ToolOutcome.terminal(
           "参考图只能是 "
@@ -683,62 +720,68 @@ public class ImageTools {
               + extension
               + "。请把图片链接里的类型确认给用户，不要重复调用。");
     }
-    try {
-      long size = Files.size(file);
-      if (size > props.getMaxReferenceImageBytes()) {
-        return ToolOutcome.terminal(
-            "参考图太大（"
-                + size / 1024 / 1024
-                + "MB，上限 "
-                + props.getMaxReferenceImageBytes() / 1024 / 1024
-                + "MB）。"
-                + "请让用户换一张小一点的图，或直接用文字描述（generateImage）。");
-      }
-      byte[] bytes = Files.readAllBytes(file);
-      String dataUrl =
-          "data:" + mimeOf(extension) + ";base64," + Base64.getEncoder().encodeToString(bytes);
-      log.info("🖼️ 参考图已读取: 文件={} 字节={} dataURL长度={}", file.getFileName(), size, dataUrl.length());
-      return ToolOutcome.ok(dataUrl);
-    } catch (IOException e) {
-      log.error("🖼️ 读参考图失败: {}", file, e);
-      return ToolOutcome.error("读取参考图失败（" + safeReason(e) + "）。请让用户重新上传一次图片再试。");
+    byte[] bytes = readReferenceBytes(key);
+    if (bytes == null) {
+      return ToolOutcome.error("找不到图片文件：" + input + "。请确认用户已经上传过图片（或先调 generateImage 生成一张），再调本工具。");
     }
+    if (bytes.length > props.getMaxReferenceImageBytes()) {
+      return ToolOutcome.terminal(
+          "参考图太大（"
+              + bytes.length / 1024 / 1024
+              + "MB，上限 "
+              + props.getMaxReferenceImageBytes() / 1024 / 1024
+              + "MB）。"
+              + "请让用户换一张小一点的图，或直接用文字描述（generateImage）。");
+    }
+    String dataUrl =
+        "data:" + mimeOf(extension) + ";base64," + Base64.getEncoder().encodeToString(bytes);
+    log.info(
+        "🖼️ 参考图已读取: key={} 存储={} 字节={} dataURL长度={}",
+        key,
+        storage.type(),
+        bytes.length,
+        dataUrl.length());
+    return ToolOutcome.ok(dataUrl);
   }
 
-  /** 限定在两个白名单目录内解析路径，越界抛 IllegalArgumentException（防 ../ 与绝对路径逃逸） */
-  private Path resolveWithinAllowedDirs(String input) {
-    String raw = input.replace('\\', '/');
-    // 相对路径写法（ai_chat_files/x.png）：去掉可能的前导斜杠后跟根目录拼
-    String relative = raw.startsWith("/") ? raw.substring(1) : raw;
-    List<Path> roots = new ArrayList<>(allowedRoots());
-
-    List<Path> candidates = new ArrayList<>();
-    // ① 模型整条抄上传返回里的绝对路径（同一进程同一工作目录，能对根）
-    Path direct = Paths.get(raw).toAbsolutePath().normalize();
-    if (roots.stream().anyMatch(direct::startsWith)) {
-      candidates.add(direct);
+  /**
+   * 把模型填的 filePath 解析成存储对象键：绝对路径（/xxx、C:/xxx）一律拒绝； 带目录前缀的必须是 uploadDir/saveDir 之一（防 {@code ..}
+   * 逃逸）；裸文件名归一到上传目录（与旧版相对路径口径一致）。 非法返回 null（调用方回人话）。
+   */
+  private String resolveReferenceKey(String input) {
+    if (input == null) {
+      return null;
     }
-    // ② 相对目录写法
-    for (Path root : roots) {
-      Path resolved = root.resolve(relative).normalize();
-      if (resolved.startsWith(root)) {
-        candidates.add(resolved);
-      }
+    String raw = input.replace('\\', '/').trim();
+    if (raw.startsWith("/")) {
+      return null;
     }
-    if (candidates.isEmpty()) {
-      // 不把绝对路径拼进报错文案：那会顺着模型的回答漏到用户眼前
-      throw new IllegalArgumentException("参考图只能取「用户上传的图片」或「本工具刚生成的图片」");
+    if (raw.length() >= 2 && Character.isLetter(raw.charAt(0)) && raw.charAt(1) == ':') {
+      return null;
     }
-    // 两种写法都可能合法，哪个文件真实存在就用哪个；都不存在时交给调用方报「找不到文件」
-    return candidates.stream().filter(Files::isRegularFile).findFirst().orElse(candidates.get(0));
+    String uploadPrefix = normalizeDirName(props.getUploadDir()) + "/";
+    String savePrefix = normalizeDirName(props.getSaveDir()) + "/";
+    if (raw.startsWith(uploadPrefix) || raw.startsWith(savePrefix)) {
+      return raw;
+    }
+    int slash = raw.indexOf('/');
+    if (slash > 0) {
+      // 带目录但不是白名单前缀（含 ../ 写法）→ 拒
+      return null;
+    }
+    return uploadPrefix + raw;
   }
 
-  /** 允许读参考图的两个目录（上传目录 + 生成目录，绝对路径） */
-  private Set<Path> allowedRoots() {
-    Set<Path> roots = new LinkedHashSet<>();
-    roots.add(Paths.get(props.getUploadDir()).toAbsolutePath().normalize());
-    roots.add(Paths.get(props.getSaveDir()).toAbsolutePath().normalize());
-    return roots;
+  /** 目录名归一：去首尾斜杠，保证拼前缀时风格一致 */
+  private static String normalizeDirName(String dir) {
+    String clean = dir == null || dir.isBlank() ? "" : dir.trim().replace('\\', '/');
+    while (clean.startsWith("/")) {
+      clean = clean.substring(1);
+    }
+    while (clean.endsWith("/")) {
+      clean = clean.substring(0, clean.length() - 1);
+    }
+    return clean;
   }
 
   // ==================== 小工具 ====================

@@ -87,6 +87,16 @@ public class OpenApiConfig {
         .build();
   }
 
+  /** 对象存储分组：收录 MinIO/本地文件管理接口（上传/下载/列表/删除/连通性检测）。 */
+  @Bean
+  public GroupedOpenApi storageApi() {
+    return GroupedOpenApi.builder()
+        .group("storage")
+        .displayName("对象存储")
+        .pathsToMatch("/api/storage/**")
+        .build();
+  }
+
   /** 制造执行系统分组：收录 oa 接口。 */
   @Bean
   public GroupedOpenApi botApi() {
@@ -109,7 +119,8 @@ public class OpenApiConfig {
             "/api/bot/admin/**",
             "/api/mes/**",
             "/api/oa/**",
-            "/api/bot/**")
+            "/api/bot/**",
+            "/api/storage/**")
         .build();
   }
 }

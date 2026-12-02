@@ -20,6 +20,8 @@ import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.file.PathGuard;
 import com.yangyun.llmai.file.TextDetector;
+import com.yangyun.llmai.file.storage.FileRecordService;
+import com.yangyun.llmai.file.storage.FileStorage;
 import io.swagger.v3.oas.annotations.Parameter;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -65,7 +67,9 @@ class AiRouterControllerMemoryTest {
             mock(FinanceAgentBootstrap.class),
             pathGuard,
             new TextDetector(),
-            chatHistoryService);
+            chatHistoryService,
+            mock(FileStorage.class),
+            mock(FileRecordService.class));
   }
 
   @Test
@@ -93,7 +97,7 @@ class AiRouterControllerMemoryTest {
     assertThat(fileQueryCaptor.getValue())
         .contains("看这个文件")
         .contains("note.txt")
-        .contains("本地路径:")
+        .contains("存储位置:")
         .doesNotContain("用户名字是张三");
     assertThat(filePartsCaptor.getValue())
         .anySatisfy(
@@ -210,7 +214,7 @@ class AiRouterControllerMemoryTest {
   }
 
   @Test
-  @DisplayName("上传文件时：入库的是「用户原话 + 文件名」，不写服务器本地路径")
+  @DisplayName("上传文件时：入库的是「用户原话 + 文件名」，不写服务器存储细节")
   void storedUserTextHasNoServerPath() throws Exception {
     when(chatHistoryService.currentUser()).thenReturn(new ChatUser(7L, "xiaoyang"));
     when(conversationService.ask(any(), any(), any(), isNull())).thenReturn(answer("sess-2"));
@@ -225,7 +229,7 @@ class AiRouterControllerMemoryTest {
     assertThat(turnCaptor.getValue().userContent())
         .contains("分析这个文件")
         .contains("note.txt")
-        .doesNotContain("本地路径");
+        .doesNotContain("存储对象键");
     assertThat(turnCaptor.getValue().attachments()).isEqualTo("note.txt");
   }
 
