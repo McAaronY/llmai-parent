@@ -9,16 +9,24 @@
 - 上传记录：新表 `file_records`（对象 key、来源 ai_chat_upload/ai_image_generate/api_upload、上传人、桶、大小、content_type、状态 active/deleted）
 - 管理 API：`/api/storage/**`（上传/下载/列表/删除/连通性检测），Swagger 独立分组 `storage`，二进制下载不套三段式
 
-**状态**：进行中（2026-07 开始）
+**状态**：进行中（开发+验证完成，剩文档；已提交 e3c1851）
 
 - [x] 需求调研与方案确认（MinIO 容器就绪、依赖选型 minio 8.5.17）
-- [ ] 存储抽象层（llmai-file：接口 + 本地/MinIO 实现 + 配置 + 单测）
-- [ ] 上传记录表（schema.sql + migration + Entity/Mapper）
-- [ ] 管理 API（StorageController + 单测）
-- [ ] 图片/聊天上传链路接入（ImageTools / AiImageController / AiRouterController）
-- [ ] 全量单测 + 构建 + 容器部署 + curl 验证（含 MinIO 连通性、图片读写、上传记录落库）
+- [x] 存储抽象层（llmai-file：接口 + 本地/MinIO 实现 + 配置 + 单测）
+- [x] 上传记录表（schema.sql + migration + Entity/Mapper，活库已建表）
+- [x] 管理 API（StorageController + 单测 11/11）
+- [x] 图片/聊天上传链路接入（ImageTools / AiImageController / AiRouterController）
+- [x] 全量单测 + 构建 + 容器部署 + curl 验证（minio 实测：info/upload/list/download/delete 全通 + file_records 落库）
 - [ ] 文档（设计说明 + docs/frontend 前端需求 + README/AGENTS 索引）
-- [ ] git 提交
+- [x] git 提交（e3c1851）
+
+**验证结论（容器实测）**：
+- 容器启动：`✅ 已加载 .env` + `MinIO 桶就绪` + `Started AppApplication`
+- info → `{type:minio, reachable:true}`；上传 → MinIO 真实落对象 + file_records 审计行；
+  下载回读一致；删除 → 对象消失 + 审计行逻辑删（status=deleted）
+- 顺手修复：Dotenv 注册路径（.env 从未加载 / JWT_SECRET 为空的根因）、
+  findEnvFile 优先 local.env（避免宿主机误读线上 .env）、ProcessService 条件装配、
+  download/delete 改 query 传 key、local.env 宿主机地址 + compose 容器内覆盖
 
 ---
 
