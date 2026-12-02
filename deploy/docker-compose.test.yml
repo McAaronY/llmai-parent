@@ -1,0 +1,68 @@
+# ============================================================
+# 测试版：应用容器 + 复用本机现有 MySQL/Redis（流量最小化，零镜像下载）
+#
+#   前置（项目根目录执行）：
+#     1) mvn -o -DskipTests -pl app -am package
+#     2) docker build -f deploy/Dockerfile.test -t llmai-app:test app/target
+#     3) 确认 local.env 存在（本地连接专用配置，.env 的派生拷贝，已 .gitignore；
+#        不存在则先 cp .env local.env 并改 MYSQL_*/REDIS_*/SPRING_DATASOURCE_URL）
+#     4) 确认中间件在跑：
+#        docker ps  # 需有 mysql8(3307) 与 llmai-test-redis(6387)
+#        缺 redis 时：docker run -d --name llmai-test-redis -p 6387:6379 --restart unless-stopped redis:7.2
+#   启动：
+#     docker compose -f deploy/docker-compose.test.yml up -d
+#   日志：
+#     docker compose -f deploy/docker-compose.test.yml logs -f app
+#   停止（数据卷保留）：
+#     docker compose -f deploy/docker-compose.test.yml down
+#
+# 中间件复用（参考 /Users/yangyunli/docker-compose/mysql/database/docker-compose.yml）：
+#   - MySQL：本机容器 mysql8（mysql:8.0.39，root/admin，宿主机 3307，库 llmai_serverhub 已存在）
+#   - Redis：容器 llmai-test-redis（redis:7.2 无密码，宿主机 6387）
+#
+# 配置来源：项目根 local.env（本地连接专用，线上 .env 不进容器、不修改）。
+# local.env 已内置：本地连接 6 项（host.docker.internal:3307 / root/admin、redis 6387 无密码）
+# + SPRING_DATASOURCE_URL 整体覆盖（useSSL=false，规避 dev 里为远程 TiDB 写死的
+#   useSSL=true&sslMode=VERIFY_IDENTITY，否则本地 MySQL 证书主机名不匹配会连接失败）
+# + 关停容器内不可用的 shotcut MCP（依赖宿主机 /usr/local/bin/uvx）。
+# 容器内连宿主机映射端口走 host.docker.internal（Docker Desktop macOS 内置）。
+# ============================================================
+
+services:
+  app:
+    image: llmai-app:test
+    container_name: llmai-test-app
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    # 本机 Docker 是 colima（不是 Docker Desktop），默认没有 host.docker.internal，
+    # 必须显式映射到宿主机网关，否则连不上宿主机 3307 的 MySQL / 6387 的 Redis。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # 本地连接专用配置；线上 .env 不进容器。env_file 注入 + 只读挂载双通道。
+    env_file:
+      - ../local.env
+    environment:
+      PORT: "8081"
+    # 覆盖基础镜像的 FG ENTRYPOINT（prod profile / 8000 端口 / -Duser.dir=/tmp 均不适用本地）
+    entrypoint:
+      [
+        "java",
+        "-Xms256m",
+        "-Xmx512m",
+        "-XX:MaxMetaspaceSize=256m",
+        "-Dfile.encoding=utf-8",
+        "-Duser.timezone=Asia/Shanghai",
+        "-Dserver.port=8081",
+        "-Dspring.config.import=optional:file:/opt/llmai/.env[.properties]",
+        "-jar",
+        "/opt/llmai/llmai-app.jar",
+      ]
+    command:
+      # 测试版打开工作流引擎：首次启动自动建 Flowable 引擎表 + flowable_node_configs/events
+      - "--spring.profiles.active=dev"
+      - "--llmai.flowable.enabled=true"
+    volumes:
+      # 宿主 local.env 只读挂载到 /opt/llmai/.env：与 -Dspring.config.import 绝对路径、
+      # application.yml 的 file:.env 相对路径（CWD=/opt/llmai）三者指向同一文件
+      - ../local.env:/opt/llmai/.env:ro

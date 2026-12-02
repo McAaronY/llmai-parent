@@ -320,3 +320,29 @@ CREATE TABLE IF NOT EXISTS flowable_node_events (
     INDEX idx_flowable_node_events_instance (process_instance_id, id),
     INDEX idx_flowable_node_events_def_key (process_definition_key, activity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程节点事件记录表';
+
+   CREATE TABLE IF NOT EXISTS mes_work_order_reports (
+       id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+       work_order_id   BIGINT NOT NULL COMMENT '关联工单ID',
+       operator_id     BIGINT NOT NULL COMMENT '操作员用户ID',
+       reported_quantity INT NOT NULL COMMENT '报工数量',
+       qualified_quantity INT NOT NULL DEFAULT 0 COMMENT '良品数量',
+       defect_quantity   INT NOT NULL DEFAULT 0 COMMENT '不良品数量',
+       reported_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '报工时间',
+       remark          LONGTEXT NULL COMMENT '备注',
+       INDEX idx_mes_work_order_reports_wo (work_order_id),
+       INDEX idx_mes_work_order_reports_op (operator_id)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单报工流水表';
+
+   CREATE TABLE IF NOT EXISTS mes_work_order_exceptions (
+       id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+       work_order_id   BIGINT NOT NULL COMMENT '关联工单ID',
+       reporter_id     BIGINT NOT NULL COMMENT '上报人用户ID',
+       exception_type  VARCHAR(50) NOT NULL COMMENT '异常类型：machine/material/process/other',
+       description     LONGTEXT NOT NULL COMMENT '异常描述',
+       occurred_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+       resolved_at     DATETIME NULL COMMENT '解决时间',
+       resolution      LONGTEXT NULL COMMENT '处理结果',
+       status          VARCHAR(20) NOT NULL DEFAULT 'open' COMMENT '状态：open/resolved/closed',
+       INDEX idx_mes_wo_exceptions_wo (work_order_id)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单异常记录表';

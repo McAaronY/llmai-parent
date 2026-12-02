@@ -203,6 +203,12 @@
                 <!-- 未继承 spring-boot-starter-parent，必须显式声明版本（否则 Maven 会取仓库里最新的 4.2.0-M 里程碑版）；
                      同时必须显式绑定 repackage 才会打出可执行 fat jar -->
                 <version>${spring.boot.version}</version>
+                <configuration>
+                    <!-- 每次检查就绪的间隔时间（毫秒） -->
+                    <wait>2000</wait>
+                    <!-- 最大检查次数 -->
+                    <maxAttempts>30</maxAttempts>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>

@@ -1,0 +1,20 @@
+# ============================================================
+# 测试版镜像：以本机已有的 llmai-app:20261118-1131 为基础，仅替换 fat jar。
+#
+#   构建（项目根目录执行，先 mvn -o -DskipTests -pl app -am package）：
+#     docker build -f deploy/Dockerfile.test -t llmai-app:test app/target
+#
+# 说明：
+#   - 构建上下文是 app/target（不是项目根）：.dockerignore 排除了 **/target，
+#     用项目根做上下文时 jar 进不了构建上下文；直接以 jar 所在目录做上下文最简单，
+#     也不影响 deploy/Dockerfile（FG 版，仍用项目根 + 容器内 mvn）。
+#   - 基础镜像本机已有（temurin 21-jre-alpine 基底），零下载；
+#     已备份 /Volumes/ExternalDisk/DockerData/images/common-images.tar，换机先 docker load。
+#   - 启动参数不写在本文件，由 docker-compose.test.yml 的 entrypoint/command 提供（dev profile）。
+# ============================================================
+
+FROM llmai-app:test
+
+COPY llmai-app-1.0-SNAPSHOT.jar /opt/llmai/llmai-app.jar
+
+EXPOSE 8081

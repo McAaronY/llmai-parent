@@ -1,0 +1,30 @@
+# ============================================================
+# Docker 构建上下文过滤（把 169MB 压到约 5MB）
+#
+# 只留构建真正需要的东西：顶层 pom + 各模块 pom + 各模块 src + .env。
+# 注意：绝对不能排除 .env —— FunctionGraph 镜像靠它提供 prod 配置。
+# ============================================================
+
+# 版本库与 IDE 配置
+.git
+.gitignore
+.idea
+.vscode
+.team
+.tasks
+
+# 编译产物（容器内会重新 mvn clean package）
+**/target
+
+# 运行期产物：日志、上传与生成的图片
+logs
+*.log
+ai_image_files
+ai_chat_files
+
+# 文档与说明（构建不需要）
+docs
+*.md
+
+# macOS 垃圾文件
+.DS_Store

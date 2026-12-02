@@ -1,0 +1,132 @@
+# ============================================================
+# FunctionGraph 专用镜像（HTTP 函数 + 容器镜像方式）
+#
+# 用法（在【项目根目录】执行，不是 deploy-gf 目录）：
+#   bash deploy-gf/build-push.sh
+#   或手动：docker build -f deploy-gf/Dockerfile.fg -t llmai-app:fg .
+#
+# 与 deploy/Dockerfile（本地版）的关键差异：
+#   1. 监听 8000（FunctionGraph HTTP 函数只认 8000）
+#   2. 不写 USER   （平台统一以 UID 1003 启动，写了也会被覆盖）
+#   3. 不写 HEALTHCHECK（平台不读 Dockerfile 健康检查）
+#   4. JVM 堆写死 -Xmx（不依赖 MaxRAMPercentage，避免 cgroup 未暴露时按宿主机内存算堆）
+#   5. 日志只走 stdout（/opt 只读，只有 /tmp 可写），用 logback-fg.xml 顶掉 jar 内的双写配置
+#   6. 去掉 tzdata/curl（JRE 自带时区库，-Duser.timezone 即可，镜像更小冷启动更快）
+#
+# 对应函数规格：内存 1024MB / 超时 60s
+#
+# 配置来源：FunctionGraph 容器镜像函数不支持挂载卷，运行时没有 .env 就满足不了 prod profile
+# 里那批无默认值的占位符（JWT_SECRET / MYSQL_* / ROUTER_LLM_* 等），会直接启动失败。
+# 因此项目根的 .env 随镜像一起打包到 /opt/llmai/.env，由 application.yml 里的
+# `optional:file:.env[.properties]` 从工作目录加载。
+# 代价：.env 明文留在镜像层里，凡是有该镜像拉取权限的人都能读出密钥。收紧要改为函数环境变量。
+# ============================================================
+
+# 基础镜像可切源：国内直连 docker.io 极慢，且公共加速器对大镜像经常未命中。
+# 默认官方地址；换源时用 --build-arg 覆盖，不用改本文件：
+#   docker build -f deploy-gf/Dockerfile.fg \
+#     --build-arg MAVEN_IMAGE=docker.xuanyuan.run/library/maven:3.9-eclipse-temurin-21 \
+#     --build-arg JRE_IMAGE=docker.xuanyuan.run/library/eclipse-temurin:21-jre-alpine \
+#     -t llmai-app:fg .
+ARG MAVEN_IMAGE=maven:3.9-eclipse-temurin-21
+ARG JRE_IMAGE=eclipse-temurin:21-jre-alpine
+
+# ---------- 阶段 1：构建 ----------
+FROM ${MAVEN_IMAGE} AS builder
+WORKDIR /build
+
+# 先只拷 pom，利用层缓存把依赖下载单独缓存一层：改 .java 不会重下依赖
+# 父 pom 必须落在 /build（与子模块同级），否则子模块 <relativePath>../pom.xml</relativePath> 解析不到
+# 模块清单必须与根 pom.xml 的 <modules> 完全一致，漏一个 -pl app -am 就会失败
+COPY pom.xml ./
+COPY llmai-annotation/pom.xml llmai-annotation/
+COPY llmai-common/pom.xml     llmai-common/
+COPY llmai-auth/pom.xml       llmai-auth/
+COPY llmai-bot/pom.xml        llmai-bot/
+COPY llmai-git/pom.xml        llmai-git/
+COPY llmai-file/pom.xml       llmai-file/
+COPY llmai-agent/pom.xml      llmai-agent/
+COPY llmai-oa/pom.xml         llmai-oa/
+COPY llmai-mes/pom.xml        llmai-mes/
+COPY llmai-flowable/pom.xml   llmai-flowable/
+COPY llmai-rbac/pom.xml       llmai-rbac/
+COPY app/pom.xml              app/
+# --mount=type=cache：把 ~/.m2 放持久缓存层，重复构建不再重下几百 MB 依赖（需 BuildKit，Docker Desktop 默认已开）
+RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline -DskipTests || true
+
+# 再拷源码（.dockerignore 已在仓库根排除 .git/ target/ logs/ 等，只留 pom 与 src）
+COPY . .
+
+RUN --mount=type=cache,target=/root/.m2 mvn -B clean package -DskipTests -pl app -am
+
+# 校验是真 fat jar（防 spring-boot-maven-plugin 未绑 repackage 时只出 81KB 普通 jar）
+# 用 JDK 自带的 jar 解包，不依赖 unzip（maven 镜像里并不保证装了 unzip）
+RUN JAR=$(ls /build/app/target/llmai-app-*.jar | head -1) \
+ && mkdir -p /tmp/manifest && cd /tmp/manifest \
+ && jar xf "$JAR" META-INF/MANIFEST.MF \
+ && grep -q "Start-Class: com.yangyun.app.AppApplication" META-INF/MANIFEST.MF \
+ && echo "✅ fat jar 校验通过: $JAR"
+
+# ---------- 阶段 2：运行 ----------
+FROM ${JRE_IMAGE}
+
+WORKDIR /opt/llmai
+COPY --from=builder /build/app/target/llmai-app-*.jar ./llmai-app.jar
+
+# 配置随镜像走（工作目录即 /opt/llmai，application.yml 用相对路径 .env 就能加载）。
+# 必须保持 644：平台以 UID 1003 启动，改成 600 会读不到而启动失败
+COPY .env ./.env
+
+# FunctionGraph 中只有 /tmp 可写；业务必须落盘的（生成图、上传的图、.team 消息箱）一律指向 /tmp
+RUN mkdir -p /tmp/ai_image_files /tmp/ai_chat_files
+
+# jar 内 logback-spring.xml 会双写 ./logs/app.log，而 /opt 只读 → FILE appender 初始化失败并刷错误日志。
+# 这里另放一份只输出 console 的配置，启动时用 -Dlogging.config 覆盖（不改源码里的默认配置）
+RUN printf '%s\n' \
+    '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<configuration>' \
+    '    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">' \
+    '        <encoder>' \
+    '            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>' \
+    '            <charset>UTF-8</charset>' \
+    '        </encoder>' \
+    '    </appender>' \
+    '    <root level="INFO">' \
+    '        <appender-ref ref="CONSOLE"/>' \
+    '    </root>' \
+    '</configuration>' > /opt/llmai/logback-fg.xml
+
+# HTTP 函数固定端口，不要改
+EXPOSE 8000
+
+# 生产 profile 已打进 jar；端口用 -Dserver.port 覆盖，确保不依赖配置文件
+# -Duser.dir=/tmp 必保留：平台以非 root（UID 1003）运行且 /opt 只读，而项目里有多处按
+# 工作目录写盘（.team/inbox 消息箱、上传目录等），指向 /opt 会让 Bean 初始化直接 AccessDenied。
+# 工作目录定到 /tmp 后，所有相对路径写入都落到可写区。
+#
+# -Dspring.config.import 用绝对路径读 /opt 下的 .env：不能依赖工作目录（平台 CWD 不一定是 WORKDIR，
+# 且 /tmp 可能被平台挂成 tmpfs，放 /tmp 的 .env 会被盖掉）。
+# 注：AppApplication 自带的 .env 加载器只查 ./ 和 ../，在容器里会打一条“未找到 .env”的 warning，
+# 属于噪音，配置由上面的 spring.config.import 提供。
+#
+# 内存参数按 1024MB 函数规格预算（目标总占用 ≤ 800MB，留余量给平台开销）：
+#   堆 448 + Metaspace 160 + CodeCache 48 + Direct 64 + 线程栈 ≈ 800MB。
+ENTRYPOINT ["java", \
+  "-Xms192m", "-Xmx448m", \
+  "-XX:MetaspaceSize=96m", "-XX:MaxMetaspaceSize=160m", \
+  "-XX:ReservedCodeCacheSize=48m", \
+  "-XX:MaxDirectMemorySize=64m", \
+  "-XX:+UseSerialGC", \
+  "-XX:+ExitOnOutOfMemoryError", \
+  "-Xss512k", \
+  "-Dfile.encoding=utf-8", \
+  "-Duser.timezone=Asia/Shanghai", \
+  "-Djava.security.egd=file:/dev/./urandom", \
+  "-Dserver.port=8000", \
+  "-Duser.dir=/tmp", \
+  "-Dspring.config.import=optional:file:/opt/llmai/.env[.properties]", \
+  "-Dlogging.config=/opt/llmai/logback-fg.xml", \
+  "-Dllm.image.save-dir=/tmp/ai_image_files", \
+  "-Dllm.image.upload-dir=/tmp/ai_chat_files", \
+  "-jar", "/opt/llmai/llmai-app.jar", \
+  "--spring.profiles.active=prod"]
