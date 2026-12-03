@@ -3,6 +3,7 @@ package com.yangyun.llmai.user.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yangyun.llmai.common.crypto.AesCipher;
+import com.yangyun.llmai.common.db.AccountStatus;
 import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.entity.UserProfileEntity;
@@ -42,13 +43,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserAdminService {
 
   /** 账号状态：启用。 */
-  public static final String STATUS_ENABLED = "enabled";
+  public static final String STATUS_ENABLED = AccountStatus.ENABLED;
 
   /** 账号状态：禁用。 */
-  public static final String STATUS_DISABLED = "disabled";
+  public static final String STATUS_DISABLED = AccountStatus.DISABLED;
 
   /** 账号状态：已删除（逻辑删除标记，与 user_profiles.deleted=1 同步）。 */
-  public static final String STATUS_DELETED = "deleted";
+  public static final String STATUS_DELETED = AccountStatus.DELETED;
 
   /** 内置超管角色。 */
   public static final String ROLE_ADMIN = "admin";
@@ -309,6 +310,100 @@ public class UserAdminService {
   public UserDtos.UserResponse getUserDetail(Long id) {
     UserEntity user = getUserOrThrow(id);
     return toResponse(user, getProfileByUserId(id));
+  }
+
+  /**
+   * 现登录用户查看自己的信息（自助，无需 ADMIN）。
+   *
+   * <p>与后台详情同一套输出：身份证/银行卡仍为脱敏值，工资/职位等本人可见。
+   *
+   * @param userId 当前登录用户 ID（由 Controller 从 SecurityContext 取，不可信前端）
+   * @throws BusinessException 404 用户不存在或已删除
+   */
+  public UserDtos.UserResponse getMyProfile(Long userId) {
+    return getUserDetail(userId);
+  }
+
+  /**
+   * 现登录用户修改自己的信息（自助，无需 ADMIN）。
+   *
+   * <p>只接受本人可维护的字段（联系方式、证件、简历、扩展字段）；角色、状态、工资、 职位、招聘来源、入职日期一律不可自改，故不入参类型。
+   *
+   * <p>只更新传入的字段，未传保持原值。
+   *
+   * @param userId 当前登录用户 ID（由 Controller 从 SecurityContext 取，不可信前端）
+   * @throws BusinessException 404 用户不存在或已删除
+   */
+  @Transactional
+  public void updateMyProfile(Long userId, UserDtos.UpdateSelfRequest req) {
+    UserEntity user = getUserOrThrow(userId);
+
+    UserProfileEntity profile = getProfileByUserId(userId);
+    boolean profileChanged = false;
+    if (profile == null) {
+      // 历史账号没有档案行，首次自助编辑时补建
+      profile = new UserProfileEntity();
+      profile.setUserId(userId);
+      profile.setCreatedAt(new Date());
+      profile.setDeleted(NOT_DELETED);
+      profileChanged = true;
+    }
+    if (req.getRealName() != null) {
+      profile.setRealName(req.getRealName());
+      profileChanged = true;
+    }
+    if (req.getPhone() != null) {
+      profile.setPhone(req.getPhone());
+      profileChanged = true;
+    }
+    if (req.getEmail() != null) {
+      profile.setEmail(req.getEmail());
+      profileChanged = true;
+    }
+    if (req.getIdCard() != null) {
+      profile.setIdCard(encryptOrNull(req.getIdCard()));
+      profileChanged = true;
+    }
+    if (req.getBankCard() != null) {
+      profile.setBankCard(encryptOrNull(req.getBankCard()));
+      profileChanged = true;
+    }
+    if (req.getBankName() != null) {
+      profile.setBankName(req.getBankName());
+      profileChanged = true;
+    }
+    if (req.getResumeMarkdown() != null) {
+      profile.setResumeMarkdown(req.getResumeMarkdown());
+      profileChanged = true;
+    }
+    if (req.getResumeFileKey() != null) {
+      profile.setResumeFileKey(req.getResumeFileKey());
+      profileChanged = true;
+    }
+    if (req.getExt1() != null) {
+      profile.setExt1(req.getExt1());
+      profileChanged = true;
+    }
+    if (req.getExt2() != null) {
+      profile.setExt2(req.getExt2());
+      profileChanged = true;
+    }
+    if (req.getExt3() != null) {
+      profile.setExt3(req.getExt3());
+      profileChanged = true;
+    }
+
+    if (!profileChanged) {
+      log.info("[用户自助] 无字段变更，忽略: userId={}, username={}", userId, user.getUsername());
+      return;
+    }
+    profile.setUpdatedAt(new Date());
+    if (profile.getId() == null) {
+      userProfileMapper.insert(profile);
+    } else {
+      userProfileMapper.updateById(profile);
+    }
+    log.info("[用户自助] 更新本人信息: userId={}, username={}", userId, user.getUsername());
   }
 
   /**

@@ -27,8 +27,10 @@ COPY llmai-git/pom.xml        llmai-git/
 COPY llmai-file/pom.xml       llmai-file/
 COPY llmai-agent/pom.xml      llmai-agent/
 COPY llmai-oa/pom.xml         llmai-oa/
+COPY llmai-user/pom.xml       llmai-user/
 COPY llmai-mes/pom.xml        llmai-mes/
 COPY llmai-flowable/pom.xml   llmai-flowable/
+COPY llmai-rbac/pom.xml       llmai-rbac/
 COPY app/pom.xml              app/
 RUN mvn -B -q dependency:go-offline -DskipTests || true
 

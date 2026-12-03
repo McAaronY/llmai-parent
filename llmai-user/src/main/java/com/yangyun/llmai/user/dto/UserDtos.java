@@ -155,6 +155,50 @@ public class UserDtos {
     private String ext3;
   }
 
+  /**
+   * 用户修改自己信息的请求（自助接口，登录即可调用）。
+   *
+   * <p><b>字段权限</b>：仅开放联系方式与简历等本人可维护的内容。
+   *
+   * <p><b>刻意不开放</b>的字段：{@code role}、{@code status}（篡改即可提权/解禁）、 {@code salary}、{@code
+   * position}、{@code recruitSource}、{@code entryDate} （属人事管理信息，只能由管理员在后台维护）。
+   */
+  @Data
+  public static class UpdateSelfRequest {
+    @Size(max = 50, message = "真实姓名长度不能超过 50")
+    private String realName;
+
+    @Pattern(regexp = PHONE_PATTERN, message = "手机号格式不正确")
+    private String phone;
+
+    @Email(message = "邮箱格式不正确")
+    @Size(max = 100, message = "邮箱长度不能超过 100")
+    private String email;
+
+    @Pattern(regexp = ID_CARD_PATTERN, message = "身份证号格式不正确，需为 18 位")
+    private String idCard;
+
+    @Pattern(regexp = BANK_CARD_PATTERN, message = "银行卡号格式不正确，需为 16~19 位数字")
+    private String bankCard;
+
+    @Size(max = 100, message = "开户行长度不能超过 100")
+    private String bankName;
+
+    private String resumeMarkdown;
+
+    @Size(max = 500, message = "简历文件对象键长度不能超过 500")
+    private String resumeFileKey;
+
+    @Size(max = 500, message = "扩展字段1 长度不能超过 500")
+    private String ext1;
+
+    @Size(max = 500, message = "扩展字段2 长度不能超过 500")
+    private String ext2;
+
+    @Size(max = 500, message = "扩展字段3 长度不能超过 500")
+    private String ext3;
+  }
+
   /** 启用 / 禁用请求。 */
   @Data
   public static class UpdateStatusRequest {

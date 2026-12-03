@@ -1,5 +1,6 @@
 package com.yangyun.app.module.auth;
 
+import com.yangyun.llmai.common.db.AccountStatus;
 import com.yangyun.llmai.common.event.PasswordChangedEvent;
 import com.yangyun.llmai.common.event.UserStatusChangedEvent;
 import com.yangyun.llmai.common.security.JwtService;
@@ -146,7 +147,7 @@ public class LoginSessionStore {
   /** 账号被禁用 / 删除后清除该用户全部会话，令其立即下线（启用不产生会话，无需处理）。 */
   @EventListener
   public void onUserStatusChanged(UserStatusChangedEvent event) {
-    if (event == null || "enabled".equals(event.status())) {
+    if (event == null || AccountStatus.ENABLED.equals(event.status())) {
       return;
     }
     log.info(

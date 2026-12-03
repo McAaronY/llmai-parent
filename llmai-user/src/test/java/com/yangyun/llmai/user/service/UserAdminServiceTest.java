@@ -343,6 +343,95 @@ class UserAdminServiceTest {
     assertThat(result.getTotal()).isEqualTo(1);
   }
 
+  // ==================== 自助接口 ====================
+
+  @Test
+  @DisplayName("自助查看：返回本人信息，身份证脱敏")
+  void getMyProfileReturnsOwnData() {
+    when(userMapper.selectById(1L)).thenReturn(user(1L, "alice", "enabled"));
+    UserProfileEntity p = profile(5L, 1L);
+    p.setIdCard("ENC_ID");
+    p.setPhone("13800138000");
+    when(userProfileMapper.selectOne(any())).thenReturn(p);
+    when(aesCipher.decrypt("ENC_ID")).thenReturn("110101199001011234");
+
+    UserDtos.UserResponse resp = service.getMyProfile(1L);
+
+    assertThat(resp.getUsername()).isEqualTo("alice");
+    assertThat(resp.getPhone()).isEqualTo("13800138000");
+    assertThat(resp.getIdCard()).isEqualTo("1101**********1234");
+  }
+
+  @Test
+  @DisplayName("自助修改：只写联系方式与简历，不触碰工资/职位/招聘来源")
+  void updateMyProfileTouchesOnlySelfEditableFields() {
+    when(userMapper.selectById(1L)).thenReturn(user(1L, "alice", "enabled"));
+    UserProfileEntity existing = profile(5L, 1L);
+    existing.setSalary(new BigDecimal("20000.00"));
+    existing.setPosition("工程师");
+    existing.setRecruitSource("social");
+    when(userProfileMapper.selectOne(any())).thenReturn(existing);
+
+    UserDtos.UpdateSelfRequest req = new UserDtos.UpdateSelfRequest();
+    req.setPhone("13900139000");
+    req.setEmail("alice@example.com");
+    req.setResumeMarkdown("# 我的简历");
+
+    service.updateMyProfile(1L, req);
+
+    ArgumentCaptor<UserProfileEntity> captor = ArgumentCaptor.forClass(UserProfileEntity.class);
+    verify(userProfileMapper).updateById(captor.capture());
+    UserProfileEntity saved = captor.getValue();
+    assertThat(saved.getPhone()).isEqualTo("13900139000");
+    assertThat(saved.getEmail()).isEqualTo("alice@example.com");
+    assertThat(saved.getResumeMarkdown()).isEqualTo("# 我的简历");
+    // 人事字段保持原值，本人无法自改
+    assertThat(saved.getSalary()).isEqualByComparingTo("20000.00");
+    assertThat(saved.getPosition()).isEqualTo("工程师");
+    assertThat(saved.getRecruitSource()).isEqualTo("social");
+  }
+
+  @Test
+  @DisplayName("自助修改：历史账号无档案行时补建")
+  void updateMyProfileCreatesProfileWhenAbsent() {
+    when(userMapper.selectById(2L)).thenReturn(user(2L, "legacy", "enabled"));
+    when(userProfileMapper.selectOne(any())).thenReturn(null);
+
+    UserDtos.UpdateSelfRequest req = new UserDtos.UpdateSelfRequest();
+    req.setEmail("legacy@example.com");
+
+    service.updateMyProfile(2L, req);
+
+    ArgumentCaptor<UserProfileEntity> captor = ArgumentCaptor.forClass(UserProfileEntity.class);
+    verify(userProfileMapper).insert(captor.capture());
+    assertThat(captor.getValue().getUserId()).isEqualTo(2L);
+    assertThat(captor.getValue().getEmail()).isEqualTo("legacy@example.com");
+    assertThat(captor.getValue().getDeleted()).isZero();
+  }
+
+  @Test
+  @DisplayName("自助修改：无任何字段变更时不写库")
+  void updateMyProfileNoopWhenNothingProvided() {
+    when(userMapper.selectById(1L)).thenReturn(user(1L, "alice", "enabled"));
+    when(userProfileMapper.selectOne(any())).thenReturn(profile(5L, 1L));
+
+    service.updateMyProfile(1L, new UserDtos.UpdateSelfRequest());
+
+    verify(userProfileMapper, never()).updateById(any(UserProfileEntity.class));
+    verify(userProfileMapper, never()).insert(any(UserProfileEntity.class));
+  }
+
+  @Test
+  @DisplayName("自助修改：用户不存在时 404")
+  void updateMyProfileMissingUserThrowsNotFound() {
+    when(userMapper.selectById(99L)).thenReturn(null);
+
+    assertThatThrownBy(() -> service.updateMyProfile(99L, new UserDtos.UpdateSelfRequest()))
+        .isInstanceOf(BusinessException.class)
+        .extracting("code")
+        .isEqualTo(404);
+  }
+
   /** TableInfo 初始化辅助（容器外运行 LambdaQueryWrapper 需要）。 */
   private static final class TableInfoAssistant {
     private TableInfoAssistant() {}

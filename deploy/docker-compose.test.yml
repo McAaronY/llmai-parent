@@ -39,18 +39,27 @@ services:
     # 必须显式映射到宿主机网关，否则连不上宿主机 3307 的 MySQL / 6387 的 Redis。
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # 本地连接专用配置；线上 .env 不进容器。env_file 注入 + 只读挂载双通道。
+    # 本地连接专用配置：local.env 是本地唯一配置来源。
+    #
+    # 【为什么必须挂进 /opt/llmai/.env】
+    #   - 基础镜像里自带一份 /opt/llmai/.env（线上 TiDB 连接），application.yml 的
+    #     spring.config.import: optional:file:.env 会在启动时加载它；
+    #   - 实测这份 ConfigData 的优先级高于下面 environment 注入的环境变量，
+    #     不挂载会被它盖成线上库（报 Access denied for user 'xxx.root'）
+    #     甚至误连生产库。所以必须用 local.env 覆盖掉。
+    #
+    # 【为什么容器内地址要用 command 里的命令行参数覆盖】
+    #   - local.env 里的 MYSQL_HOST/REDIS_HOST 是宿主机用的 127.0.0.1，
+    #     在容器里指向容器自身，连不上宿主机中间件；
+    #   - 而 ConfigData 优先级高于 environment，environment 覆盖无效，
+    #     所以用优先级最高的命令行参数（--spring.*）指定 host.docker.internal。
     env_file:
       - ../local.env
     environment:
       PORT: "8081"
-      # 容器内 127.0.0.1 指向容器自身，不通宿主机上的 docker 映射端口；
-      # local.env 写的是宿主机地址（127.0.0.1），这里覆盖成 host.docker.internal 供容器使用
-      # （compose environment 优先级高于 env_file，可确定生效）
-      MYSQL_HOST: host.docker.internal
-      REDIS_HOST: host.docker.internal
-      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3307/llmai_flowable_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=false
-      STORAGE_MINIO_ENDPOINT: http://host.docker.internal:9000
+    volumes:
+      # local.env 只读挂载到 /opt/llmai/.env，顶掉镜像内那份线上配置（CWD=/opt/llmai）
+      - ../local.env:/opt/llmai/.env:ro
     # 覆盖基础镜像的 FG ENTRYPOINT（prod profile / 8000 端口 / -Duser.dir=/tmp 均不适用本地）
     entrypoint:
       [
@@ -61,7 +70,6 @@ services:
         "-Dfile.encoding=utf-8",
         "-Duser.timezone=Asia/Shanghai",
         "-Dserver.port=8081",
-        "-Dspring.config.import=optional:file:/opt/llmai/.env[.properties]",
         "-jar",
         "/opt/llmai/llmai-app.jar",
       ]
@@ -69,7 +77,8 @@ services:
       # 测试版打开工作流引擎：首次启动自动建 Flowable 引擎表 + flowable_node_configs/events
       - "--spring.profiles.active=dev"
       - "--llmai.flowable.enabled=true"
-    volumes:
-      # 宿主 local.env 只读挂载到 /opt/llmai/.env：与 -Dspring.config.import 绝对路径、
-      # application.yml 的 file:.env 相对路径（CWD=/opt/llmai）三者指向同一文件
-      - ../local.env:/opt/llmai/.env:ro
+      # 容器内访问宿主机中间件：命令行参数优先级最高，可覆盖 local.env 里的 127.0.0.1
+      - "--spring.datasource.url=jdbc:mysql://host.docker.internal:3307/llmai_flowable_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=false"
+      - "--spring.data.redis.host=host.docker.internal"
+      - "--spring.data.redis.port=6387"
+      - "--storage.minio.endpoint=http://host.docker.internal:9000"

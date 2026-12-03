@@ -1,6 +1,7 @@
 package com.yangyun.llmai.auth;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.yangyun.llmai.common.db.AccountStatus;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
 import com.yangyun.llmai.common.event.PasswordChangedEvent;
@@ -37,10 +38,10 @@ public class UserService {
       throw new BusinessException(400, "Invalid username or password");
     }
     // 账号被禁用或已删除时拒绝登录（status 由用户管理接口维护，历史数据为 null 时视为启用）
-    if ("disabled".equals(user.getStatus())) {
+    if (AccountStatus.DISABLED.equals(user.getStatus())) {
       throw new BusinessException(403, "账号已被禁用，请联系管理员");
     }
-    if ("deleted".equals(user.getStatus())) {
+    if (AccountStatus.DELETED.equals(user.getStatus())) {
       throw new BusinessException(400, "Invalid username or password");
     }
     if (user.getRole() == null || user.getRole().isBlank()) {

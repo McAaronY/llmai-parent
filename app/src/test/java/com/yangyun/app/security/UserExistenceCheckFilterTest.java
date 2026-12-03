@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.app.module.auth.LoginSession;
 import com.yangyun.app.module.auth.LoginSessionStore;
 import com.yangyun.app.module.auth.LoginSessionStoreUnavailableException;
+import com.yangyun.llmai.common.db.AccountStatus;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
 import com.yangyun.llmai.common.security.JwtService;
@@ -154,8 +155,8 @@ class UserExistenceCheckFilterTest {
   void redisDown_fallsBackToDatabase() throws Exception {
     when(loginSessionStore.find(TOKEN))
         .thenThrow(new LoginSessionStoreUnavailableException("down", new RuntimeException("down")));
-    when(userMapper.selectCount(any())).thenReturn(1L);
     UserEntity dbUser = new UserEntity();
+    dbUser.setStatus(AccountStatus.ENABLED);
     dbUser.setPasswordVersion(PASSWORD_VERSION);
     when(userMapper.selectOne(any())).thenReturn(dbUser);
     authenticate(JwtService.ISSUER, PASSWORD_VERSION);
@@ -171,7 +172,7 @@ class UserExistenceCheckFilterTest {
   void redisDown_userRemoved_rejected() throws Exception {
     when(loginSessionStore.find(TOKEN))
         .thenThrow(new LoginSessionStoreUnavailableException("down", new RuntimeException("down")));
-    when(userMapper.selectCount(any())).thenReturn(0L);
+    when(userMapper.selectOne(any())).thenReturn(null);
     authenticate(JwtService.ISSUER, PASSWORD_VERSION);
 
     doFilter();
@@ -182,12 +183,47 @@ class UserExistenceCheckFilterTest {
   }
 
   @Test
+  @DisplayName("Redis 不可用且账号已被禁用：401（禁用必须立即生效，不能只靠 Redis 清理会话）")
+  void redisDown_userDisabled_rejected() throws Exception {
+    when(loginSessionStore.find(TOKEN))
+        .thenThrow(new LoginSessionStoreUnavailableException("down", new RuntimeException("down")));
+    UserEntity dbUser = new UserEntity();
+    dbUser.setStatus(AccountStatus.DISABLED);
+    dbUser.setPasswordVersion(PASSWORD_VERSION);
+    when(userMapper.selectOne(any())).thenReturn(dbUser);
+    authenticate(JwtService.ISSUER, PASSWORD_VERSION);
+
+    doFilter();
+
+    assertThat(response.getStatus()).isEqualTo(401);
+    assertThat(response.getContentAsString()).contains("Account disabled");
+    assertThat(chain.getRequest()).isNull();
+  }
+
+  @Test
+  @DisplayName("Redis 不可用且账号已逻辑删除：401")
+  void redisDown_userDeletedStatus_rejected() throws Exception {
+    when(loginSessionStore.find(TOKEN))
+        .thenThrow(new LoginSessionStoreUnavailableException("down", new RuntimeException("down")));
+    UserEntity dbUser = new UserEntity();
+    dbUser.setStatus(AccountStatus.DELETED);
+    dbUser.setPasswordVersion(PASSWORD_VERSION);
+    when(userMapper.selectOne(any())).thenReturn(dbUser);
+    authenticate(JwtService.ISSUER, PASSWORD_VERSION);
+
+    doFilter();
+
+    assertThat(response.getStatus()).isEqualTo(401);
+    assertThat(response.getContentAsString()).contains("Account disabled");
+  }
+
+  @Test
   @DisplayName("Redis 不可用且数据库版本已变更：401 Password changed")
   void redisDown_passwordChanged_rejected() throws Exception {
     when(loginSessionStore.find(TOKEN))
         .thenThrow(new LoginSessionStoreUnavailableException("down", new RuntimeException("down")));
-    when(userMapper.selectCount(any())).thenReturn(1L);
     UserEntity dbUser = new UserEntity();
+    dbUser.setStatus(AccountStatus.ENABLED);
     dbUser.setPasswordVersion(PASSWORD_VERSION + 1);
     when(userMapper.selectOne(any())).thenReturn(dbUser);
     authenticate(JwtService.ISSUER, PASSWORD_VERSION);

@@ -6,6 +6,7 @@ import com.yangyun.app.module.auth.LoginSession;
 import com.yangyun.app.module.auth.LoginSessionStore;
 import com.yangyun.app.module.auth.LoginSessionStoreUnavailableException;
 import com.yangyun.llmai.common.config.AppProperties;
+import com.yangyun.llmai.common.db.AccountStatus;
 import com.yangyun.llmai.common.db.entity.UserEntity;
 import com.yangyun.llmai.common.db.mapper.UserMapper;
 import com.yangyun.llmai.common.security.JwtService;
@@ -290,33 +291,27 @@ public class SecurityConfig {
     private boolean passesDatabaseCheck(
         HttpServletResponse response, String username, int tokenPasswordVersion)
         throws IOException {
-      if (countByUsername(username) <= 0) {
+      UserEntity user =
+          userMapper.selectOne(
+              new LambdaQueryWrapper<UserEntity>()
+                  .select(UserEntity::getStatus, UserEntity::getPasswordVersion)
+                  .eq(UserEntity::getUsername, username));
+      if (user == null) {
         writeUnauthorized(response, "User does not exist");
         return false;
       }
-      if (currentPasswordVersion(username) != tokenPasswordVersion) {
+      // 账号被禁用/删除后必须立即失效：Redis 正常时靠清理会话下线，
+      // Redis 不可用时只能靠这里兜底，否则被禁用用户的旧 token 仍能继续访问。
+      if (AccountStatus.isBlocked(user.getStatus())) {
+        writeUnauthorized(response, "Account disabled, please contact administrator");
+        return false;
+      }
+      int currentVersion = user.getPasswordVersion() == null ? 0 : user.getPasswordVersion();
+      if (currentVersion != tokenPasswordVersion) {
         writeUnauthorized(response, "Password changed, please login again");
         return false;
       }
       return true;
-    }
-
-    private long countByUsername(String username) {
-      return userMapper.selectCount(
-          new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getUsername, username));
-    }
-
-    /** 取该用户当前 DB 里的 passwordVersion（null 当 0）。 */
-    private int currentPasswordVersion(String username) {
-      UserEntity u =
-          userMapper.selectOne(
-              new LambdaQueryWrapper<UserEntity>()
-                  .select(UserEntity::getPasswordVersion)
-                  .eq(UserEntity::getUsername, username));
-      if (u == null || u.getPasswordVersion() == null) {
-        return 0;
-      }
-      return u.getPasswordVersion();
     }
 
     private void writeUnauthorized(HttpServletResponse resp, String message) throws IOException {

@@ -14,17 +14,27 @@
 - [x] `users.status` 列（登录/鉴权热路径判定禁用，避免 join）
 - [x] `UserAdminService`：增删查改 + 列表 + 启用禁用 + 重置密码；身份证/银行卡 AES 加密+脱敏
 - [x] `UserAdminController`（`/api/admin/users/**`，Swagger 分组「用户管理」）
+- [x] 用户自助接口 `UserSelfController`（`GET/PUT /api/users/me`，登录即可，无需 ADMIN）
 - [x] 登录拦截禁用/已删除账号；`UserStatusChangedEvent` → LoginSessionStore 清会话（立即下线）
-- [x] 单测：UserAdminServiceTest 15/15、UserServiceTest 新增 3 例、LoginSessionStoreTest 新增 2 例
-- [x] 容器实测：新建/列表分页/过滤/详情/更新/启用/禁用/重置密码/删除全通过，三段式响应正常
+- [x] 单测：UserAdminServiceTest 20/20、UserServiceTest 21/21、UserExistenceCheckFilterTest 10/10、
+      LoginSessionStoreTest 15/15
+- [x] 容器实测：新建/列表分页/过滤/详情/更新/启用/禁用/重置密码/删除 + 自助读写全通过
 - [x] 前端需求文档 `docs/frontend/USER_MANAGEMENT_REQUIREMENT.md`
-- [ ] git 提交
+- [x] Docker 打包：`docker build -f deploy/Dockerfile.test` + `docker-compose.test.yml` 启动实测
+- [x] git 提交
 
-**顺带修复的既有缺陷**：
-- **分页插件从未注册**：`MybatisPlusConfig` 缺少 `MybatisPlusInterceptor`，导致全项目 `selectPage` 不追加
-  `LIMIT`、不执行 count，表现为「records 返回全表、total 恒为 0」。已在 `MybatisPlusConfig` 注册
-  `PaginationInnerInterceptor(MYSQL)`，并在父 pom 的 dependencyManagement 加入 `mybatis-plus-jsqlparser`
-  （3.5.x 起分页插件从 extension 拆出的独立模块，本地仓库已有 3.5.17，非新增第三方依赖）。
+**容器实测发现的真实缺陷（已修复）**：
+1. **禁用后旧 token 仍可用的漏洞**：Redis 会话不可用时，鉴权回退到数据库校验，但只查“用户存在 + 密码版本”，
+   不校验 `users.status`，导致被禁用的用户拿着旧 token 仍能访问。已在
+   `SecurityConfig.UserExistenceCheckFilter#passesDatabaseCheck` 补状态校验（一次查询取 status+passwordVersion），
+   并新增禁用/已删除两例回退校验测试。
+2. **分页插件从未注册**（全局既有）：已在 `MybatisPlusConfig` 注册 `PaginationInnerInterceptor(MYSQL)`，
+   父 pom 加入 `mybatis-plus-jsqlparser`（本地仓库已有 3.5.17）。
+3. **本地容器误连线上库**：镜像内自带 `/opt/llmai/.env`（线上 TiDB），`application.yml` 的
+   `optional:file:.env` 会加载它，且实测其优先级高于 `environment` 注入的环境变量。
+   已在 `docker-compose.test.yml` 保留 local.env 挂载顶掉它，并用命令行参数（优先级最高）
+   指定 `--spring.datasource.url` / `--spring.data.redis.host` 为 host.docker.internal。
+   修复后 Redis 连接错误归零，禁用后会话清理实测删掉 2 个会话。
 
 **异常记录**：
 1. `detailMasksSensitiveFields` 断言失败 1 次——实现脱敏正确（18 位保留首尾各 4 位 = 中间 10 个星号），
