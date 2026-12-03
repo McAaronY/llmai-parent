@@ -1,6 +1,7 @@
 package com.yangyun.app.module.auth;
 
 import com.yangyun.llmai.common.event.PasswordChangedEvent;
+import com.yangyun.llmai.common.event.UserStatusChangedEvent;
 import com.yangyun.llmai.common.security.JwtService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -139,6 +140,20 @@ public class LoginSessionStore {
       return;
     }
     log.info("收到密码修改事件，清理登录会话: userId={}, username={}", event.userId(), event.username());
+    deleteAllOfUser(event.userId());
+  }
+
+  /** 账号被禁用 / 删除后清除该用户全部会话，令其立即下线（启用不产生会话，无需处理）。 */
+  @EventListener
+  public void onUserStatusChanged(UserStatusChangedEvent event) {
+    if (event == null || "enabled".equals(event.status())) {
+      return;
+    }
+    log.info(
+        "收到账号状态变更事件，强制下线: userId={}, username={}, status={}",
+        event.userId(),
+        event.username(),
+        event.status());
     deleteAllOfUser(event.userId());
   }
 

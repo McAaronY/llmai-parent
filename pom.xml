@@ -58,6 +58,7 @@
         <module>llmai-file</module>
         <module>llmai-agent</module>
         <module>llmai-oa</module>
+        <module>llmai-user</module>
         <module>llmai-mes</module>
         <module>llmai-flowable</module>
         <module>llmai-rbac</module>
@@ -118,6 +119,11 @@
                 <artifactId>llmai-rbac</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>com.yangyun</groupId>
+                <artifactId>llmai-user</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <!-- ===== 架构文档要求的三方依赖版本管理 ===== -->
             <!-- OSHI 官方 BOM（获取系统信息，见 docs/archive/tech-eval-draft.md） -->
             <dependency>
@@ -136,6 +142,12 @@
             <dependency>
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+            <!-- 分页插件所在模块（3.5.x 起与 extension 拆分），版本跟随 mybatis-plus -->
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
             </dependency>
             <!-- MySQL 驱动 -->

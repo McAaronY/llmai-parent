@@ -1,5 +1,41 @@
 # 任务记录
 
+## 2026-12（admin 用户管理模块）
+
+**需求**：admin 新增用户管理模块——增删查改、用户列表、启用/禁用、维护用户基本信息（简历、招聘来源、工资、职位等）。
+
+**用户确认的设计要点**：新建 `user_profiles` 表；简历 Markdown 存 `user_profiles.resume_markdown`、简历文件存 storage（`resume_file_key`）；逻辑删除；默认密码 `12345`；禁用立即下线；预留扩展字段。
+
+**状态**：待测试（开发 + 容器实测完成，等待用户确认）
+
+- [x] 需求调研（既有 users 表、llmai-auth/llmai-rbac 能力、OA/MES 模块范式）
+- [x] 新建模块 `llmai-user`（pom + dto + service），entity/mapper 放 llmai-common
+- [x] `user_profiles` 表（迁移脚本 `006_user_profiles.sql` + schema.sql 同步，活库已建表）
+- [x] `users.status` 列（登录/鉴权热路径判定禁用，避免 join）
+- [x] `UserAdminService`：增删查改 + 列表 + 启用禁用 + 重置密码；身份证/银行卡 AES 加密+脱敏
+- [x] `UserAdminController`（`/api/admin/users/**`，Swagger 分组「用户管理」）
+- [x] 登录拦截禁用/已删除账号；`UserStatusChangedEvent` → LoginSessionStore 清会话（立即下线）
+- [x] 单测：UserAdminServiceTest 15/15、UserServiceTest 新增 3 例、LoginSessionStoreTest 新增 2 例
+- [x] 容器实测：新建/列表分页/过滤/详情/更新/启用/禁用/重置密码/删除全通过，三段式响应正常
+- [x] 前端需求文档 `docs/frontend/USER_MANAGEMENT_REQUIREMENT.md`
+- [ ] git 提交
+
+**顺带修复的既有缺陷**：
+- **分页插件从未注册**：`MybatisPlusConfig` 缺少 `MybatisPlusInterceptor`，导致全项目 `selectPage` 不追加
+  `LIMIT`、不执行 count，表现为「records 返回全表、total 恒为 0」。已在 `MybatisPlusConfig` 注册
+  `PaginationInnerInterceptor(MYSQL)`，并在父 pom 的 dependencyManagement 加入 `mybatis-plus-jsqlparser`
+  （3.5.x 起分页插件从 extension 拆出的独立模块，本地仓库已有 3.5.17，非新增第三方依赖）。
+
+**异常记录**：
+1. `detailMasksSensitiveFields` 断言失败 1 次——实现脱敏正确（18 位保留首尾各 4 位 = 中间 10 个星号），
+   是测试期望值写错，已修正。
+2. 容器级测试 `AgentConfigBootstrapTest` 2 例失败（`httpGet` 工具、agent 描述文案断言），已验证为改动前
+   即存在的基线失败，与本次无关。
+3. 本地联调时 `.env` 指向线上 TiDB 导致 TLS 证书链校验失败，改用 local.env 的 3307/6387 容器，通过
+   `-Dspring.datasource.url=...useSSL=false` 覆盖。
+
+---
+
 ## 2026-07（MinIO 对象存储接入）
 
 **需求**：系统接入本地 Docker MinIO（silo 容器，9000/9001）；要求存储层可替换（后续可能换其他对象存储）；上传需在数据库留记录。对应方案 C：

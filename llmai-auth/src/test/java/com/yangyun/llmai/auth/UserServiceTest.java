@@ -277,4 +277,39 @@ class UserServiceTest {
 
     assertThat(userService.exists("ghost")).isFalse();
   }
+
+  // ===== 账号状态拦截 =====
+
+  @Test
+  void login_disabledAccount_rejectedWith403() {
+    UserEntity u = storedUser(1L, "alice", "secret123");
+    u.setStatus("disabled");
+    when(userMapper.selectOne(any())).thenReturn(u);
+
+    assertThatThrownBy(() -> userService.login("alice", "secret123"))
+        .isInstanceOfSatisfying(
+            BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(403))
+        .hasMessageContaining("账号已被禁用");
+  }
+
+  @Test
+  void login_deletedAccount_rejectedAsBadCredentials() {
+    UserEntity u = storedUser(1L, "alice#deleted#1", "secret123");
+    u.setStatus("deleted");
+    when(userMapper.selectOne(any())).thenReturn(u);
+
+    assertThatThrownBy(() -> userService.login("alice#deleted#1", "secret123"))
+        .isInstanceOfSatisfying(
+            BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(400))
+        .hasMessage("Invalid username or password");
+  }
+
+  @Test
+  void login_enabledAccountAllowed() {
+    UserEntity u = storedUser(1L, "alice", "secret123");
+    u.setStatus("enabled");
+    when(userMapper.selectOne(any())).thenReturn(u);
+
+    assertThat(userService.login("alice", "secret123").getUsername()).isEqualTo("alice");
+  }
 }

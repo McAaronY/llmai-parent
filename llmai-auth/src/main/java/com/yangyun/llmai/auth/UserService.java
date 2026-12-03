@@ -36,6 +36,13 @@ public class UserService {
     if (user == null || !passwordEncoder.matches(password, user.getPassword())) {
       throw new BusinessException(400, "Invalid username or password");
     }
+    // 账号被禁用或已删除时拒绝登录（status 由用户管理接口维护，历史数据为 null 时视为启用）
+    if ("disabled".equals(user.getStatus())) {
+      throw new BusinessException(403, "账号已被禁用，请联系管理员");
+    }
+    if ("deleted".equals(user.getStatus())) {
+      throw new BusinessException(400, "Invalid username or password");
+    }
     if (user.getRole() == null || user.getRole().isBlank()) {
       user.setRole("user");
     }

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yangyun.llmai.common.event.PasswordChangedEvent;
+import com.yangyun.llmai.common.event.UserStatusChangedEvent;
 import com.yangyun.llmai.common.security.JwtService;
 import java.time.Duration;
 import java.time.Instant;
@@ -192,6 +193,28 @@ class LoginSessionStoreTest {
     store.onPasswordChanged(new PasswordChangedEvent(7L, "alice"));
 
     verify(redisTemplate).delete(USER_INDEX_KEY);
+  }
+
+  // ==================== 账号禁用清理 ====================
+
+  @Test
+  @DisplayName("禁用事件：清除该用户全部会话（立即下线）")
+  void onUserStatusChanged_disabled_removesAllSessions() {
+    Set<Object> hashes = new LinkedHashSet<>(List.of("h1"));
+    when(setOperations.members(USER_INDEX_KEY)).thenReturn(hashes);
+
+    store.onUserStatusChanged(new UserStatusChangedEvent(7L, "alice", "disabled"));
+
+    verify(redisTemplate).delete("llmai:login:session:h1");
+    verify(redisTemplate).delete(USER_INDEX_KEY);
+  }
+
+  @Test
+  @DisplayName("启用事件：无需清理会话")
+  void onUserStatusChanged_enabled_doesNothing() {
+    store.onUserStatusChanged(new UserStatusChangedEvent(7L, "alice", "enabled"));
+
+    verify(redisTemplate, never()).delete(anyString());
   }
 
   // ==================== token 哈希 ====================

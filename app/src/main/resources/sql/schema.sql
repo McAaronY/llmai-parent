@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
     username         VARCHAR(100) COMMENT '用户名',
     password         VARCHAR(100) COMMENT '密码（BCrypt加密）',
     role             VARCHAR(20) NOT NULL DEFAULT 'user' COMMENT '角色：user/admin',
+    status           VARCHAR(20) NOT NULL DEFAULT 'enabled' COMMENT '账号状态：enabled启用/disabled禁用/deleted已删除',
     password_version INT NOT NULL DEFAULT 0 COMMENT '密码版本号（修改密码自增，使旧 JWT 失效）',
     UNIQUE KEY uk_users_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
@@ -366,3 +367,31 @@ CREATE TABLE IF NOT EXISTS file_records (
     INDEX idx_file_records_source (source, created_at),
     INDEX idx_file_records_uploader (uploader_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文件上传记录表（对象存储/本地文件审计）';
+
+-- ---------- 用户资料扩展表（员工档案，对应迁移脚本 006_user_profiles.sql） ----------
+CREATE TABLE IF NOT EXISTS user_profiles (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    user_id         BIGINT NOT NULL COMMENT '归属用户ID（users.id，一对一）',
+    real_name       VARCHAR(50) NULL COMMENT '真实姓名',
+    phone           VARCHAR(20) NULL COMMENT '手机号',
+    email           VARCHAR(100) NULL COMMENT '邮箱',
+    id_card         VARCHAR(255) NULL COMMENT '身份证号（AES 密文）',
+    bank_card       VARCHAR(255) NULL COMMENT '银行卡号（AES 密文）',
+    bank_name       VARCHAR(100) NULL COMMENT '开户行',
+    position        VARCHAR(100) NULL COMMENT '职位',
+    salary          DECIMAL(12,2) NULL COMMENT '工资（税前，元/月）',
+    recruit_source  VARCHAR(20) NULL COMMENT '招聘来源：campus/social/referral/headhunter/internal/other',
+    entry_date      DATE NULL COMMENT '入职日期',
+    resume_markdown MEDIUMTEXT NULL COMMENT '简历正文（Markdown 文本）',
+    resume_file_key VARCHAR(500) NULL COMMENT '简历文件对象键（对应 file_records.object_key）',
+    ext1            VARCHAR(500) NULL COMMENT '扩展字段1（预留）',
+    ext2            VARCHAR(500) NULL COMMENT '扩展字段2（预留）',
+    ext3            VARCHAR(500) NULL COMMENT '扩展字段3（预留）',
+    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted         TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0正常 1已删除',
+    UNIQUE KEY uk_user_profiles_user_id (user_id),
+    INDEX idx_user_profiles_position (position),
+    INDEX idx_user_profiles_recruit_source (recruit_source),
+    INDEX idx_user_profiles_phone (phone)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户资料扩展表（员工档案）';
