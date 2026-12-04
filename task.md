@@ -3,10 +3,9 @@
 ## 2026-12（admin 用户管理模块）
 
 **需求**：admin 新增用户管理模块——增删查改、用户列表、启用/禁用、维护用户基本信息（简历、招聘来源、工资、职位等）。
-
 **用户确认的设计要点**：新建 `user_profiles` 表；简历 Markdown 存 `user_profiles.resume_markdown`、简历文件存 storage（`resume_file_key`）；逻辑删除；默认密码 `12345`；禁用立即下线；预留扩展字段。
 
-**状态**：待测试（开发 + 容器实测完成，等待用户确认）
+**状态**：已结束（2026-12，用户确认验收通过；交付提交 703198a / 137811f / 2d6f24b）
 
 - [x] 需求调研（既有 users 表、llmai-auth/llmai-rbac 能力、OA/MES 模块范式）
 - [x] 新建模块 `llmai-user`（pom + dto + service），entity/mapper 放 llmai-common
