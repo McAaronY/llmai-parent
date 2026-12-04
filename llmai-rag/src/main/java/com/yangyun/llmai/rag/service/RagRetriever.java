@@ -42,6 +42,10 @@ public class RagRetriever {
   /** rag-metadata 里显式关闭自动注入的开关名 */
   private static final String AUTO_INJECT_KEY = "auto-inject";
 
+  /** YAML 索引键（0/1/2…）按数值升序排，非数字键排在后面并按字面量排，保证解析结果顺序稳定 */
+  private static final Comparator<Object> KB_INDEX_ORDER =
+      Comparator.comparingInt(RagRetriever::indexOfKey).thenComparing(String::valueOf);
+
   private final RagKnowledgeBaseService knowledgeBaseService;
   private final QdrantClient qdrantClient;
   private final EmbeddingClient embeddingClient;
@@ -181,7 +185,10 @@ public class RagRetriever {
       } else if (value instanceof Map<?, ?> map) {
         // YAML 的 list 绑定到 Map<String,Object> 字段时会变成 {0=xxx, 1=yyy}（Spring 的索引键形式），
         // 这里必须按 value 取，否则 knowledge-bases 永远解析不出来。
-        map.values().stream()
+        // 同时必须按索引键排序：HashMap 迭代顺序不确定，不排序会让知识库顺序随机（检索注入顺序随之漂移）。
+        map.entrySet().stream()
+            .sorted(Map.Entry.comparingByKey(KB_INDEX_ORDER))
+            .map(Map.Entry::getValue)
             .filter(java.util.Objects::nonNull)
             .map(String::valueOf)
             .map(s -> s.trim().toLowerCase(Locale.ROOT))
@@ -197,6 +204,15 @@ public class RagRetriever {
       }
     }
     return List.copyOf(codes);
+  }
+
+  /** 把 YAML 索引键转成整数用于排序；非数字键统一排到最后 */
+  private static int indexOfKey(Object key) {
+    try {
+      return Integer.parseInt(String.valueOf(key).trim());
+    } catch (NumberFormatException ignored) {
+      return Integer.MAX_VALUE;
+    }
   }
 
   /** rag-metadata 是否显式关闭了自动注入 */

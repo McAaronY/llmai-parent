@@ -50,6 +50,9 @@ public final class RagDtos {
       Date createdAt,
       Date updatedAt) {}
 
+  /** 可检索知识库下拉项（前端下拉框用，只暴露必要字段） */
+  public record KnowledgeBaseOption(Long id, String code, String name, String description) {}
+
   /** 纯文本入库 */
   public record IngestTextRequest(
       @NotBlank(message = "文档标题不能为空") @Size(max = 255, message = "文档标题最长 255 字") String title,

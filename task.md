@@ -143,6 +143,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 2. **YAML 数组绑定成 `{0=..., 1=...}` 的 Map**，导致 `knowledge-bases` 解析不出知识库。
    已在 `RagRetriever.knowledgeBasesOf` 兼容 Collection / Map / 逗号字符串，并补单测。
 3. **AgentBootstrap 丢掉 yml 的 `rag-metadata`**（既有缺陷）：已在 `AgentBootstrap` 补 `.ragMetadata(...)`。
+4. **`knowledgeBasesOf` 的 Map 分支依赖 HashMap 迭代顺序（2026-12-04 验收复核发现）**：
+   团队助手报告的 55/55 通过是偶然命中，独立重跑时 `parsesKnowledgeBasesFromMetadata` 失败
+   （实际 `[kb2, kb1]`，期望 `[kb1, kb2]`），属于 flaky。已改为按 YAML 索引键数值升序排序后再取 value；
+   修复后 `mvn -o -pl llmai-rag test` 稳定 55/55 通过。
+5. **接口返回 `Result<List<Map<String, Object>>>`（违反"禁止 Map 当返回类型"规范）**：
+   `GET /api/rag/knowledge-bases` 已改为强类型 `RagDtos.KnowledgeBaseOption(id, code, name, description)`，
+   前端需求文档同步补 `id` 字段。
 
 **异常记录**：
 1. 首次 app 打包后容器实测仍是旧代码（`mvn -pl app package` 未重建 fat jar，`BOOT-INF/lib` 内旧 llmai-rag）
@@ -151,6 +158,8 @@ RAG 不可用时检索返回空、聊天链路不受影响。
    与 task.md 已记录的基线失败一致，非本次引入。
 3. 全量 `mvn -pl app -am test` 的 8 个 Spring 容器测试因 `.env` 指向线上 TiDB 出现 TLS 链校验失败（既有环境问题）；
    用 `-Dspring.datasource.url=...127.0.0.1:3307...useSSL=false` 覆盖后容器可正常加载。
+4. 验收复核发现 `llmai-rag` 55 例中 1 例 flaky（Map 顺序），见「实测发现的真实缺陷 4」；已修复并重跑通过。
+   教训："跑过一次通过"不等于稳定，涉及集合迭代顺序的用例必须多跑几次或用确定性实现。
 
 **收尾**：测试用的临时 Qdrant 容器（llmai-qdrant-test）、8092 端口进程、/tmp 日志与上传样例均已清理；
 `rag_knowledge_bases`/`rag_documents` 测试数据已物理清理；交付容器 `llmai-test-app` 未动。

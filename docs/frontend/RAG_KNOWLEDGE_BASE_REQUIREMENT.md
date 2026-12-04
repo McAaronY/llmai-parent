@@ -103,7 +103,7 @@
 
 #### GET `/api/rag/knowledge-bases`
 
-响应 `data`：`[{ "code": "finance-glossary", "name": "金融术语库", "description": "..." }]`
+响应 `data`：`[{ "id": 1, "code": "finance-glossary", "name": "金融术语库", "description": "..." }]`
 
 用途：检索页/上传页的知识库下拉框（只返回 `active`）。
 

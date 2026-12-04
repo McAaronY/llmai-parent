@@ -9,7 +9,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -53,15 +52,16 @@ public class RagController {
   /** 可检索的知识库清单（前端下拉框用） */
   @GetMapping("/knowledge-bases")
   @Operation(summary = "可检索知识库清单", description = "只返回 active 状态的知识库编码与名称")
-  public Result<List<Map<String, Object>>> knowledgeBases() {
+  public Result<List<RagDtos.KnowledgeBaseOption>> knowledgeBases() {
     return Resp.ok(
         knowledgeBaseService.listActive().stream()
             .map(
                 kb ->
-                    Map.<String, Object>of(
-                        "code", kb.getCode(),
-                        "name", kb.getName(),
-                        "description", kb.getDescription() == null ? "" : kb.getDescription()))
+                    new RagDtos.KnowledgeBaseOption(
+                        kb.getId(),
+                        kb.getCode(),
+                        kb.getName(),
+                        kb.getDescription() == null ? "" : kb.getDescription()))
             .toList());
   }
 }
