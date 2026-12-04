@@ -82,6 +82,7 @@ public class RagAutoConfiguration {
         baseUrl,
         apiKey,
         embedding.getModel(),
+        embedding.getInputType(),
         embedding.getDimension(),
         embedding.getTimeoutSeconds(),
         embedding.getBatchSize());

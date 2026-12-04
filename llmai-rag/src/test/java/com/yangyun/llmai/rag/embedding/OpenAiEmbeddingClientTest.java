@@ -97,6 +97,35 @@ class OpenAiEmbeddingClientTest {
   }
 
   @Test
+  @DisplayName("配置了 input_type 时透传给网关（NVIDIA 不对称模型必需）")
+  void forwardsInputType() {
+    OpenAiEmbeddingClient client =
+        new OpenAiEmbeddingClient(
+            new ObjectMapper(),
+            "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+            "",
+            "nvidia/nemotron-3.5-embed-1b",
+            "passage",
+            0,
+            5,
+            16);
+
+    client.embed("员工手册");
+
+    assertThat(requestBody.get()).contains("\"input_type\":\"passage\"");
+  }
+
+  @Test
+  @DisplayName("未配置 input_type 时不传该字段（兼容 OpenAI/硅基流动）")
+  void omitsInputTypeWhenBlank() {
+    OpenAiEmbeddingClient client = client(0, null);
+
+    client.embed("员工手册");
+
+    assertThat(requestBody.get()).doesNotContain("input_type");
+  }
+
+  @Test
   @DisplayName("服务不可达时抛业务异常而不是空指针")
   void reportsConnectionFailure() {
     OpenAiEmbeddingClient client =

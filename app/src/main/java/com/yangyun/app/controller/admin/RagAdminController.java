@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +49,16 @@ public class RagAdminController {
   /** 允许直接当文本入库的上传后缀 */
   private static final Set<String> TEXT_EXTENSIONS =
       Set.of("txt", "md", "markdown", "csv", "tsv", "json", "log", "yml", "yaml", "sql", "xml");
+
+  /** 图片后缀 → MIME（用于拼 base64 data URI 喂多模态嵌入模型） */
+  private static final Map<String, String> IMAGE_MIME =
+      Map.of(
+          "png", "image/png",
+          "jpg", "image/jpeg",
+          "jpeg", "image/jpeg",
+          "webp", "image/webp",
+          "gif", "image/gif",
+          "bmp", "image/bmp");
 
   /** 上传文件大小上限：10MB（正文另有字符数上限兜底） */
   private static final long MAX_UPLOAD_BYTES = 10L * 1024 * 1024;
@@ -147,6 +158,33 @@ public class RagAdminController {
     return Resp.ok(documentService.ingestFile(code, title, fileKey, currentUserId()));
   }
 
+  @PostMapping("/knowledge-bases/{code}/documents/images")
+  @Operation(
+      summary = "上传图片入库",
+      description = "支持 png/jpeg/webp/gif 等图片，单张按 1 个切片入库；需多模态嵌入模型（如 NVIDIA nemotron/nvclip）")
+  public Result<RagDtos.IngestResult> ingestImage(
+      @PathVariable String code,
+      @RequestParam(required = false) String title,
+      @RequestPart("file") MultipartFile file)
+      throws IOException {
+    if (file == null || file.isEmpty()) {
+      throw com.yangyun.llmai.common.web.BusinessException.badRequest("上传图片不能为空");
+    }
+    if (file.getSize() > MAX_UPLOAD_BYTES) {
+      throw com.yangyun.llmai.common.web.BusinessException.badRequest("上传图片超过 10MB 上限");
+    }
+    String fileName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+    String mime = mimeOf(extensionOf(fileName));
+    if (mime == null) {
+      throw com.yangyun.llmai.common.web.BusinessException.badRequest(
+          "暂不支持 " + extensionOf(fileName) + " 图片，请上传 png/jpeg/webp/gif");
+    }
+    String docTitle = (title == null || title.isBlank()) ? fileName : title.trim();
+    return Resp.ok(
+        documentService.ingestImage(
+            code, docTitle, mime, file.getBytes(), fileName, currentUserId()));
+  }
+
   @GetMapping("/knowledge-bases/{code}/documents")
   @Operation(summary = "文档分页列表")
   public Result<com.yangyun.llmai.common.web.PageResult<RagDtos.DocumentResponse>> documents(
@@ -206,5 +244,10 @@ public class RagAdminController {
   private static String extensionOf(String fileName) {
     int dot = fileName.lastIndexOf('.');
     return dot < 0 ? "" : fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+  }
+
+  /** 图片后缀 → MIME；不支持的后缀返回 null */
+  private static String mimeOf(String extension) {
+    return extension.isBlank() ? null : IMAGE_MIME.get(extension);
   }
 }

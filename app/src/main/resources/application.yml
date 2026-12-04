@@ -179,6 +179,8 @@ llm:
       api-key: ${EMBEDDING_API_KEY:}
       model: ${EMBEDDING_MODEL:text-embedding-3-small}
       dimension: ${EMBEDDING_DIMENSION:0}   # 0 = 以接口返回为准；local 下为实际维度
+      # NVIDIA 不对称模型（nemotron-3.5-embed-1b）必须传 passage/query；OpenAI/硅基流动留空不传
+      input-type: ${EMBEDDING_INPUT_TYPE:}
       batch-size: 16
       timeout-seconds: 30
     chunk:

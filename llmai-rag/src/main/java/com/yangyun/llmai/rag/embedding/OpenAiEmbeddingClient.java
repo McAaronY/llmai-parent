@@ -38,6 +38,10 @@ public final class OpenAiEmbeddingClient implements EmbeddingClient {
   private final String baseUrl;
   private final String apiKey;
   private final String model;
+
+  /** 透传给网关的 input_type（NVIDIA 不对称模型必须传 passage/query）；留空则不传 */
+  private final String inputType;
+
   private final int batchSize;
   private final Duration requestTimeout;
 
@@ -52,6 +56,18 @@ public final class OpenAiEmbeddingClient implements EmbeddingClient {
       int dimension,
       int timeoutSeconds,
       int batchSize) {
+    this(objectMapper, baseUrl, apiKey, model, "", dimension, timeoutSeconds, batchSize);
+  }
+
+  public OpenAiEmbeddingClient(
+      ObjectMapper objectMapper,
+      String baseUrl,
+      String apiKey,
+      String model,
+      String inputType,
+      int dimension,
+      int timeoutSeconds,
+      int batchSize) {
     if (baseUrl == null || baseUrl.isBlank()) {
       throw new IllegalArgumentException("llm.rag.embedding.base-url 不能为空");
     }
@@ -62,6 +78,7 @@ public final class OpenAiEmbeddingClient implements EmbeddingClient {
     this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     this.apiKey = apiKey == null ? "" : apiKey.trim();
     this.model = model;
+    this.inputType = inputType == null ? "" : inputType.trim();
     this.dimension = Math.max(0, dimension);
     this.batchSize = Math.max(1, batchSize);
     this.httpClient =
@@ -91,6 +108,10 @@ public final class OpenAiEmbeddingClient implements EmbeddingClient {
   private List<float[]> requestVectors(List<String> texts) {
     ObjectNode body = objectMapper.createObjectNode();
     body.put("model", model);
+    if (!inputType.isBlank()) {
+      // NVIDIA 不对称嵌入模型必须显式传 input_type，否则网关返回 422
+      body.put("input_type", inputType);
+    }
     ArrayNode input = body.putArray("input");
     texts.forEach(input::add);
 

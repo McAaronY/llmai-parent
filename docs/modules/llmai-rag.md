@@ -55,6 +55,7 @@ llm:
       base-url: ""                # 留空沿用 llm.base-url
       api-key: ""                 # 留空沿用 llm.api-key
       model: text-embedding-3-small
+      input-type: ""                # NVIDIA 不对称模型（nemotron-3.5-embed-1b）传 passage/query，其余留空
       dimension: 0                # 0 = 以接口返回为准
       batch-size: 16
     chunk:
@@ -70,7 +71,8 @@ llm:
 ```
 
 环境变量（`.env.example` / `local.env`）：`QDRANT_URL`、`QDRANT_API_KEY`、`LLM_RAG_ENABLED`、
-`LLM_RAG_AUTO_INJECT`、`EMBEDDING_TYPE`、`EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`、`EMBEDDING_DIMENSION`。
+`LLM_RAG_AUTO_INJECT`、`EMBEDDING_TYPE`、`EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`、
+`EMBEDDING_DIMENSION`、`EMBEDDING_INPUT_TYPE`。
 
 ### 3.1 为什么默认 `type=local`
 
@@ -83,6 +85,13 @@ llm:
 Qdrant 集合建好后维度不可更改：
 - 建知识库时按当前 embedding 模型的实际维度建集合，并记录在 `rag_knowledge_bases.vector_size`；
 - 集合已存在但维度不一致 → 直接报错（`llm.rag.embedding` 换模型必须删库重建），**不会自动重建**，避免误删向量。
+
+### 3.3 NVIDIA nemotron 说明
+
+`nvidia/nemotron-3.5-embed-1b`（`https://integrate.api.nvidia.com/v1`）是不对称模型，**必须传
+`EMBEDDING_INPUT_TYPE=passage`**（入库/检索都用 passage），否则网关直接 422。实测文本返回 **2048 维**。
+它能吞图片（传 base64 data URI），但生产级多模态检索建议开通 NVIDIA 视觉嵌入模型
+（`llama-3.2-nemoretriever-1b-vlm-embed-v1` / `nvclip`，当前账号需单独授权，否则 404）。
 
 ## 4. 数据模型
 

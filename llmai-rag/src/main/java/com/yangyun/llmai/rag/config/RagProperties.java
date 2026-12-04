@@ -165,8 +165,15 @@ public class RagProperties {
     /** API Key，留空则沿用 llm.api-key */
     private String apiKey = "";
 
-    /** 模型名，如 text-embedding-3-small / bge-m3 */
+    /** 模型名，如 text-embedding-3-small / bge-m3 / nvidia/nemotron-3.5-embed-1b */
     private String model = "text-embedding-3-small";
+
+    /**
+     * 检索输入类型标识（OpenAI 兼容网关兼容 {\@code input_type} 时透传）。 NVIDIA 的不对称模型（nemotron-3.5-embed-1b 等）必须显式传
+     * {\@code passage}（入库）/ {\@code query}（检索）， 否则接口报 {@code input_type is required for asymmetric
+     * models}。留空 = 不传该参数（兼容 OpenAI/硅基流动等）。
+     */
+    private String inputType = "";
 
     /** 期望维度；openai 类型传 0 表示以接口返回为准，local 类型必须是实际维度 */
     private int dimension = 0;
@@ -215,6 +222,14 @@ public class RagProperties {
 
     public void setDimension(int dimension) {
       this.dimension = dimension;
+    }
+
+    public String getInputType() {
+      return inputType;
+    }
+
+    public void setInputType(String inputType) {
+      this.inputType = inputType;
     }
 
     public int getBatchSize() {

@@ -184,6 +184,15 @@
 
 错误示例：`code=400, message="暂不支持 .pdf 文件入库，请上传 Markdown/纯文本（csv/html/...）"`。
 
+#### POST `/api/admin/rag/knowledge-bases/{code}/documents/images`
+
+`multipart/form-data`：
+- `file`（必填）：图片文件（png/jpeg/webp/gif/bmp），≤10MB；
+- `title`（可选）：不传则用文件名。
+
+整张图片按 **1 个切片**入库，向量基于图片本身的 base64 data URI（需多模态嵌入模型，如
+`nvidia/nemotron-3.5-embed-1b`）。响应同文本入库。
+
 #### POST `/api/admin/rag/knowledge-bases/{code}/documents/from-storage?fileKey=xxx&title=yyy`
 
 把 `/api/storage/upload` 上传过的文件（纯文本）直接入库。`title` 可选。响应同文本入库。

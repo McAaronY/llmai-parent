@@ -125,6 +125,95 @@ public class RagDocumentService {
     return ingest(kbCode, docTitle, content, "file", fileKey, createdBy);
   }
 
+  /**
+   * 图片入库：整张图片作为一个切片，向量化基于 base64 data URI（多模态嵌入模型可用）， payload 存图片引用而非正文。
+   *
+   * @param mimeType 图片 MIME（image/png / image/jpeg / image/webp 等），用于拼 data URI
+   * @param data 图片字节
+   * @param sourceKey 来源标识（对象存储键 / URL），可为空
+   */
+  public RagDtos.IngestResult ingestImage(
+      String kbCode, String title, String mimeType, byte[] data, String sourceKey, Long createdBy) {
+    if (!properties.isEnabled()) {
+      throw BusinessException.badRequest("RAG 功能未启用（llm.rag.enabled=false）");
+    }
+    if (data == null || data.length == 0) {
+      throw BusinessException.badRequest("图片内容不能为空");
+    }
+    if (data.length > properties.getChunk().getMaxDocChars()) {
+      throw BusinessException.badRequest(
+          "图片超过上限 " + properties.getChunk().getMaxDocChars() + " 字节，请压缩后入库");
+    }
+    String safeMime =
+        (mimeType == null || mimeType.isBlank())
+            ? "image/png"
+            : mimeType.trim().toLowerCase(Locale.ROOT);
+    String docTitle = (title == null || title.isBlank()) ? "未命名图片" : title.trim();
+    String sourceKey0 = sourceKey == null ? "" : sourceKey;
+    // data URI 作为向量化输入（NVIDIA 多模态嵌入模型接受 base64 图片）
+    String dataUri =
+        "data:" + safeMime + ";base64," + java.util.Base64.getEncoder().encodeToString(data);
+
+    RagKnowledgeBaseEntity kb = knowledgeBaseService.requireWritable(kbCode);
+    RagDocumentEntity document = new RagDocumentEntity();
+    document.setKbId(kb.getId());
+    document.setKbCode(kb.getCode());
+    document.setTitle(docTitle);
+    document.setSourceType("image");
+    document.setSourceKey(sourceKey0);
+    document.setChunkCount(1);
+    document.setCharCount(data.length);
+    document.setStatus("active");
+    document.setCreatedBy(createdBy == null ? 0L : createdBy);
+    document.setDeleted(0);
+    document.setCreatedAt(new Date());
+    document.setUpdatedAt(new Date());
+    documentMapper.insert(document);
+
+    try {
+      qdrantClient.ensureCollection(kb.getCollection(), embeddingClient.dimension());
+      float[] vector = embeddingClient.embed(dataUri);
+      qdrantClient.upsert(
+          kb.getCollection(),
+          List.of(
+              new QdrantClient.VectorPoint(
+                  pointId(document.getId(), 0),
+                  vector,
+                  imagePayload(document, kb, sourceKey0, dataUri))));
+    } catch (RuntimeException e) {
+      try {
+        documentMapper.deleteById(document.getId());
+      } catch (Exception cleanupError) {
+        log.warn("⚠️ 回滚图片文档记录失败: docId={} err={}", document.getId(), cleanupError.toString());
+      }
+      log.error("❌ 图片入库失败: kb={} docId={} err={}", kb.getCode(), document.getId(), e.toString());
+      throw e;
+    }
+
+    log.info(
+        "🖼️ 图片入库成功: kb={} docId={} title={} bytes={} embedding={}",
+        kb.getCode(),
+        document.getId(),
+        docTitle,
+        data.length,
+        embeddingClient.modelName());
+    return new RagDtos.IngestResult(document.getId(), kb.getCode(), 1, data.length);
+  }
+
+  /** 图片点的 payload：存图片引用与 data URI（供回喂/展示），不存正文 */
+  private java.util.Map<String, Object> imagePayload(
+      RagDocumentEntity document, RagKnowledgeBaseEntity kb, String sourceKey, String dataUri) {
+    java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("doc_id", document.getId());
+    payload.put("kb_code", kb.getCode());
+    payload.put("title", document.getTitle());
+    payload.put("chunk_index", 0);
+    payload.put("source_type", "image");
+    payload.put("source_key", sourceKey);
+    payload.put("image_data_uri", dataUri);
+    return payload;
+  }
+
   /** 入库主流程 */
   private RagDtos.IngestResult ingest(
       String kbCode,

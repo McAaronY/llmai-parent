@@ -150,6 +150,14 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 5. **接口返回 `Result<List<Map<String, Object>>>`（违反"禁止 Map 当返回类型"规范）**：
    `GET /api/rag/knowledge-bases` 已改为强类型 `RagDtos.KnowledgeBaseOption(id, code, name, description)`，
    前端需求文档同步补 `id` 字段。
+6. **NVIDIA 不对称模型缺 `input_type` 导致 422（2026-12-04 接入 NVIDIA 检查发现）**：
+   `EMBEDDING_MODEL=nvidia/nemotron-3.5-embed-1b` 配置后无法向量化，根因是该模型是不对称嵌入模型，
+   网关要求显式 `input_type=passage/query`，而 `OpenAiEmbeddingClient` 之前不传。已新增 `llm.rag.embedding.input-type`
+   配置并透传；实测带 passage 文本/图片均返回 2048 维。
+7. **新增图片入库能力**：`POST /api/admin/rag/knowledge-bases/{code}/documents/images`，
+   整张图片按 1 个切片入库，base64 data URI 喂多模态嵌入模型，payload 存图片引用。
+   注：当前账号 NVIDIA 官方视觉嵌入模型（llama-3.2-nemoretriever-1b-vlm-embed-v1 / nvclip）均 404，
+   需单独授权才能生产级图片语义检索。
 
 **异常记录**：
 1. 首次 app 打包后容器实测仍是旧代码（`mvn -pl app package` 未重建 fat jar，`BOOT-INF/lib` 内旧 llmai-rag）
