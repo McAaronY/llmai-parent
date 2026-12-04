@@ -8,7 +8,7 @@
 
 - 数据库：TiDB Cloud（.env 中的 MYSQL_* 配置），库 `llmai_serverhub`
 - 应用：`mvn -pl app spring-boot:run`（dev profile，自动加载 .env），端口 8081
-- 管理账号：`xiaoyang` / `admin1234`（内置 admin，超管）
+- 管理账号：`xiaoyang` / `admin12345`（内置 admin，超管）
 
 ## 一、测试角色（rbac_role）
 
@@ -17,6 +17,7 @@
 
 | 角色编码 | 角色名 | 角色ID(实测) |
 |----------|--------|--------------|
+|`admin`| 超级管理员| 
 | `quality` | 质检员 | 30003 |
 | `staff` | 普通员工 | 30004 |
 | `technician` | 技术员 | 30005 |
