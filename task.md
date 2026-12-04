@@ -168,6 +168,23 @@ RAG 不可用时检索返回空、聊天链路不受影响。
    用 `-Dspring.datasource.url=...127.0.0.1:3307...useSSL=false` 覆盖后容器可正常加载。
 4. 验收复核发现 `llmai-rag` 55 例中 1 例 flaky（Map 顺序），见「实测发现的真实缺陷 4」；已修复并重跑通过。
    教训："跑过一次通过"不等于稳定，涉及集合迭代顺序的用例必须多跑几次或用确定性实现。
+5. **不应在宿主机裸跑 java 测 app（AGENTS.md 已加规范，2026-12-04）**：第一次我直接在宿主机 `java -jar` 起 app，
+   与容器 8081 端口重叠、且打的还是旧代码，走了弯路。项目已有交付容器 `llmai-test-app` + docker-compose.test.yml，
+   应用启动/端到端测试应在 Docker 镜像里做：先 `mvn -o -DskipTests -pl app -am clean package`，
+   再 `docker build -f deploy/Dockerfile.test -t llmai-app:test app/target`，
+   最后 `docker compose -f deploy/docker-compose.test.yml up -d`。
+6. **容器内连宿主机 Qdrant 必须用 host.docker.internal**：local.env 的 `QDRANT_URL=http://127.0.0.1:6333`
+   在容器里指向容器自身，连不上宿主机 Qdrant，建库报 `ConnectException`。已在 docker-compose.test.yml 的
+   command 里补 `--llm.rag.qdrant.base-url=http://host.docker.internal:6333`（命令行参数优先级最高）。
+
+**NVIDIA 端到端实测（2026-12-04，容器 llmai-test-app + 宿主机 qdrant/mysql8）全通过**：
+- 建库 `e2e-kb`：vectorSize=2048（nemotron-3.5-embed-1b 实测维度），embeddingModel 正确；
+- 文本入库（员工手册，1 切片）+ 图片入库（PNG base64，1 切片，sourceType=image，sourceKey 存文件名）；
+- 检索："年假几天"命中文本（score≈0.48）、"病假"命中、
+  跨模态检索"年假"命中 2 点（文本+图片，图片≈0.53/文本≈0.49），证明文本/图片同一向量空间；
+- 健康检查：enabled=true、qdrantReachable=true、embeddingDimension=2048；
+- 文档列表含图片文档（sourceType=image）与文本文档；
+- 清理：删库后 Qdrant 集合删除、MySQL 物理删 `rag_knowledge_bases`/`rag_documents` 中 `e2e-kb` 数据、/tmp 样例已删。
 
 **收尾**：测试用的临时 Qdrant 容器（llmai-qdrant-test）、8092 端口进程、/tmp 日志与上传样例均已清理；
-`rag_knowledge_bases`/`rag_documents` 测试数据已物理清理；交付容器 `llmai-test-app` 未动。
+`rag_knowledge_bases`/`rag_documents` 测试数据已物理清理；交付容器 `llmai-test-app` 保持运行（新镜像）。
