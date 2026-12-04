@@ -82,3 +82,5 @@ services:
       - "--spring.data.redis.host=host.docker.internal"
       - "--spring.data.redis.port=6387"
       - "--storage.minio.endpoint=http://host.docker.internal:9000"
+      # 容器内访问宿主机 Qdrant（local.env 的 127.0.0.1 在容器里指向容器自身，连不上宿主机）
+      - "--llm.rag.qdrant.base-url=http://host.docker.internal:6333"
