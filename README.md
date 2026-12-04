@@ -26,6 +26,7 @@ llmai-parent/
 ├── llmai-git           # Git 操作（JGit）
 ├── llmai-file          # 文件管理
 ├── llmai-agent         # ⭐ AI 业务栈：Agent 编排、LLM 客户端、MCP 集成
+├── llmai-rag           # ⭐ 向量 RAG：Qdrant 检索 + 知识库管理 + 对接 Agent
 └── app                 # ⭐ 启动入口 + Web 层（Controller / 配置）
 ```
 
@@ -37,6 +38,8 @@ llmai-parent/
 | [docs/archive/tech-eval-draft.md](./docs/archive/tech-eval-draft.md) | 技术架构与依赖选型 |
 | [docs/modules/llmai-agent.md](./docs/modules/llmai-agent.md) | llmai-agent 模块设计 |
 | [docs/modules/llmai-skills.md](./docs/modules/llmai-skills.md) | Skills（技能）模块：三层渐进式披露与配置 |
+| [docs/modules/llmai-rag.md](./docs/modules/llmai-rag.md) | **🆕 向量 RAG**：Qdrant 知识库、切片/向量化、Agent 自动注入与 knowledgeSearch 工具 |
+| [docs/frontend/RAG_KNOWLEDGE_BASE_REQUIREMENT.md](./docs/frontend/RAG_KNOWLEDGE_BASE_REQUIREMENT.md) | **🆕 知识库（RAG）前端开发需求**：检索、知识库与文档管理接口 |
 | [docs/design/LLM_Memory.md](./docs/design/LLM_Memory.md) | 记忆系统（滑动窗口历史 + 语义记忆）设计 |
 | [docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md](./docs/changelog/LLM_PROMPT_TOOL_CACHE_LOG.md) | 提示词瘦身 / functionCall 缓存 / 日志全量（含配置与排障速查） |
 | [docs/design/AGENT_RUNTIME_DESIGN.md](./docs/design/AGENT_RUNTIME_DESIGN.md) | **🆕 Agent 运行模型**：ToolOutcome(错误/不可重试) + 批内终止收尾 + 异常一律给人话（参考 pi agent-core） |

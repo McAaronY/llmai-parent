@@ -92,6 +92,10 @@ public class AgentBootstrap {
                       .systemPrompt(resolveSystemPrompt(key, instance, desc))
                       .tools(instance.getTools())
                       .routeExample(instance.getRouteExample())
+                      // RAG 元数据（knowledge-bases 等）：yml 里配了就带到 Agent 上，
+                      // 供 RagContextAugmenter / knowledgeSearch 工具读取；以前这里漏了，
+                      // 导致非 FinanceAgentBootstrap 手工创建的 Agent 拿不到配置的知识库。
+                      .ragMetadata(instance.getRagMetadata())
                       .memoryEnabled(
                           instance.getMemoryEnabled() == null || instance.getMemoryEnabled())
                       .configKey(resolveConfigKey(key, instance.getProvider()))

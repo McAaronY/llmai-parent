@@ -75,3 +75,12 @@
   5. 任何异常都给用户人话（readableFailure），不再出现「处理失败：timeout」/「处理失败：null」；
      请求失败先按 llm.fallback-models 切备用模型重试一次；超时改 llm.http.* 可配
   6. 路由：清单带 [工具: …]、toolHint 校验、默认只执行首条 route、路由历史降级为"仅指代消解"
+13. 上下文增强扩展点 ContextAugmenter（2026-12，对接向量 RAG，见 docs/modules/llmai-rag.md）
+  1. ai/context/ContextAugmenter：在 system 消息「人设 → 技能目录」之后追加一段临时上下文，
+     LlmChatClient 通过 setter 注入（`@Autowired(required=false)`），测试手工装配时保持空列表，
+     不改变构造器签名，既有流程测试零改动
+  2. 单个增强器抛异常只记 WARN 并跳过：向量库/embedding 不可用时对话必须继续
+  3. 按 order() 升序执行，多来源（RAG / 其它检索）可叠加，顺序稳定
+  4. 首个实现：llmai-rag 的 RagContextAugmenter（按 Agent 的 rag-metadata.knowledge-bases 检索）
+  5. 同时修复：AgentBootstrap 以前没把 yml 的 `rag-metadata` 搬到 Agent 上（只有 FinanceAgentBootstrap
+     手工读），导致非 financeAgent 配了知识库也不生效；现在 AgentBuilder.ragMetadata(...) 已补齐

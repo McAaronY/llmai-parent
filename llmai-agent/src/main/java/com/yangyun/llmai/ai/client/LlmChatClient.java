@@ -8,6 +8,7 @@ import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.client.model.ResolvedConfig;
 import com.yangyun.llmai.ai.client.router.ModelRouter;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
+import com.yangyun.llmai.ai.context.ContextAugmenter;
 import com.yangyun.llmai.ai.context.ContextCompactService;
 import com.yangyun.llmai.ai.dto.LlmResult;
 import com.yangyun.llmai.ai.dto.PendingToolCall;
@@ -42,6 +43,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
@@ -97,6 +99,13 @@ public class LlmChatClient {
 
   private final Executor asyncExecutor;
 
+  /**
+   * 上下文增强扩展点（RAG 等）：Spring 容器里由 setter 注入，测试手工装配时保持空列表。
+   *
+   * <p>刻意不改构造器：LlmChatClient 在测试夹具里被手工 new，加构造参数会把所有流程测试一起改掉。
+   */
+  private List<ContextAugmenter> contextAugmenters = List.of();
+
   public LlmChatClient(
       LlmRequestExecutor requestExecutor,
       ModelRouter modelRouter,
@@ -137,6 +146,23 @@ public class LlmChatClient {
     executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
     executor.initialize();
     this.asyncExecutor = executor;
+  }
+
+  /**
+   * 注入上下文增强实现（如 RAG 检索）。没有实现时保持空列表，行为与引入该扩展点之前完全一致。
+   *
+   * <p>Spring 4.x 起 {@code @Autowired(required = false)} 修饰方法：容器里没有任何实现时不会报错。
+   */
+  @Autowired(required = false)
+  public void setContextAugmenters(List<ContextAugmenter> augmenters) {
+    this.contextAugmenters =
+        augmenters == null
+            ? List.of()
+            : augmenters.stream()
+                .filter(java.util.Objects::nonNull)
+                .sorted(java.util.Comparator.comparingInt(ContextAugmenter::order))
+                .toList();
+    log.info("🧩 已装配上下文增强器: {}", this.contextAugmenters.size());
   }
 
   // ==================== 普通对话 ====================
@@ -1377,6 +1403,11 @@ public class LlmChatClient {
     if (skillPrompt != null && !skillPrompt.isBlank()) {
       system.append("\n\n").append(skillPrompt);
     }
+    // 上下文增强（RAG 知识片段）：人设 → 技能目录 → 检索到的知识 → 语义记忆协议
+    String augmented = augmentContext(agent, turn);
+    if (!augmented.isBlank()) {
+      system.append("\n\n").append(augmented);
+    }
     SemanticMemory semantic = null;
     if (semanticMode) {
       // 需求2：先判断系统里是否已有语义记忆（同时把轮号推进到本轮）
@@ -1434,6 +1465,36 @@ public class LlmChatClient {
         messages.stream().map(ChatMessage::role).toList(),
         historyChars);
     return messages;
+  }
+
+  /**
+   * 执行全部上下文增强器，拼成一段可追加到 system 消息的文本。
+   *
+   * <p>单个增强器异常只记 WARN 并跳过：向量库/embedding 服务不可用时对话必须能继续， 不能因为一条知识检索把整轮问答搞挂。
+   */
+  private String augmentContext(Agent agent, Turn turn) {
+    if (contextAugmenters.isEmpty()) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder();
+    for (ContextAugmenter augmenter : contextAugmenters) {
+      try {
+        String block = augmenter.augment(agent, turn.userQuery(), turn.readSessionId());
+        if (block != null && !block.isBlank()) {
+          if (!sb.isEmpty()) {
+            sb.append("\n\n");
+          }
+          sb.append(block);
+        }
+      } catch (Exception e) {
+        log.warn(
+            "⚠️ 上下文增强器 {} 执行失败（不影响本次对话）: agent={} err={}",
+            augmenter.getClass().getSimpleName(),
+            agent.getName(),
+            e.toString());
+      }
+    }
+    return sb.toString();
   }
 
   /**

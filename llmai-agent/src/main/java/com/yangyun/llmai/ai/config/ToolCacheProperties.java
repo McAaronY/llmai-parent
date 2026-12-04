@@ -47,7 +47,7 @@ public class ToolCacheProperties {
    * {@code OkHttpTool} 的失败与拦截文案前缀， 自定义工具可以用自己的错误前缀往这里追加。
    */
   private List<String> excludeResultPrefixes =
-      new ArrayList<>(List.of("【请求失败】", "【已拦截】", "【参数不合法】", "【工具未启用】"));
+      new ArrayList<>(List.of("【请求失败】", "【已拦截】", "【参数不合法】", "【工具未启用】", "【知识库检索失败】"));
 
   /** 测试/手工装配用的「关闭缓存」配置 */
   public static ToolCacheProperties disabled() {

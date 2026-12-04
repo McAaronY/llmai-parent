@@ -18,7 +18,8 @@ import org.springframework.context.annotation.Import;
   com.yangyun.llmai.ai.background.BackgroundAutoConfiguration.class,
   com.yangyun.llmai.ai.cron.CronAutoConfiguration.class,
   com.yangyun.llmai.ai.team.TeamAutoConfiguration.class,
-  com.yangyun.llmai.ai.goal.GoalAutoConfiguration.class
+  com.yangyun.llmai.ai.goal.GoalAutoConfiguration.class,
+  com.yangyun.llmai.rag.config.RagAutoConfiguration.class
 })
 public class AppApplication {
 

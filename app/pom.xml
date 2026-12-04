@@ -49,6 +49,11 @@
         </dependency>
         <dependency>
             <groupId>com.yangyun</groupId>
+            <artifactId>llmai-rag</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.yangyun</groupId>
             <artifactId>llmai-agent</artifactId>
         </dependency>
 

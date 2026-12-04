@@ -87,6 +87,16 @@ public class OpenApiConfig {
         .build();
   }
 
+  /** 知识库（RAG）分组：检索接口 + 后台管理接口。 */
+  @Bean
+  public GroupedOpenApi ragApi() {
+    return GroupedOpenApi.builder()
+        .group("rag")
+        .displayName("AI 知识库（RAG）")
+        .pathsToMatch("/api/rag/**", "/api/admin/rag/**")
+        .build();
+  }
+
   /** 对象存储分组：收录 MinIO/本地文件管理接口（上传/下载/列表/删除/连通性检测）。 */
   @Bean
   public GroupedOpenApi storageApi() {
@@ -120,7 +130,8 @@ public class OpenApiConfig {
             "/api/mes/**",
             "/api/oa/**",
             "/api/bot/**",
-            "/api/storage/**")
+            "/api/storage/**",
+            "/api/rag/**")
         .build();
   }
 }

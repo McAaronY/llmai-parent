@@ -110,3 +110,47 @@
 - [ ] 阶段 5：自检与验证
     - [ ] 补全单元测试
     - [ ] 验证接口三段式响应
+
+---
+
+## 2026-12（接入 Qdrant 向量 RAG 并对接 Agent）
+
+**需求**：接入 Qdrant 向量 RAG，并且对接 agent（团队任务 #1，backend 执行）。
+**设计要点**：新增 `llmai-rag` 模块（Qdrant REST + embedding 抽象 + 切片 + 知识库/文档服务 + Agent 对接件）；
+向量/切片正文放 Qdrant，元数据入 MySQL（`rag_knowledge_bases` / `rag_documents`）；
+Agent 侧两种对接：`rag-metadata.knowledge-bases` 自动注入 system 提示词 + 自动绑定 `knowledgeSearch` 工具；
+RAG 不可用时检索返回空、聊天链路不受影响。
+
+**状态**：进行中（开发 + 单元测试 + 容器实测完成，待用户确认验收）
+
+- [x] 需求调研（llmai-agent 运行时、ToolFactory/@AgentTool、AgentBuilder、LlmChatClient 消息拼装）
+- [x] 新增模块 `llmai-rag`（pom + 根 pom 模块/依赖管理 + app 依赖）
+- [x] 向量层：`QdrantClient`（建集合/写点/检索/删点/删集合/统计/健康，兼容新版 query 与旧版 search）
+- [x] 向量化：`EmbeddingClient` + `OpenAiEmbeddingClient`（OpenAI 兼容）+ `HashEmbeddingClient`（本地零依赖）
+- [x] 切片：`TextChunker`（段落装箱 + 超长段落重叠硬切 + 条数上限截断）
+- [x] 服务：`RagKnowledgeBaseService` / `RagDocumentService` / `RagRetriever`（入库失败补偿、检索失败降级）
+- [x] Agent 对接：`ContextAugmenter` 扩展点（llmai-agent）+ `RagContextAugmenter` + `RagTools` + `RagAgentToolBinder`
+- [x] 表结构：迁移脚本 `007_rag.sql` + `schema.sql` 同步，活库（llmai_flowable_test）已建表
+- [x] 接口：`/api/rag/**`（登录）+ `/api/admin/rag/**`（ADMIN），Swagger 分组「AI 知识库（RAG）」
+- [x] 配置：`llm.rag.*`（application.yml）+ `.env.example` / `local.env` 增加 QDRANT_/EMBEDDING_ 键
+- [x] 单测：llmai-rag 55/55，llmai-agent 全量通过（新增 ContextAugmenterTest 3 例）
+- [x] 容器实测：建库→入库→检索→上传→删文档→删库→权限校验全部通过；真实 Agent 对话验证 system 消息含检索片段
+- [x] 文档：`docs/modules/llmai-rag.md`、`docs/frontend/RAG_KNOWLEDGE_BASE_REQUIREMENT.md`、README/llmai-agent.md 索引
+
+**实测发现的真实缺陷（已修复）**：
+1. **逻辑删除后重建同名知识库撞唯一键（500）**：`uk_rag_knowledge_bases_code` 仍被删除行占用。
+   已改为「连 deleted=1 一起查，命中则复活历史行」，并补单测。
+2. **YAML 数组绑定成 `{0=..., 1=...}` 的 Map**，导致 `knowledge-bases` 解析不出知识库。
+   已在 `RagRetriever.knowledgeBasesOf` 兼容 Collection / Map / 逗号字符串，并补单测。
+3. **AgentBootstrap 丢掉 yml 的 `rag-metadata`**（既有缺陷）：已在 `AgentBootstrap` 补 `.ragMetadata(...)`。
+
+**异常记录**：
+1. 首次 app 打包后容器实测仍是旧代码（`mvn -pl app package` 未重建 fat jar，`BOOT-INF/lib` 内旧 llmai-rag）
+   → 改用 `mvn -pl app clean package` 后生效；后续模块改动要连带 `install` 被依赖模块 + `clean package`。
+2. app 模块 `AgentConfigBootstrapTest` 2 例失败（httpGet 未绑 blogAgent、imageAgent 描述文案），
+   与 task.md 已记录的基线失败一致，非本次引入。
+3. 全量 `mvn -pl app -am test` 的 8 个 Spring 容器测试因 `.env` 指向线上 TiDB 出现 TLS 链校验失败（既有环境问题）；
+   用 `-Dspring.datasource.url=...127.0.0.1:3307...useSSL=false` 覆盖后容器可正常加载。
+
+**收尾**：测试用的临时 Qdrant 容器（llmai-qdrant-test）、8092 端口进程、/tmp 日志与上传样例均已清理；
+`rag_knowledge_bases`/`rag_documents` 测试数据已物理清理；交付容器 `llmai-test-app` 未动。

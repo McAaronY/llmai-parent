@@ -157,6 +157,41 @@ llm:
       - 768x1024
       - 1024x768
 
+  # ----- 向量 RAG（Qdrant，详见 docs/modules/llmai-rag.md）-----
+  # Agent 侧对接：llm.agents.<key>.rag-metadata.knowledge-bases 里写了知识库编码的 Agent，
+  #   1) 每轮提问自动检索并把资料片段拼进 system 消息（auto-inject）
+  #   2) 自动绑定 knowledgeSearch 工具，让模型按需再查
+  # Qdrant / embedding 不可用时检索返回空、对话照常继续（只记 WARN），不会把聊天链路拖挂。
+  rag:
+    enabled: ${LLM_RAG_ENABLED:true}
+    auto-inject: ${LLM_RAG_AUTO_INJECT:true}
+    max-inject-chars: 2000        # 拼进 prompt 的资料片段上限，防 prompt 爆炸
+    qdrant:
+      base-url: ${QDRANT_URL:http://127.0.0.1:6333}
+      api-key: ${QDRANT_API_KEY:}
+      timeout-seconds: 10
+      collection-prefix: llmai_kb_
+      wait-on-write: true         # 写完立即能检索到（本地单机首选）
+    embedding:
+      # openai = 任意 OpenAI 兼容 /v1/embeddings 接口；local = 本地哈希向量（零依赖，仅开发/测试）
+      type: ${EMBEDDING_TYPE:local}
+      base-url: ${EMBEDDING_BASE_URL:}
+      api-key: ${EMBEDDING_API_KEY:}
+      model: ${EMBEDDING_MODEL:text-embedding-3-small}
+      dimension: ${EMBEDDING_DIMENSION:0}   # 0 = 以接口返回为准；local 下为实际维度
+      batch-size: 16
+      timeout-seconds: 30
+    chunk:
+      size: 500                   # 单切片目标字符数
+      overlap: 80                 # 相邻切片重叠，避免一句话被切断
+      max-chunks-per-doc: 500     # 单文档切片上限，防一份超大文件打爆向量库
+      max-doc-chars: 500000       # 单文档正文字符上限
+    retrieval:
+      top-k: 4
+      score-threshold: 0.0        # 0 = 不设阈值，只按 topK 截断（注意：语义模型不相关文本也有 0.7 左右相似度）
+      max-knowledge-bases: 5
+      fail-fast: false            # false = 检索失败返回空，不阻断对话
+
   # ----- Agent 列表 -----
   # llm.agents.<key> 就能新增一个 Agent：desc 给意图识别看，system-prompt 是完整人设。
   # 下面这个 blogAgent 全部靠配置完成，没写一行 Java（需代码绑工具时才改 @AgentTool.agents）。

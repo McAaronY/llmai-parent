@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.yangyun</groupId>
+        <artifactId>llmai-parent</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>llmai-rag</artifactId>
+    <name>llmai-rag</name>
+    <description>向量检索增强（RAG）：Qdrant 向量库 + 文档切片/向量化 + 知识库管理 + 对接 Agent</description>
+
+    <dependencies>
+        <!-- DB 实体 / Mapper / 统一响应 / 业务异常 -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-common</artifactId>
+        </dependency>
+
+        <!-- 工具注解 @AgentTool 与 ContextAugmenter（Agent 上下文增强 SPI） -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-agent</artifactId>
+        </dependency>
+
+        <!-- 文档入库可直接读对象存储里的文件（MinIO / 本地磁盘） -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-file</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- MyBatis-Plus：知识库/文档 CRUD -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -57,6 +57,7 @@
         <module>llmai-git</module>
         <module>llmai-file</module>
         <module>llmai-agent</module>
+        <module>llmai-rag</module>
         <module>llmai-oa</module>
         <module>llmai-user</module>
         <module>llmai-mes</module>
@@ -112,6 +113,11 @@
             <dependency>
                 <groupId>com.yangyun</groupId>
                 <artifactId>llmai-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.yangyun</groupId>
+                <artifactId>llmai-rag</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
