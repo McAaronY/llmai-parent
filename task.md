@@ -1,5 +1,74 @@
 # 任务记录
 
+## 2026-12（部门模块）
+
+**需求**：新增部门模块（组织架构），为请假审批提供「部门主管」审批人来源。用户确认：方式二（app 层编排，
+`llmai-oa` 与 `llmai-flowable` 互不依赖）、先做完部门模块再统一测试。
+
+**状态**：进行中（部门模块开发 + 容器实测已完成；请假流程接入未开始）
+
+- [x] 现状调研（系统原无任何部门概念；无组织架构表、无上级关系；请假表单审批人字段 `approver_id`）
+- [x] 表结构：`departments`（树形，`path`/`level`/`leader_id`/逻辑删除）+ `department_members`（一人可多部门，`is_manager`）；
+      三处同步：`llmai-rbac/sql/rbac-department.sql`（运行期执行）、`migrations/009_department.sql`、`schema.sql`（第 23/24 张表）
+- [x] 实体 + Mapper（`DepartmentEntity` / `DepartmentMemberEntity`，`llmai.rbac.mapper` 已被 MapperScan 覆盖）
+- [x] `DepartmentDtos` + `DepartmentService`（CRUD / 树 / 成员 / 负责人 / 迁移子树 path 重算 / 按人查部门 / 取部门主管）
+- [x] `DepartmentSchemaInitializer`（启动自动建表，幂等）
+- [x] `DepartmentController` → `/api/admin/departments/**`（Swagger「部门管理」，ADMIN 保护）
+- [x] 单测：`DepartmentServiceTest` 16 例 + `RbacServiceTest` 16 例 = **32/32 通过**
+- [x] Docker 容器实测（22 项全通过，见下方记录）
+- [ ] 请假流程接入部门主管（待确认后开发）
+- [ ] `docs/frontend` 部门模块前端需求文档
+- [ ] git 提交
+
+**容器实测记录（2026-12-05，容器 llmai-test-app）**：
+建顶级部门/子部门（level、path 正确）→ 编码重复 400 → 批量加成员 → 重复添加幂等（不新增行）→
+不存在用户 400 → 设负责人（成员校验）→ 非成员设负责人 400 → 部门树（含 children/memberCount）→
+有下级部门删 400 → 按人查部门 → 关键字分页 → **迁移子树 path/level 重算正确**（`/1/2/`→`/3/2/`）→
+移除不存在成员 404 → 清空负责人 → 删除空部门 → 已删部门查询 404（逻辑删除 `deleted=1`）→
+无 token 401 → 参数校验 400。
+
+**实测发现的真实缺陷（已修复）**：
+1. **`addMembers` 并发下撞唯一键抛 500**：先查后插存在竞态（实测因 curl 超时重试而真实触发
+   `Duplicate entry '1-2' for key 'uk_department_members'`）。已在 insert 处捕获 `DuplicateKeyException`
+   按幂等处理，并补单测 `addMembersSwallowsDuplicateKey`。
+2. **`departmentsOfUser` 多做一次聚合查询**：原本会为「按人查部门」额外统计 memberCount，
+   而该接口不展示统计值。已改为只返回基础字段，减少一次查询。
+
+**异常记录**：
+1. `docker build` 经 macOS→colima(sshfs) 传 103MB jar 卡死 >20 分钟。改为先 `colima ssh` 拷到 VM 本地磁盘
+   `/tmp/llmai-build`，再从 VM 内 `docker build`，构建恢复正常。后续大文件镜像构建均走此方式。
+2. 构建完成但残留 `docker build` 进程占 I/O，导致容器启动后所有 Redis/MySQL 请求超时
+   （`redis-cli PING` 耗时 54s，`load average` 高达 24.73）。清理残留进程 + 停掉本次不需要的
+   qdrant/silo 容器后，load 降至 1.67、Redis 恢复 0.36s。
+3. 登录密码不是种子值 `admin12345` 以外的常见值；最终用 `xiaoyang/admin12345` 登录成功。
+4. 测试数据已清理（`department_members`/`departments` 全部删除，自增归零）。
+
+---
+
+## 2026-12（Flowable 流程能力补全：终止/跳转/知会抄送/会签/协助/驳回）
+
+**需求**：用户确认补齐 flowable 全部缺失能力——流程终止、节点跳转、知会/抄送、多实例会签配置、
+多用户协助流程、驳回（驳回已有基础能力，本次复核并补齐「驳回起始节点/指定驳回人恢复」等场景）。
+
+**状态**：进行中（开始 2026-12-05）
+
+- [x] 现状调研（FlowableController 25 接口、ProcessService、NodeConfigService、ProcessEventListener、表结构）
+- [x] 表结构：`flowable_cc_records`（知会/抄送）+ 节点配置扩展会签字段（迁移脚本 008 + `sql/flowable-ext.sql` + schema.sql）
+- [x] 流程终止：`POST /process-instances/{id}/terminate`
+- [x] 节点跳转：`POST /process-instances/{id}/move`（自由跳转，与驳回解耦）
+- [x] 知会/抄送：`POST /process-instances/{id}/cc`、`GET /process-instances/{id}/cc-records`、`GET /cc-records`、`POST /cc-records/{id}/read`
+- [x] 会签配置：改用 BPMN 原生 `multiInstanceLoopCharacteristics`，部署时由 `BpmnMultiInstanceInjector` 注入（方案 A），
+      支持 parallel/sequential + all/ratio 完成条件；不支持 any（原生完成条件看不到每票结论，配置时拒绝）
+- [x] 协助：`POST /tasks/{taskId}/assist`（协办人）、`POST /tasks/{taskId}/transfer`（转办）
+- [x] 驳回：已有能力保留（显式目标 > 节点配置 rejectTarget > 条件分支）
+- [x] 删除硬编码 demo 流程接口 `/deploy-demo`（违反生产级代码规范）
+- [x] 单测：llmai-flowable **51/51 通过**（ProcessServiceTest 20、BpmnMultiInstanceInjectorTest 9、CcServiceTest 8、NodeConfigServiceTest 8、BpmnModelReaderTest 6）
+- [ ] Docker 容器实测（待部门模块完成后统一进行）
+- [ ] 文档：`docs/frontend/OA_MES_Flowable_API_Guide.md` 更新
+- [ ] git 提交
+
+---
+
 ## 2026-12（admin 用户管理模块）
 
 **需求**：admin 新增用户管理模块——增删查改、用户列表、启用/禁用、维护用户基本信息（简历、招聘来源、工资、职位等）。
