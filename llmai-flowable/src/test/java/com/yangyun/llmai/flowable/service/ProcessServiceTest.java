@@ -2,6 +2,10 @@ package com.yangyun.llmai.flowable.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -23,6 +27,8 @@ import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.engine.repository.Deployment;
+import org.flowable.engine.repository.DeploymentQuery;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.repository.ProcessDefinitionQuery;
 import org.flowable.engine.runtime.ActivityInstance;
@@ -34,6 +40,7 @@ import org.flowable.task.api.TaskQuery;
 import org.flowable.task.service.impl.persistence.entity.TaskEntityImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -81,7 +88,8 @@ class ProcessServiceTest {
             new NodeConfigService(nodeConfigMapper),
             nodeConfigMapper,
             nodeEventMapper,
-            multiInstanceInjector);
+            multiInstanceInjector,
+            new BpmnNameWriter());
     when(processEngine.getRepositoryService()).thenReturn(repositoryService);
     when(processEngine.getRuntimeService()).thenReturn(runtimeService);
     when(processEngine.getTaskService()).thenReturn(taskService);
@@ -546,6 +554,213 @@ class ProcessServiceTest {
     when(activity.getActivityId()).thenReturn(ACT_ID);
     when(activity.getActivityName()).thenReturn("审批");
     when(activityQuery.list()).thenReturn(List.of(activity));
+  }
+
+  // ============================================================
+  //  任务多条件过滤
+  // ============================================================
+
+  @Test
+  @DisplayName("任务列表：无任何条件时不调用过滤方法，返回全部")
+  void listTasksWithoutFilter() {
+    TaskQuery taskQuery = mock(TaskQuery.class);
+    when(taskService.createTaskQuery()).thenReturn(taskQuery);
+    when(taskQuery.orderByTaskCreateTime()).thenReturn(taskQuery);
+    when(taskQuery.desc()).thenReturn(taskQuery);
+    when(taskQuery.list()).thenReturn(List.of());
+
+    service.listTasks(null, null, null, null, null);
+
+    verify(taskQuery, never()).taskAssignee(anyString());
+    verify(taskQuery, never()).taskCandidateUser(anyString());
+    verify(taskQuery, never()).taskCandidateGroup(anyString());
+    verify(taskQuery, never()).processInstanceId(anyString());
+    verify(taskQuery, never()).processDefinitionKey(anyString());
+  }
+
+  @Test
+  @DisplayName("任务列表：五个条件全部生效")
+  void listTasksWithAllFilters() {
+    TaskQuery taskQuery = mock(TaskQuery.class);
+    when(taskService.createTaskQuery()).thenReturn(taskQuery);
+    when(taskQuery.orderByTaskCreateTime()).thenReturn(taskQuery);
+    when(taskQuery.desc()).thenReturn(taskQuery);
+    when(taskQuery.taskAssignee(anyString())).thenReturn(taskQuery);
+    when(taskQuery.taskCandidateUser(anyString())).thenReturn(taskQuery);
+    when(taskQuery.taskCandidateGroup(anyString())).thenReturn(taskQuery);
+    when(taskQuery.processInstanceId(anyString())).thenReturn(taskQuery);
+    when(taskQuery.processDefinitionKey(anyString())).thenReturn(taskQuery);
+    when(taskQuery.list()).thenReturn(List.of());
+
+    service.listTasks("2", "3", "hr", INSTANCE_ID, DEF_KEY);
+
+    verify(taskQuery).taskAssignee("2");
+    verify(taskQuery).taskCandidateUser("3");
+    verify(taskQuery).taskCandidateGroup("hr");
+    verify(taskQuery).processInstanceId(INSTANCE_ID);
+    verify(taskQuery).processDefinitionKey(DEF_KEY);
+  }
+
+  @Test
+  @DisplayName("任务列表：空白条件被忽略，避免引擎抛 IllegalArgumentException")
+  void listTasksIgnoresBlankFilters() {
+    TaskQuery taskQuery = mock(TaskQuery.class);
+    when(taskService.createTaskQuery()).thenReturn(taskQuery);
+    when(taskQuery.orderByTaskCreateTime()).thenReturn(taskQuery);
+    when(taskQuery.desc()).thenReturn(taskQuery);
+    when(taskQuery.list()).thenReturn(List.of());
+
+    service.listTasks("  ", "", null, " ", null);
+
+    verify(taskQuery, never()).taskAssignee(anyString());
+    verify(taskQuery, never()).taskCandidateUser(anyString());
+    verify(taskQuery, never()).taskCandidateGroup(anyString());
+    verify(taskQuery, never()).processInstanceId(anyString());
+    verify(taskQuery, never()).processDefinitionKey(anyString());
+  }
+
+  // ============================================================
+  //  删除流程定义 / 部署
+  // ============================================================
+
+  @Test
+  @DisplayName("删除流程定义：无在跑实例时删除其部署")
+  void deleteDefinitionWithoutRunningInstance() {
+    ProcessDefinition definition = definition(DEF_ID, DEF_KEY, 1, "dep-1");
+    ProcessDefinitionQuery processDefinitionQuery = mock(ProcessDefinitionQuery.class);
+    ProcessInstanceQuery processInstanceQuery = mock(ProcessInstanceQuery.class);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.processDefinitionId(DEF_ID)).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.singleResult()).thenReturn(definition);
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.processDefinitionId(DEF_ID)).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.count()).thenReturn(0L);
+
+    FlowableDtos.DeleteDefinitionResponse resp = service.deleteProcessDefinition(DEF_ID);
+
+    assertTrue(resp.getDeleted());
+    assertEquals(DEF_KEY, resp.getProcessKey());
+    verify(repositoryService).deleteDeployment("dep-1", true);
+  }
+
+  @Test
+  @DisplayName("删除流程定义：有在跑实例时拒绝删除")
+  void deleteDefinitionRejectedWhenRunning() {
+    ProcessDefinition definition = definition(DEF_ID, DEF_KEY, 1, "dep-1");
+    ProcessDefinitionQuery processDefinitionQuery = mock(ProcessDefinitionQuery.class);
+    ProcessInstanceQuery processInstanceQuery = mock(ProcessInstanceQuery.class);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.processDefinitionId(DEF_ID)).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.singleResult()).thenReturn(definition);
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.processDefinitionId(DEF_ID)).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.count()).thenReturn(2L);
+
+    BusinessException ex =
+        assertThrows(BusinessException.class, () -> service.deleteProcessDefinition(DEF_ID));
+
+    assertEquals(400, ex.getCode());
+    assertTrue(ex.getMessage().contains("2"));
+    verify(repositoryService, never()).deleteDeployment(anyString(), anyBoolean());
+  }
+
+  @Test
+  @DisplayName("删除流程定义：定义不存在返回 404")
+  void deleteDefinitionNotFound() {
+    ProcessDefinitionQuery processDefinitionQuery = mock(ProcessDefinitionQuery.class);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.processDefinitionId(DEF_ID)).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.singleResult()).thenReturn(null);
+
+    BusinessException ex =
+        assertThrows(BusinessException.class, () -> service.deleteProcessDefinition(DEF_ID));
+
+    assertEquals(404, ex.getCode());
+  }
+
+  @Test
+  @DisplayName("删除部署：部署不存在返回 404")
+  void deleteDeploymentNotFound() {
+    DeploymentQuery deploymentQuery = mock(DeploymentQuery.class);
+    when(repositoryService.createDeploymentQuery()).thenReturn(deploymentQuery);
+    when(deploymentQuery.deploymentId("dep-9")).thenReturn(deploymentQuery);
+    when(deploymentQuery.singleResult()).thenReturn(null);
+
+    BusinessException ex =
+        assertThrows(BusinessException.class, () -> service.deleteDeployment("dep-9"));
+
+    assertEquals(404, ex.getCode());
+  }
+
+  @Test
+  @DisplayName("删除部署：任一版本有在跑实例时拒绝")
+  void deleteDeploymentRejectedWhenRunning() {
+    DeploymentQuery deploymentQuery = mock(DeploymentQuery.class);
+    ProcessDefinitionQuery processDefinitionQuery = mock(ProcessDefinitionQuery.class);
+    ProcessInstanceQuery processInstanceQuery = mock(ProcessInstanceQuery.class);
+    when(repositoryService.createDeploymentQuery()).thenReturn(deploymentQuery);
+    when(deploymentQuery.deploymentId("dep-1")).thenReturn(deploymentQuery);
+    Deployment deployment = deployment();
+    when(deploymentQuery.singleResult()).thenReturn(deployment);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.deploymentId("dep-1")).thenReturn(processDefinitionQuery);
+    ProcessDefinition v1 = definition("d1", DEF_KEY, 1, "dep-1");
+    ProcessDefinition v2 = definition("d2", DEF_KEY, 2, "dep-1");
+    when(processDefinitionQuery.list()).thenReturn(List.of(v1, v2));
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.processDefinitionId(anyString())).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.count()).thenReturn(0L, 1L);
+
+    BusinessException ex =
+        assertThrows(BusinessException.class, () -> service.deleteDeployment("dep-1"));
+
+    assertEquals(400, ex.getCode());
+    verify(repositoryService, never()).deleteDeployment(anyString(), anyBoolean());
+  }
+
+  @Test
+  @DisplayName("删除部署：无在跑实例时删除并返回定义数")
+  void deleteDeploymentSucceeds() {
+    DeploymentQuery deploymentQuery = mock(DeploymentQuery.class);
+    ProcessDefinitionQuery processDefinitionQuery = mock(ProcessDefinitionQuery.class);
+    ProcessInstanceQuery processInstanceQuery = mock(ProcessInstanceQuery.class);
+    when(repositoryService.createDeploymentQuery()).thenReturn(deploymentQuery);
+    when(deploymentQuery.deploymentId("dep-1")).thenReturn(deploymentQuery);
+    Deployment deployment = deployment();
+    when(deploymentQuery.singleResult()).thenReturn(deployment);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(processDefinitionQuery);
+    when(processDefinitionQuery.deploymentId("dep-1")).thenReturn(processDefinitionQuery);
+    ProcessDefinition v1 = definition("d1", DEF_KEY, 1, "dep-1");
+    ProcessDefinition v2 = definition("d2", DEF_KEY, 2, "dep-1");
+    when(processDefinitionQuery.list()).thenReturn(List.of(v1, v2));
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.processDefinitionId(anyString())).thenReturn(processInstanceQuery);
+    when(processInstanceQuery.count()).thenReturn(0L);
+
+    FlowableDtos.DeleteDeploymentResponse resp = service.deleteDeployment("dep-1");
+
+    assertTrue(resp.getDeleted());
+    assertEquals(2, resp.getDeletedDefinitionCount());
+    verify(repositoryService).deleteDeployment("dep-1", true);
+  }
+
+  /** 构造流程定义 mock。 */
+  private static ProcessDefinition definition(
+      String id, String key, int version, String deploymentId) {
+    ProcessDefinition definition = mock(ProcessDefinition.class);
+    when(definition.getId()).thenReturn(id);
+    when(definition.getKey()).thenReturn(key);
+    when(definition.getVersion()).thenReturn(version);
+    when(definition.getDeploymentId()).thenReturn(deploymentId);
+    return definition;
+  }
+
+  /** 构造部署 mock。 */
+  private static Deployment deployment() {
+    Deployment deployment = mock(Deployment.class);
+    when(deployment.getId()).thenReturn("dep-1");
+    when(deployment.getName()).thenReturn("请假流程");
+    return deployment;
   }
 
   /** 注入 JWT 登录态：user_id + username + roles（与 llmai-auth JwtService 签发口径一致）。 */

@@ -28,21 +28,12 @@ CREATE TABLE IF NOT EXISTS flowable_cc_records (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程知会/抄送记录表';
 
 -- ---------- 节点配置扩展：多实例会签 ----------
--- MySQL 8.0 不支持 ADD COLUMN IF NOT EXISTS，用存过判断列是否存在，保证幂等。
-DROP PROCEDURE IF EXISTS add_flowable_node_config_multi_instance;
-CREATE PROCEDURE add_flowable_node_config_multi_instance()
-BEGIN
-    IF NOT EXISTS(SELECT 1 FROM information_schema.columns
-                  WHERE table_schema = DATABASE()
-                    AND table_name = 'flowable_node_configs'
-                    AND column_name = 'multi_instance_type') THEN
-        ALTER TABLE flowable_node_configs
-            ADD COLUMN multi_instance_type VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none 非会签/parallel 并行会签/sequential 串行会签',
-            ADD COLUMN multi_instance_assignees VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）',
-            ADD COLUMN multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all 全部通过/any 任一通过/ratio 按比例',
-            ADD COLUMN multi_instance_ratio INT NULL COMMENT '会签通过比例（%，1~100，仅 ratio 生效）',
-            ADD COLUMN multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名（任务 assignee 表达式引用）';
-    END IF;
-END;
-CALL add_flowable_node_config_multi_instance();
-DROP PROCEDURE IF EXISTS add_flowable_node_config_multi_instance;
+-- 注意：MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，本文件为「手工执行一次」的迁移脚本，
+-- 重复执行会因列已存在而报 1060 Duplicate column name（可忽略）。
+-- 运行期自动补列由 FlowableSchemaInitializer 按 information_schema 判断后执行，无需手工介入。
+ALTER TABLE flowable_node_configs
+    ADD COLUMN multi_instance_type VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none 非会签/parallel 并行会签/sequential 串行会签',
+    ADD COLUMN multi_instance_assignees VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）',
+    ADD COLUMN multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all 全部通过/ratio 按比例',
+    ADD COLUMN multi_instance_ratio INT NULL COMMENT '会签通过比例（%，1~100，仅 ratio 生效）',
+    ADD COLUMN multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名（任务 assignee 表达式引用）';

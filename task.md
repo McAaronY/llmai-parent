@@ -62,10 +62,33 @@
 - [x] 协助：`POST /tasks/{taskId}/assist`（协办人）、`POST /tasks/{taskId}/transfer`（转办）
 - [x] 驳回：已有能力保留（显式目标 > 节点配置 rejectTarget > 条件分支）
 - [x] 删除硬编码 demo 流程接口 `/deploy-demo`（违反生产级代码规范）
-- [x] 单测：llmai-flowable **51/51 通过**（ProcessServiceTest 20、BpmnMultiInstanceInjectorTest 9、CcServiceTest 8、NodeConfigServiceTest 8、BpmnModelReaderTest 6）
-- [ ] Docker 容器实测（待部门模块完成后统一进行）
-- [ ] 文档：`docs/frontend/OA_MES_Flowable_API_Guide.md` 更新
+- [x] **补齐前端对接文档 7.4 节的接口缺口**（2026-12-05，用户确认 A/B/C 方案后实现）：
+  - 多用户任务查询：`GET /tasks` 支持 `assignee`/`candidateUser`/`candidateGroup`/`processInstanceId`/`processDefinitionKey`，多条件 AND
+  - 部署名称生效：新增 `BpmnNameWriter`，把 `processName` 写入 BPMN 的 `<process name>`，流程定义列表 `name` 不再为 null
+  - 删除流程定义/部署：`DELETE /process-definitions/{id}`、`DELETE /deployments/{id}`，有在跑实例时 400 拒绝
+  - 节点跳转路径保持 `/move`（用户确认：同语义不再加 `/jump` 别名），改前端文档与实现对齐
+- [x] 单测：llmai-flowable **68/68 通过**（新增 17 例：任务过滤 3、删除 4、BpmnNameWriter 7、抄送幂等 2、原 51）
+- [x] Docker 容器实测（2026-12-05，33 项全通过，见下方记录）
+- [ ] 文档：`docs/frontend/OA_MES_Flowable_API_Requirement.md` 已更新新接口与会签字段
 - [ ] git 提交
+
+**容器实测记录（2026-12-05 第二轮，33 项）**：
+任务过滤 8 项（无条件/单条件/组合 AND/空条件忽略）→ 删除保护 3 项（有在跑实例 400、定义不存在 404、部署不存在 404）→
+部署带名称并确认定义 name 生效 → 删除定义/部署成功路径 → 抄送 4 项（发起/幂等/我的抄送/标已读/越权 403）→
+跳转参数校验 → 终止（含重复终止 404）→ 会签配置保存/读回/any 拒绝/ratio 缺比例拒绝 →
+**会签真正生效**（并行 all：2 个任务，两人都审批后流程结束）→ 协办/转办 → 删除定义成功。
+
+**实测发现的真实缺陷（已修复）**：
+1. **`flowable-ext.sql` 从未被执行**：`FlowableSchemaInitializer` 只执行 `flowable-node.sql`，导致容器里 `flowable_node_configs` 缺会签字段、`flowable_cc_records` 不存在，
+   所有会签/抄送接口实际返回 500（而单测全 mock，没暴露）。已改为同时执行两个脚本。
+2. **抄送重复不幂等**：`insertIfAbsent` 未先查就 insert，而流程级抄送的 `task_id` 为 NULL，MySQL 唯一索引不约束 NULL，
+   重复抄送会真的重复插入（实测 2 行变 4 行）。已改为先查 + 异常兼底，并返回 `skipped` 字段。
+3. **存储过程无法被 ScriptUtils 执行**：`flowable-ext.sql` 原用存储过程补列，而 ScriptUtils 不支持 `DELIMITER`。
+   已改为 Java 侧按 `information_schema` 判断后 `ALTER`（已实测：删列/删表后重启自动补齐）。
+4. **`/jump` 路由漏写**：当时编辑失败未重试，导致源码无该路径。按用户意见不再加别名，直接对齐 `/move`。
+
+**环境异常**：colima 用 sshfs 挂载宿主机文件系统，`docker build` 的 `COPY` 传 103MB jar 会卡死；
+改为先 `colima ssh` 拷到 VM 本地磁盘再构建（本次 2 秒完成）。
 
 ---
 
@@ -142,7 +165,7 @@
 - [x] 管理 API（StorageController + 单测 11/11）
 - [x] 图片/聊天上传链路接入（ImageTools / AiImageController / AiRouterController）
 - [x] 全量单测 + 构建 + 容器部署 + curl 验证（minio 实测：info/upload/list/download/delete 全通 + file_records 落库）
-- [ ] 文档（设计说明 + docs/frontend 前端需求 + README/AGENTS 索引）
+- [x] 文档（设计说明 + docs/frontend 前端需求 + README/AGENTS 索引）
 - [x] git 提交（e3c1851）
 
 **验证结论（容器实测）**：

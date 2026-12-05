@@ -146,6 +146,21 @@ class CcServiceTest {
     stubInstance();
     when(ccRecordMapper.insert(any(FlowableCcRecordEntity.class)))
         .thenThrow(new DuplicateKeyException("uk_flowable_cc_records"));
+    // 先查未命中（模拟并发），插入撞唯一键后按幂等跳过
+    when(ccRecordMapper.selectOne(any())).thenReturn(null);
+    FlowableDtos.CcRequest req = new FlowableDtos.CcRequest();
+    req.setReceiverIds(List.of("7"));
+
+    FlowableDtos.CcCreateResponse resp = service.create(INSTANCE_ID, req);
+
+    assertThat(resp.getCreated()).isEmpty();
+    assertThat(resp.getSkipped()).isEqualTo(1);
+  }
+
+  @Test
+  void createSkipsExistingRecordBeforeInsert() {
+    stubInstance();
+    // 流程级抄送 task_id 为 NULL，MySQL 唯一索引不约束 NULL，必须靠先查去重
     FlowableCcRecordEntity existing = new FlowableCcRecordEntity();
     existing.setId(9L);
     existing.setReceiverId("7");
@@ -156,10 +171,9 @@ class CcServiceTest {
 
     FlowableDtos.CcCreateResponse resp = service.create(INSTANCE_ID, req);
 
-    assertThat(resp.getCreated())
-        .singleElement()
-        .extracting(FlowableDtos.CcRecordResponse::getId)
-        .isEqualTo(9L);
+    verify(ccRecordMapper, never()).insert(any(FlowableCcRecordEntity.class));
+    assertThat(resp.getCreated()).isEmpty();
+    assertThat(resp.getSkipped()).isEqualTo(1);
   }
 
   @Test

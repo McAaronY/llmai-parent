@@ -58,12 +58,40 @@ public class FlowableDtos {
     private String processName;
   }
 
-  /** 部署结果。 */
+  /**
+   * 部署结果。
+   *
+   * <p>name 为部署名称（前端传入的 processName），与流程定义列表里的 name（BPMN 中 <process name>） 已在部署时保持一致。
+   */
   @Data
   public static class DeployResponse {
     private String id;
 
     private String name;
+  }
+
+  /** 删除流程定义版本的结果。 */
+  @Data
+  public static class DeleteDefinitionResponse {
+    private String definitionId;
+    private String deploymentId;
+    private String processKey;
+
+    /** 是否已删除（成功恒 true，失败抛异常不返回）。 */
+    private Boolean deleted;
+  }
+
+  /** 删除部署的结果。 */
+  @Data
+  public static class DeleteDeploymentResponse {
+    private String deploymentId;
+    private String name;
+
+    /** 本次连带删除的流程定义版本数。 */
+    private Integer deletedDefinitionCount;
+
+    /** 是否已删除（成功恒 true，失败抛异常不返回）。 */
+    private Boolean deleted;
   }
 
   /** 流程定义（列表项）。 */
@@ -390,8 +418,11 @@ public class FlowableDtos {
   public static class CcCreateResponse {
     private String processInstanceId;
 
-    /** 实际新建的抄送记录列表（给本人抄送时跳过，故可能少于请求的接收人数）。 */
+    /** 实际新建的抄送记录列表（给本人抄送或记录已存在时跳过，故可能少于请求的接收人数）。 */
     private List<CcRecordResponse> created;
+
+    /** 因记录已存在而跳过的接收人数（幂等重复抄送时提示用）。 */
+    private Integer skipped;
   }
 
   /** 抄送列表查询条件（“我的抄送”默认只查当前用户）。 */

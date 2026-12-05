@@ -141,12 +141,19 @@
 
 | 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
 |------|------|------|----------|----------|
-| POST | `/deploy-demo` | 部署示例流程（含审批 userTask） | 无 | `Deployment`（含 `id`/`name`） |
 | POST | `/deploy` | 部署流程（JSON，来自流程编辑器） | Body: `DeployRequest`（`xml` 必填；`processKey`/`processName` 可选，缺省取 XML 内第一个流程） | `DeployResponse`（`id`/`name`） |
 | POST | `/deploy`（multipart） | 部署流程（文件上传） | `file`（.bpmn/.xml）+ 可选 `processKey`/`processName` | `DeployResponse` |
 | GET | `/process-definitions` | 流程定义列表（每 key 最新） | 无 | `List<ProcessDefinitionResponse>`（`id`/`key`/`name`/`version`/`deploymentId`） |
 | GET | `/process-definitions/{definitionId}/diagram` | 流程定义图 | Path | `DiagramResponse`（`xml` + `activeActivityIds=[]`） |
 | GET | `/process-instances/{instanceId}/diagram` | 流程实例图（高亮当前节点） | Path | `DiagramResponse`（`xml` + `activeActivityIds`） |
+| DELETE | `/process-definitions/{definitionId}` | 删除流程定义版本 | Path | `DeleteDefinitionResponse`（`definitionId`/`deploymentId`/`processKey`/`deleted`） |
+| DELETE | `/deployments/{deploymentId}` | 删除整个部署（含全部版本） | Path | `DeleteDeploymentResponse`（`deploymentId`/`name`/`deletedDefinitionCount`/`deleted`） |
+
+> **流程名称**：`deploy` 传入的 `processName` 会在部署时写入 BPMN 的 `<process name>`，
+> 因此 `GET /process-definitions` 返回的 `name` 即为该名称（不再为 null）。
+
+> **删除保护**：待删定义/部署下存在运行中实例时返回 `code=400`，需先终止实例再删，
+> 避免静默杀死业务实例或断开实例与定义的关联。
 
 > 流程图接口返回 BPMN XML（`data.xml`），前端用现有 bpmn-js 只读查看器渲染；
 > 实例模式下 `activeActivityIds` 用于高亮当前活动节点。
@@ -158,15 +165,49 @@
 | POST | `/start` | 启动流程（可带变量） | Body: `StartProcessRequest`（`processKey` 必填；`businessKey`/`variables` 可选） | `ProcessInstanceResponse` |
 | POST | `/start/{processKey}` | 启动流程（兼容旧接口，无变量） | Path | `ProcessInstance` |
 | GET | `/process-instances/{instanceId}` | 实例状态（含已结束） | Path | `ProcessInstanceResponse`（`finished`/`activityIds`/`activityNames`） |
+| POST | `/process-instances/{instanceId}/terminate` | **终止流程实例** | Path + Body: `TerminateRequest`（`reason` 可选） | `TerminateResponse`（`processInstanceId`/`reason`/`finished`） |
+| POST | `/process-instances/{instanceId}/move` | **节点自由跳转** | Path + Body: `MoveRequest` | `MoveResponse` |
+
+**终止权限**：流程发起人或 `admin`；终止为引擎级删除（历史记录保留）。
+实例已结束时返回 `code=404`。
+
+**跳转请求 `MoveRequest`**：
+```json
+{
+  "sourceActivityId": "approve",   // 可选，源节点；缺省取当前活动节点，多节点时必须指定
+  "targetActivityId": "hr",        // 必填，目标节点 activityId
+  "comment": "特殊审批，跳过主管"   // 可选，记入引擎评论
+}
+```
+
+### 知会 / 抄送
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| POST | `/process-instances/{instanceId}/cc` | 发起抄送（不传 `taskId` 为流程级，传则为任务级） | Path + Body: `CcRequest`（`receiverIds` 必填，`taskId`/`content` 可选） | `CcCreateResponse`（`created`/`skipped`） |
+| GET | `/process-instances/{instanceId}/cc-records` | 某实例的全部抄送记录 | Path | `List<CcRecordResponse>` |
+| GET | `/cc-records` | 我的抄送（分页，只看接收人为自己的） | Query: `page`/`pageSize`/`readStatus`（可选） | `Page<CcRecordResponse>` |
+| POST | `/cc-records/{id}/read` | 标记抄送已读 | Path | `CcRecordResponse` |
+
+**幂等**：同一实例 + 同一任务 + 同一接收人重复抄送不会重复插入，返回值里
+`created` 只含新建记录，`skipped` 为因已存在跳过的接收人数。
+流程级抄送（`taskId` 为空）尤其依赖该代码层去重：MySQL 唯一索引不约束 NULL。
+
+**权限**：`POST /cc-records/{id}/read` 只能标记发给自己的记录，否则 `code=403`。
 
 ### 任务
 
 | 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
 |------|------|------|----------|----------|
-| GET | `/tasks` | 任务列表 | Query: `assignee`（可选，空查全部） | `List<Task>` |
+| GET | `/tasks` | 任务列表（多条件 AND 过滤） | Query: `assignee`/`candidateUser`/`candidateGroup`/`processInstanceId`/`processDefinitionKey`（均可选，全空查全部） | `List<Task>` |
 | GET | `/tasks/{taskId}` | 任务详情 | Path | `TaskDetailResponse`（任务字段 + `nodeConfig` + `variables`） |
 | POST | `/complete/{taskId}` | 完成任务（兼容旧接口） | Path | 无数据 |
 | POST | `/tasks/{taskId}/approval` | **审批（通过/退回）** | Path + Body: `ApprovalRequest` | `ApprovalResponse` |
+| POST | `/tasks/{taskId}/assist` | **添加协办人**（协办人获得办理权，原办理人保留） | Path + Body: `AssistRequest`（`userIds` 必填，上限 20） | `AssistResponse`（`taskId`/`assistUserIds`） |
+| POST | `/tasks/{taskId}/transfer` | **转办**（原办理人失去办理权） | Path + Body: `TransferRequest`（`targetUserId` 必填） | `TransferResponse`（`taskId`/`fromUserId`/`toUserId`） |
+
+> **多用户任务查询**：多角色矩阵测试时按 `candidateGroup`/`candidateUser` 过滤候选任务，
+> 按 `processInstanceId` 收敛到单个实例，避免翻全表；多条件同时传入时按 AND 组合。
 
 **审批请求 `ApprovalRequest`**：
 ```json
@@ -198,17 +239,34 @@
 **节点配置请求 `NodeConfigRequest`**：
 ```json
 {
-  "roles": "admin,manager",   // 角色编码，逗号分隔（对应 RBAC 角色）
-  "users": "1,2",             // 用户ID，逗号分隔；角色与用户任一命中即可处理任务
-  "eventStart": 1,            // 记录节点开始事件：1 是 0 否
-  "eventResult": 1,           // 记录节点结果事件（完成/取消）：1 是 0 否
-  "rejectTarget": "apply"     // 审批退回跳转目标节点 activityId（可选）
+  "roles": "admin,manager",      // 角色编码，逗号分隔（对应 RBAC 角色）
+  "users": "1,2",                // 用户ID，逗号分隔；角色与用户任一命中即可处理任务
+  "eventStart": 1,                // 记录节点开始事件：1 是 0 否
+  "eventResult": 1,               // 记录节点结果事件（完成/取消）：1 是 0 否
+  "rejectTarget": "apply",       // 审批退回跳转目标节点 activityId（可选）
+
+  "multiInstanceType": "parallel",       // 会签类型：none 非会签 / parallel 并行 / sequential 串行
+  "multiInstanceAssignees": "1,2,3",      // 会签人用户ID，逗号分隔；类型非 none 时必填
+  "multiInstanceCompletion": "all",      // 完成条件：all 全部通过 / ratio 按比例（不支持 any）
+  "multiInstanceRatio": 60,              // 通过比例 %（1~100），仅 completion=ratio 必填
+  "multiInstanceVariable": "assignee"    // 会签人循环变量名，默认 assignee
 }
 ```
 
+**会签实现方式**：会签配置在**部署时**固化为 BPMN 原生 `multiInstanceLoopCharacteristics`
+（并行/串行 + 完成条件由引擎保证），因此：
+
+- 修改会签配置后**必须重新部署流程**才生效（新版本不影响已在跑的实例）；
+- 启动流程时平台按配置写入会签人集合变量，BPMN 的 userTask 用 `${assignee}` 取当前会签人；
+- **不支持的 `any`（任一通过）** 在配置保存时直接返回 400：原生完成条件只看已办数量、看不到每票结论，
+  提供该选项会给出语义错误的能力。
+
 **生效时机**：保存配置后，**新创建**的任务自动获得 `candidateGroups`/`candidateUsers`
-（已存在的任务不追溯）；事件开关对**新发生**的节点事件生效。
-修改配置**无需重新部署流程**。
+（已存在的任务不追溯）；事件开关对**新发生**的节点事件生效，
+这两类修改**无需重新部署流程**。
+
+但**会签字段（`multiInstanceType` 等）例外**：它写入的是 BPMN 多实例定义，
+必须**重新部署流程**才对新建实例生效（已在跑的实例不受影响）。
 
 ### 节点事件（开始/结果 + 节点内容）
 

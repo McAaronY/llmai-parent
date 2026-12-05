@@ -85,6 +85,7 @@ public class ProcessService {
   private final FlowableNodeConfigMapper nodeConfigMapper;
   private final FlowableNodeEventMapper nodeEventMapper;
   private final BpmnMultiInstanceInjector multiInstanceInjector;
+  private final BpmnNameWriter nameWriter;
 
   // ============================================================
   //  部署
@@ -128,6 +129,8 @@ public class ProcessService {
     }
     // 会签节点配置在部署时固化为 BPMN 多实例定义（配置变更需重新部署，不影响已在跑的实例）
     String effectiveXml = multiInstanceInjector.inject(xml, effectiveKey);
+    // 前端传入的流程名称写进 <process name>，否则流程定义列表的 name 仍为 null
+    effectiveXml = nameWriter.writeProcessName(effectiveXml, effectiveKey, processName);
     RepositoryService repositoryService = processEngine.getRepositoryService();
     String resource = effectiveKey + ".bpmn20.xml";
     Deployment deployment;
@@ -176,7 +179,86 @@ public class ProcessService {
     return result;
   }
 
-  /** 流程定义流程图（BPMN XML）。 */
+  /**
+   * 删除单个流程定义（仅该版本；部署下还有其他版本时保留部署）。
+   *
+   * <p>存在该定义的在跑实例时拒删（否则会断开实例与定义的关联，历史也查不到流程图）。
+   */
+  @Transactional
+  public FlowableDtos.DeleteDefinitionResponse deleteProcessDefinition(String definitionId) {
+    ProcessDefinition definition = requireDefinition(definitionId);
+    long running = countRunningInstancesOfDefinition(definition.getId());
+    if (running > 0) {
+      throw new BusinessException(400, "该流程定义下存在运行中的实例 " + running + " 个，请先终止后再删除");
+    }
+    RepositoryService repositoryService = processEngine.getRepositoryService();
+    repositoryService.deleteDeployment(definition.getDeploymentId(), true);
+    log.info(
+        "流程定义已删除: id={} key={} version={} deploymentId={}",
+        definition.getId(),
+        definition.getKey(),
+        definition.getVersion(),
+        definition.getDeploymentId());
+    FlowableDtos.DeleteDefinitionResponse r = new FlowableDtos.DeleteDefinitionResponse();
+    r.setDefinitionId(definition.getId());
+    r.setDeploymentId(definition.getDeploymentId());
+    r.setProcessKey(definition.getKey());
+    r.setDeleted(true);
+    return r;
+  }
+
+  /**
+   * 删除整个部署（含该部署下的所有版本与流程模型）。
+   *
+   * <p>存在任意版本的在跑实例时拒删，避免静默杀死业务实例；需要先逐个终止。
+   */
+  @Transactional
+  public FlowableDtos.DeleteDeploymentResponse deleteDeployment(String deploymentId) {
+    RepositoryService repositoryService = processEngine.getRepositoryService();
+    Deployment deployment =
+        repositoryService.createDeploymentQuery().deploymentId(deploymentId).singleResult();
+    if (deployment == null) {
+      throw new BusinessException(404, "部署不存在: " + deploymentId);
+    }
+    List<ProcessDefinition> definitions =
+        repositoryService.createProcessDefinitionQuery().deploymentId(deploymentId).list();
+    for (ProcessDefinition definition : definitions) {
+      long running = countRunningInstancesOfDefinition(definition.getId());
+      if (running > 0) {
+        throw new BusinessException(
+            400,
+            "流程 "
+                + definition.getKey()
+                + ":"
+                + definition.getVersion()
+                + " 存在运行中的实例 "
+                + running
+                + " 个，请先终止后再删除");
+      }
+    }
+    repositoryService.deleteDeployment(deploymentId, true);
+    log.info(
+        "部署已删除: deploymentId={} name={} 定义数={}",
+        deploymentId,
+        deployment.getName(),
+        definitions.size());
+    FlowableDtos.DeleteDeploymentResponse r = new FlowableDtos.DeleteDeploymentResponse();
+    r.setDeploymentId(deploymentId);
+    r.setName(deployment.getName());
+    r.setDeletedDefinitionCount(definitions.size());
+    r.setDeleted(true);
+    return r;
+  }
+
+  /** 统计指定流程定义版本下的在跑实例数。 */
+  private long countRunningInstancesOfDefinition(String definitionId) {
+    return processEngine
+        .getRuntimeService()
+        .createProcessInstanceQuery()
+        .processDefinitionId(definitionId)
+        .count();
+  }
+
   public FlowableDtos.DiagramResponse getDefinitionDiagram(String definitionId) {
     ProcessDefinition definition = requireDefinition(definitionId);
     FlowableDtos.DiagramResponse r = new FlowableDtos.DiagramResponse();
@@ -316,16 +398,46 @@ public class ProcessService {
   // ============================================================
 
   /**
-   * 任务列表（assignee 为空时查全部）。 注意：Flowable 6.8 的 taskAssignee(null) 会抛
+   * 任务列表（多条件过滤，全部为空时查全部）。
+   *
+   * <p>注意：Flowable 6.8 的 taskAssignee(null) / taskCandidateUser(null) 会抛
    * FlowableIllegalArgumentException，必须判空后才可调。
+   *
+   * @param assignee 办理人
+   * @param candidateUser 候选用户（含未被领取的候选任务）
+   * @param candidateGroup 候选组（匹配 JWT roles）
+   * @param processInstanceId 流程实例 ID
+   * @param processDefinitionKey 流程定义 key
    */
-  public List<FlowableDtos.TaskResponse> listTasks(String assignee) {
+  public List<FlowableDtos.TaskResponse> listTasks(
+      String assignee,
+      String candidateUser,
+      String candidateGroup,
+      String processInstanceId,
+      String processDefinitionKey) {
     TaskService taskService = processEngine.getTaskService();
     var query = taskService.createTaskQuery().orderByTaskCreateTime().desc();
-    if (assignee != null && !assignee.isBlank()) {
+    if (isPresent(assignee)) {
       query = query.taskAssignee(assignee.trim());
     }
+    if (isPresent(candidateUser)) {
+      query = query.taskCandidateUser(candidateUser.trim());
+    }
+    if (isPresent(candidateGroup)) {
+      query = query.taskCandidateGroup(candidateGroup.trim());
+    }
+    if (isPresent(processInstanceId)) {
+      query = query.processInstanceId(processInstanceId.trim());
+    }
+    if (isPresent(processDefinitionKey)) {
+      query = query.processDefinitionKey(processDefinitionKey.trim());
+    }
     return query.list().stream().map(this::toTaskResponse).toList();
+  }
+
+  /** 字符串参数是否有效（非 null 且非空白）。 */
+  private static boolean isPresent(String value) {
+    return value != null && !value.isBlank();
   }
 
   /** Task 实体 → 前端 DTO（避开引擎实体在命令上下文外序列化懒加载属性的 NPE）。 */

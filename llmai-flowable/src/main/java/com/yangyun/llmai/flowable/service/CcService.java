@@ -82,31 +82,39 @@ public class CcService {
       throw new BusinessException(400, "抄送接收人不能为空（或全部为抄送人自己）");
     }
     List<FlowableDtos.CcRecordResponse> created = new ArrayList<>();
+    int skipped = 0;
     for (String receiver : receivers) {
-      created.add(
-          toResponse(
-              insertIfAbsent(
-                  processInstanceId,
-                  definitionKey,
-                  taskId,
-                  activityId,
-                  senderId,
-                  receiver,
-                  trimToNull(req.getContent()))));
+      FlowableCcRecordEntity record =
+          insertIfAbsent(
+              processInstanceId,
+              definitionKey,
+              taskId,
+              activityId,
+              senderId,
+              receiver,
+              trimToNull(req.getContent()));
+      if (record == null) {
+        skipped++;
+        continue;
+      }
+      created.add(toResponse(record));
     }
     log.info(
-        "流程抄送完成: instanceId={} taskId={} sender={} receivers={}",
+        "流程抄送完成: instanceId={} taskId={} sender={} 接收人={} 新增={} 已存在={}",
         processInstanceId,
         taskId,
         senderId,
-        receivers);
+        receivers.size(),
+        created.size(),
+        skipped);
     FlowableDtos.CcCreateResponse r = new FlowableDtos.CcCreateResponse();
     r.setProcessInstanceId(processInstanceId);
     r.setCreated(created);
+    r.setSkipped(skipped);
     return r;
   }
 
-  /** 幂等插入：唯一键冲突时返回已存在的记录。 */
+  /** 幂等插入：已存在或唯一键冲突时返回 null。 */
   private FlowableCcRecordEntity insertIfAbsent(
       String processInstanceId,
       String definitionKey,
@@ -115,6 +123,17 @@ public class CcService {
       String senderId,
       String receiverId,
       String content) {
+    // 先查：流程级抄送的 task_id 为 NULL，而 MySQL 唯一索引不约束 NULL（多行 NULL 不算重复），
+    // 单靠 uk_flowable_cc_records 兜不住重复抄送，必须先在代码层去重
+    FlowableCcRecordEntity existing = findRecord(processInstanceId, taskId, receiverId);
+    if (existing != null) {
+      log.info(
+          "抄送记录已存在，跳过重复插入: instanceId={} taskId={} receiver={}",
+          processInstanceId,
+          taskId,
+          receiverId);
+      return null;
+    }
     FlowableCcRecordEntity entity = new FlowableCcRecordEntity();
     entity.setProcessInstanceId(processInstanceId);
     entity.setProcessDefinitionKey(definitionKey);
@@ -128,8 +147,9 @@ public class CcService {
       ccRecordMapper.insert(entity);
       return entity;
     } catch (DuplicateKeyException e) {
-      log.info("抄送记录已存在，跳过重复插入: instanceId={} receiver={}", processInstanceId, receiverId);
-      return findRecord(processInstanceId, taskId, receiverId);
+      // 并发下先查后插仍可能撞唯一键（task_id 非 NULL 时），按幂等处理
+      log.info("抄送记录并发已存在，跳过重复插入: instanceId={} receiver={}", processInstanceId, receiverId);
+      return null;
     }
   }
 

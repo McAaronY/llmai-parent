@@ -1,6 +1,10 @@
 package com.yangyun.llmai.flowable.config;
 
 import jakarta.annotation.PostConstruct;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
 import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,7 +14,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 
 /**
- * Flowable 业务表初始化（节点配置 / 节点事件记录）。
+ * Flowable 业务表初始化（节点配置 / 节点事件记录 / 知会拄送）。
  *
  * <p>只负责<b>执行 SQL 脚本</b>，不内联任何建表语句：DDL 单一定义在 {@code classpath:sql/flowable-node.sql}（幂等，IF NOT
  * EXISTS）。 脚本内容与 {@code app/.../migrations/004_flowable_node.sql} 及 {@code app/.../schema.sql}
@@ -31,16 +35,71 @@ public class FlowableSchemaInitializer {
 
   private static final String SCHEMA_SCRIPT = "sql/flowable-node.sql";
 
+  /** 扩展脚本：知会/拄送表（幂等）。 */
+  private static final String EXT_SCRIPT = "sql/flowable-ext.sql";
+
+  /** 会签字段：旧库升级时需补的列，定义与 schema.sql 保持一致。 */
+  private static final Map<String, String> MULTI_INSTANCE_COLUMNS =
+      new LinkedHashMap<>() {
+        {
+          put(
+              "multi_instance_type",
+              "VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none 非会签/parallel 并行会签/sequential 串行会签'");
+          put("multi_instance_assignees", "VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）'");
+          put(
+              "multi_instance_completion",
+              "VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all 全部通过/ratio 按比例'");
+          put("multi_instance_ratio", "INT NULL COMMENT '会签通过比例（%，1~100，仅 ratio 生效）'");
+          put(
+              "multi_instance_variable",
+              "VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名（任务 assignee 表达式引用）'");
+        }
+      };
+
   private final DataSource dataSource;
 
   @PostConstruct
   public void init() {
     try (var connection = dataSource.getConnection()) {
       ScriptUtils.executeSqlScript(connection, new ClassPathResource(SCHEMA_SCRIPT));
-      log.info("Flowable 业务表初始化完成: {}", SCHEMA_SCRIPT);
+      ScriptUtils.executeSqlScript(connection, new ClassPathResource(EXT_SCRIPT));
+      addMultiInstanceColumns(connection);
+      log.info("Flowable 业务表初始化完成: {} + {}", SCHEMA_SCRIPT, EXT_SCRIPT);
     } catch (Exception e) {
       log.error("Flowable 业务表初始化失败，应用退出", e);
       throw new IllegalStateException("Flowable 业务表初始化失败：" + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * 给 flowable_node_configs 补会签字段（旧库升级）。
+   *
+   * <p>为什么放在 Java 而非 SQL 脚本：MySQL 不支持 {@code ADD COLUMN IF NOT EXISTS}， 而用存储过程实现幂等时 {@code
+   * ScriptUtils} 无法处理（它不支持 DELIMITER 语句）。 故按 information_schema 查现有列，缺哪列补哪列，保证幂等且可重复执行。
+   */
+  private void addMultiInstanceColumns(java.sql.Connection connection) throws Exception {
+    Set<String> existing = new LinkedHashSet<>();
+    String sql =
+        "SELECT column_name FROM information_schema.columns "
+            + "WHERE table_schema = DATABASE() AND table_name = 'flowable_node_configs'";
+    try (var statement = connection.prepareStatement(sql);
+        var rs = statement.executeQuery()) {
+      while (rs.next()) {
+        existing.add(rs.getString(1).toLowerCase());
+      }
+    }
+    for (Map.Entry<String, String> column : MULTI_INSTANCE_COLUMNS.entrySet()) {
+      if (existing.contains(column.getKey())) {
+        continue;
+      }
+      try (var statement = connection.createStatement()) {
+        statement.execute(
+            "ALTER TABLE flowable_node_configs ADD COLUMN "
+                + column.getKey()
+                + " "
+                + column.getValue());
+      }
+      log.info("flowable_node_configs 补充会签列: {}", column.getKey());
     }
   }
 }

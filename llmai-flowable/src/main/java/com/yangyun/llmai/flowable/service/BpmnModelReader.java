@@ -25,6 +25,12 @@ final class BpmnModelReader {
     return CONVERTER.convertToBpmnModel(provider, true, true);
   }
 
+  /** BpmnModel 回写为 BPMN XML（保留 BPMNDiagram 图形段）。 */
+  static String toXml(BpmnModel model) {
+    return new String(
+        CONVERTER.convertToXML(model, StandardCharsets.UTF_8.name()), StandardCharsets.UTF_8);
+  }
+
   /** 取第一个流程定义的 key；无流程时返回 null。 */
   static String firstProcessKey(String xml) {
     Process process = firstProcess(parse(xml));

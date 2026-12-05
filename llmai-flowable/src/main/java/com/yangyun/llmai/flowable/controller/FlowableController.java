@@ -86,6 +86,22 @@ public class FlowableController {
     return Resp.ok(processService.getDefinitionDiagram(definitionId));
   }
 
+  /** 删除单个流程定义版本（存在在跑实例时拒绝）。 */
+  @DeleteMapping("/process-definitions/{definitionId}")
+  @Operation(summary = "删除流程定义版本")
+  public Result<FlowableDtos.DeleteDefinitionResponse> deleteDefinition(
+      @PathVariable String definitionId) {
+    return Resp.ok(processService.deleteProcessDefinition(definitionId));
+  }
+
+  /** 删除整个部署（含该部署下所有流程定义版本）。 */
+  @DeleteMapping("/deployments/{deploymentId}")
+  @Operation(summary = "删除部署")
+  public Result<FlowableDtos.DeleteDeploymentResponse> deleteDeployment(
+      @PathVariable String deploymentId) {
+    return Resp.ok(processService.deleteDeployment(deploymentId));
+  }
+
   /** 流程实例流程图（BPMN XML + 当前活动节点高亮）。 */
   @GetMapping("/process-instances/{instanceId}/diagram")
   @Operation(summary = "流程实例流程图")
@@ -174,12 +190,22 @@ public class FlowableController {
   //  任务
   // ============================================================
 
-  /** 任务列表（assignee 可选）。 */
+  /**
+   * 任务列表（多条件过滤，支持办理人、候选用户、候选组、流程实例、流程定义）。
+   *
+   * <p>多个条件同时传入时按 AND 过滤。
+   */
   @GetMapping("/tasks")
-  @Operation(summary = "任务列表")
+  @Operation(summary = "任务列表（多条件过滤）")
   public Result<List<FlowableDtos.TaskResponse>> getTasks(
-      @RequestParam(value = "assignee", required = false) String assignee) {
-    return Resp.ok(processService.listTasks(assignee));
+      @RequestParam(value = "assignee", required = false) String assignee,
+      @RequestParam(value = "candidateUser", required = false) String candidateUser,
+      @RequestParam(value = "candidateGroup", required = false) String candidateGroup,
+      @RequestParam(value = "processInstanceId", required = false) String processInstanceId,
+      @RequestParam(value = "processDefinitionKey", required = false) String processDefinitionKey) {
+    return Resp.ok(
+        processService.listTasks(
+            assignee, candidateUser, candidateGroup, processInstanceId, processDefinitionKey));
   }
 
   /** 任务详情（含节点配置与流程变量）。 */

@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS flowable_node_configs (
     event_start            INT NOT NULL DEFAULT 0 COMMENT '记录节点开始事件：1是 0否',
     event_result           INT NOT NULL DEFAULT 0 COMMENT '记录节点结果事件：1是 0否',
     reject_target          VARCHAR(255) NULL COMMENT '审批退回目标节点ID',
+    multi_instance_type    VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none 非会签/parallel 并行会签/sequential 串行会签',
+    multi_instance_assignees VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）',
+    multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all 全部通过/ratio 按比例',
+    multi_instance_ratio   INT NULL COMMENT '会签通过比例（%，1~100，仅 ratio 生效）',
+    multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名（任务 assignee 表达式引用）',
     created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     UNIQUE KEY uk_flowable_node_configs (process_definition_key, activity_id)
