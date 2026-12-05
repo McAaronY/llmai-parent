@@ -3,8 +3,11 @@ package com.yangyun.llmai.flowable.dto;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import lombok.Data;
 
@@ -17,6 +20,27 @@ public class FlowableDtos {
 
   /** 任务操作（审批动作）合法值：approve/reject。 */
   private static final String ACTION_PATTERN = "approve|reject";
+
+  /** 会签类型合法值：none 非会签 / parallel 并行会签 / sequential 串行会签。 */
+  public static final String MULTI_INSTANCE_TYPE_PATTERN = "none|parallel|sequential";
+
+  /** 会签类型：非会签。 */
+  public static final String MI_TYPE_NONE = "none";
+
+  /** 会签类型：串行会签。 */
+  public static final String MI_TYPE_SEQUENTIAL = "sequential";
+
+  /** 会签完成条件合法值：all 全部通过 / ratio 按比例。 */
+  public static final String COMPLETION_PATTERN = "all|ratio";
+
+  /** 会签完成条件：全部通过。 */
+  public static final String COMPLETION_ALL = "all";
+
+  /** 会签完成条件：按比例通过。 */
+  public static final String COMPLETION_RATIO = "ratio";
+
+  /** 流程变量名合法值：字母或下划线开头，后续字母数字下划线。 */
+  public static final String VARIABLE_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
 
   // ============================================================
   //  部署与查询
@@ -152,6 +176,27 @@ public class FlowableDtos {
     /** 审批退回时跳转的目标节点 activityId（可选）。 */
     @Size(max = 255, message = "退回目标节点过长")
     private String rejectTarget;
+
+    /** 会签类型：none 非会签 / parallel 并行会签 / sequential 串行会签。 */
+    @Pattern(regexp = MULTI_INSTANCE_TYPE_PATTERN, message = "会签类型不合法，仅支持 none/parallel/sequential")
+    private String multiInstanceType;
+
+    /** 会签人用户 ID，逗号分隔；会签类型不为 none 时必填。 */
+    @Size(max = 2000, message = "会签人列表过长")
+    private String multiInstanceAssignees;
+
+    /** 会签完成条件：all 全部通过 / ratio 按比例通过。 */
+    @Pattern(regexp = COMPLETION_PATTERN, message = "会签完成条件不合法，仅支持 all/ratio")
+    private String multiInstanceCompletion;
+
+    /** 会签通过比例（%，1~100），仅 completion=ratio 必填。 */
+    @Min(value = 1, message = "会签通过比例需在 1~100 之间")
+    @Max(value = 100, message = "会签通过比例需在 1~100 之间")
+    private Integer multiInstanceRatio;
+
+    /** 会签人循环变量名（BPMN 多实例 elementVariable），默认 assignee。 */
+    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "会签变量名只能由字母、数字、下划线组成，且不以数字开头")
+    private String multiInstanceVariable;
   }
 
   /** 节点配置。 */
@@ -166,6 +211,11 @@ public class FlowableDtos {
     private Integer eventStart;
     private Integer eventResult;
     private String rejectTarget;
+    private String multiInstanceType;
+    private String multiInstanceAssignees;
+    private String multiInstanceCompletion;
+    private Integer multiInstanceRatio;
+    private String multiInstanceVariable;
     private Date updatedAt;
   }
 
@@ -236,5 +286,186 @@ public class FlowableDtos {
   @Data
   public static class IdValueResponse {
     private String id;
+  }
+
+  // ============================================================
+  //  流程终止 / 节点跳转
+  // ============================================================
+
+  /** 终止流程请求。 */
+  @Data
+  public static class TerminateRequest {
+    /** 终止原因（可选，写入引擎删除原因与审计日志）。 */
+    @Size(max = 500, message = "终止原因过长（上限 500 字）")
+    private String reason;
+  }
+
+  /** 终止流程结果。 */
+  @Data
+  public static class TerminateResponse {
+    private String processInstanceId;
+    private String reason;
+
+    /** 终止后流程是否已结束（恒 true，失败会抛异常不返回）。 */
+    private boolean finished;
+  }
+
+  /** 节点跳转请求（自由跳转，与审批驳回解耦）。 */
+  @Data
+  public static class MoveRequest {
+    /** 源节点 activityId（可选，缺省取当前活动节点；多节点时必须指定）。 */
+    @Size(max = 255, message = "源节点ID过长")
+    private String sourceActivityId;
+
+    /** 目标节点 activityId（必填）。 */
+    @NotBlank(message = "目标节点不能为空")
+    @Size(max = 255, message = "目标节点ID过长")
+    private String targetActivityId;
+
+    /** 跳转说明/原因（可选，记入引擎评论）。 */
+    @Size(max = 2000, message = "跳转说明过长")
+    private String comment;
+
+    /** 跳转后写入的流程变量（可选）。 */
+    private Map<String, Object> variables;
+  }
+
+  /** 节点跳转结果。 */
+  @Data
+  public static class MoveResponse {
+    private String processInstanceId;
+    private String sourceActivityId;
+    private String targetActivityId;
+
+    /** 跳转后流程是否已结束。 */
+    private boolean processFinished;
+
+    /** 跳转后当前活动节点 ID 列表。 */
+    private List<String> activeActivityIds;
+  }
+
+  // ============================================================
+  //  知会 / 抄送
+  // ============================================================
+
+  /** 发起抄送请求。 不传 taskId 时按“流程级抄送”处理；传 taskId 时按任务抄送并校验当前用户有该任务处理权。 */
+  @Data
+  public static class CcRequest {
+    /** 抄送接收人用户 ID（至少一个，上限 50）。 */
+    @NotEmpty(message = "抄送接收人不能为空")
+    @Size(max = 50, message = "单次抄送接收人不得超过 50 个")
+    private List<@NotBlank(message = "抄送接收人不能为空字符串") @Size(max = 64, message = "接收人ID过长") String>
+        receiverIds;
+
+    /** 触发抄送的任务 ID（可选）。 */
+    @Size(max = 64, message = "任务ID过长")
+    private String taskId;
+
+    /** 抄送内容/留言（可选）。 */
+    @Size(max = 2000, message = "抄送内容过长")
+    private String content;
+  }
+
+  /** 抄送记录。 */
+  @Data
+  public static class CcRecordResponse {
+    private Long id;
+    private String processInstanceId;
+    private String processDefinitionKey;
+    private String taskId;
+    private String activityId;
+    private String senderId;
+    private String receiverId;
+    private String content;
+
+    /** 阅读状态：1 已读 0 未读。 */
+    private Integer readStatus;
+
+    private Date readAt;
+    private Date createdAt;
+  }
+
+  /** 抄送结果。 */
+  @Data
+  public static class CcCreateResponse {
+    private String processInstanceId;
+
+    /** 实际新建的抄送记录列表（给本人抄送时跳过，故可能少于请求的接收人数）。 */
+    private List<CcRecordResponse> created;
+  }
+
+  /** 抄送列表查询条件（“我的抄送”默认只查当前用户）。 */
+  @Data
+  public static class CcQuery {
+    /** 未读筛选：1 只看未读 0 只看已读，不传则全部。 */
+    @Min(value = 0, message = "readStatus 只能为 0 或 1")
+    @Max(value = 1, message = "readStatus 只能为 0 或 1")
+    private Integer readStatus;
+
+    /** 页码，从 1 开始。 */
+    @Min(value = 1, message = "页码不得小于 1")
+    private Integer page = 1;
+
+    /** 每页条数（上限 100）。 */
+    @Min(value = 1, message = "每页条数不得小于 1")
+    @Max(value = 100, message = "每页条数不得超过 100")
+    private Integer pageSize = 20;
+  }
+
+  // ============================================================
+  //  协助 / 转办
+  // ============================================================
+
+  /** 添加协办人请求。协办人获得任务办理权，不改变原办理人。 */
+  @Data
+  public static class AssistRequest {
+    /** 协办人用户 ID（至少一个，上限 20）。 */
+    @NotEmpty(message = "协办人不能为空")
+    @Size(max = 20, message = "单次添加协办人不得超过 20 个")
+    private List<@NotBlank(message = "协办人不能为空字符串") @Size(max = 64, message = "协办人ID过长") String>
+        userIds;
+  }
+
+  /** 协办人列表。 */
+  @Data
+  public static class AssistResponse {
+    private String taskId;
+
+    /** 当前任务全部协办人用户 ID（含历史添加的）。 */
+    private List<String> assistUserIds;
+  }
+
+  /** 转办请求。原办理人转给新办理人，原办理人失去办理权。 */
+  @Data
+  public static class TransferRequest {
+    /** 新办理人用户 ID。 */
+    @NotBlank(message = "转办目标人不能为空")
+    @Size(max = 64, message = "转办目标人ID过长")
+    private String targetUserId;
+  }
+
+  /** 转办结果。 */
+  @Data
+  public static class TransferResponse {
+    private String taskId;
+    private String fromUserId;
+    private String toUserId;
+  }
+
+  // ============================================================
+  //  审批通过（驳回已在 ApprovalRequest）
+  // ============================================================
+
+  /** 审批历史流（审批意见 + 抄送）时间线。 */
+  @Data
+  public static class TimelineItem {
+    /** 类型：approval 审批意见 / cc 抄送 / event 节点事件。 */
+    private String type;
+
+    private String taskId;
+    private String activityId;
+    private String userId;
+    private String content;
+    private Date occurredAt;
   }
 }

@@ -302,6 +302,11 @@ CREATE TABLE IF NOT EXISTS flowable_node_configs (
     event_start            INT NOT NULL DEFAULT 0 COMMENT '记录节点开始事件：1是 0否',
     event_result           INT NOT NULL DEFAULT 0 COMMENT '记录节点结果事件：1是 0否',
     reject_target          VARCHAR(255) NULL COMMENT '审批退回目标节点ID',
+    multi_instance_type    VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none非会签/parallel并行会签/sequential串行会签',
+    multi_instance_assignees VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）',
+    multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all全部通过/any任一通过/ratio按比例',
+    multi_instance_ratio   INT NULL COMMENT '会签通过比例（%，1~100，仅ratio生效）',
+    multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名',
     created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     UNIQUE KEY uk_flowable_node_configs (process_definition_key, activity_id)
@@ -321,6 +326,59 @@ CREATE TABLE IF NOT EXISTS flowable_node_events (
     INDEX idx_flowable_node_events_instance (process_instance_id, id),
     INDEX idx_flowable_node_events_def_key (process_definition_key, activity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程节点事件记录表';
+
+-- ---------- 第 22 张表：流程知会/抄送记录（Flowable 工作流） ----------
+CREATE TABLE IF NOT EXISTS flowable_cc_records (
+    id                     BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    process_instance_id    VARCHAR(64) NOT NULL COMMENT '流程实例ID',
+    process_definition_key VARCHAR(255) NOT NULL COMMENT '流程定义Key',
+    task_id                VARCHAR(64) NULL COMMENT '触发抄送的任务ID（发起时抄送为空）',
+    activity_id            VARCHAR(255) NULL COMMENT '触发抄送的节点ID',
+    sender_id              VARCHAR(64) NOT NULL COMMENT '抄送发起人用户ID',
+    receiver_id            VARCHAR(64) NOT NULL COMMENT '抄送接收人用户ID',
+    content                VARCHAR(2000) NULL COMMENT '抄送内容（说明/留言）',
+    read_status            INT NOT NULL DEFAULT 0 COMMENT '阅读状态：1已读 0未读',
+    read_at                DATETIME NULL COMMENT '阅读时间',
+    created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_flowable_cc_records (process_instance_id, task_id, receiver_id),
+    INDEX idx_flowable_cc_records_receiver (receiver_id, read_status, id),
+    INDEX idx_flowable_cc_records_instance (process_instance_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程知会/抄送记录表';
+-- ---------- 第 23 张表：部门（组织架构） ----------
+CREATE TABLE IF NOT EXISTS departments (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    code        VARCHAR(50)  NOT NULL COMMENT '部门编码，全局唯一',
+    name        VARCHAR(100) NOT NULL COMMENT '部门名称',
+    parent_id   BIGINT       NULL COMMENT '上级部门ID，NULL表示顶级部门',
+    leader_id   BIGINT       NULL COMMENT '部门负责人用户ID（审批流程的部门主管取此值）',
+    path        VARCHAR(500) NOT NULL DEFAULT '/' COMMENT '层级路径 /1/5/9/，用于子树查询',
+    level       INT          NOT NULL DEFAULT 1 COMMENT '层级深度，顶级为1',
+    sort_order  INT          NOT NULL DEFAULT 0 COMMENT '排序号，数字越小越靠前',
+    status      VARCHAR(20)  NOT NULL DEFAULT 'active' COMMENT '状态：active启用/disabled停用',
+    remark      VARCHAR(500) NULL COMMENT '备注',
+    deleted     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除：1已删 0未删',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_departments_code (code),
+    INDEX idx_departments_parent (parent_id),
+    INDEX idx_departments_leader (leader_id),
+    INDEX idx_departments_path (path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='部门表';
+
+-- ---------- 第 24 张表：部门成员（一人可属多部门） ----------
+CREATE TABLE IF NOT EXISTS department_members (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    department_id BIGINT   NOT NULL COMMENT '部门ID',
+    user_id       BIGINT   NOT NULL COMMENT '用户ID',
+    is_manager    TINYINT  NOT NULL DEFAULT 0 COMMENT '是否管理岗：1是 0否',
+    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_department_members (department_id, user_id),
+    INDEX idx_department_members_user (user_id),
+    INDEX idx_department_members_dept (department_id, is_manager)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='部门成员表（一人可属多个部门）';
+
 
    CREATE TABLE IF NOT EXISTS mes_work_order_reports (
        id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',

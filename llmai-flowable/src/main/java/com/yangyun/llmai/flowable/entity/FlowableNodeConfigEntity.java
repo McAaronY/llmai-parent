@@ -42,6 +42,21 @@ public class FlowableNodeConfigEntity {
   /** 审批被拒（退回）时流程跳转的目标节点 activityId；为空则走 BPMN 条件分支。 */
   private String rejectTarget;
 
+  /** 会签类型：none 非会签 / parallel 并行会签 / sequential 串行会签。 */
+  private String multiInstanceType;
+
+  /** 会签人用户 ID，逗号分隔；为空时回落到原有 roles/users 候选配置。 */
+  private String multiInstanceAssignees;
+
+  /** 会签完成条件：all 全部通过 / any 任一通过 / ratio 按比例通过。 */
+  private String multiInstanceCompletion;
+
+  /** 会签通过比例（%，1~100），仅 completion=ratio 生效。 */
+  private Integer multiInstanceRatio;
+
+  /** 会签人循环变量名（BPMN 多实例 elementVariable，默认 assignee）。 */
+  private String multiInstanceVariable;
+
   private Date createdAt;
 
   private Date updatedAt;

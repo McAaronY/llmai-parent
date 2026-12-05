@@ -69,6 +69,7 @@ class ProcessServiceTest {
   @Mock private HistoryService historyService;
   @Mock private FlowableNodeConfigMapper nodeConfigMapper;
   @Mock private FlowableNodeEventMapper nodeEventMapper;
+  @Mock private BpmnMultiInstanceInjector multiInstanceInjector;
 
   private ProcessService service;
 
@@ -79,7 +80,8 @@ class ProcessServiceTest {
             processEngine,
             new NodeConfigService(nodeConfigMapper),
             nodeConfigMapper,
-            nodeEventMapper);
+            nodeEventMapper,
+            multiInstanceInjector);
     when(processEngine.getRepositoryService()).thenReturn(repositoryService);
     when(processEngine.getRuntimeService()).thenReturn(runtimeService);
     when(processEngine.getTaskService()).thenReturn(taskService);
@@ -279,17 +281,243 @@ class ProcessServiceTest {
   }
 
   // ============================================================
+  //  终止 / 跳转 / 协助 / 转办
+  // ============================================================
+
+  @Test
+  void terminateDeletesInstanceWithReason() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+
+    FlowableDtos.TerminateRequest req = new FlowableDtos.TerminateRequest();
+    req.setReason("  需求取消  ");
+
+    FlowableDtos.TerminateResponse resp = service.terminate(INSTANCE_ID, req);
+
+    verify(runtimeService).deleteProcessInstance(INSTANCE_ID, "需求取消");
+    assertThat(resp.getProcessInstanceId()).isEqualTo(INSTANCE_ID);
+    assertThat(resp.getReason()).isEqualTo("需求取消");
+    assertThat(resp.isFinished()).isTrue();
+  }
+
+  @Test
+  void terminateRejectsMissingInstance() {
+    stubMissingInstance();
+
+    assertThatThrownBy(() -> service.terminate(INSTANCE_ID, new FlowableDtos.TerminateRequest()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("流程实例不存在");
+    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
+  }
+
+  @Test
+  void terminateRejectsNonStarter() {
+    loginAs(USER_ID, "user");
+    stubInstance();
+    stubStarter("other-user");
+
+    assertThatThrownBy(() -> service.terminate(INSTANCE_ID, new FlowableDtos.TerminateRequest()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("无权操作该流程实例");
+    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
+  }
+
+  @Test
+  void terminateAllowsStarter() {
+    loginAs(USER_ID, "user");
+    stubInstance();
+    stubStarter(USER_ID);
+
+    service.terminate(INSTANCE_ID, new FlowableDtos.TerminateRequest());
+
+    verify(runtimeService).deleteProcessInstance(eq(INSTANCE_ID), anyString());
+  }
+
+  @Test
+  void moveUsesCurrentActivityAsSourceWhenNotSpecified() {
+    stubInstance();
+    stubActiveActivity(List.of(ACT_ID));
+    stubModelXml("<definitions/>");
+
+    ChangeActivityStateBuilder builder = stubMoveBuilder();
+    FlowableDtos.MoveRequest req = new FlowableDtos.MoveRequest();
+    req.setTargetActivityId("end");
+
+    FlowableDtos.MoveResponse resp = service.move(INSTANCE_ID, req);
+
+    verify(builder).moveActivityIdTo(ACT_ID, "end");
+    assertThat(resp.getSourceActivityId()).isEqualTo(ACT_ID);
+    assertThat(resp.getTargetActivityId()).isEqualTo("end");
+  }
+
+  @Test
+  void moveRejectsAmbiguousSource() {
+    stubInstance();
+    stubActiveActivity(List.of("a1", "a2"));
+    stubModelXml("<definitions/>");
+
+    FlowableDtos.MoveRequest req = new FlowableDtos.MoveRequest();
+    req.setTargetActivityId("end");
+
+    assertThatThrownBy(() -> service.move(INSTANCE_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("多个活动节点");
+  }
+
+  @Test
+  void moveRejectsBlankTarget() {
+    stubInstance();
+
+    FlowableDtos.MoveRequest req = new FlowableDtos.MoveRequest();
+
+    assertThatThrownBy(() -> service.move(INSTANCE_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("目标节点不能为空");
+  }
+
+  @Test
+  void addAssistSkipsAssigneeAndDuplicates() {
+    stubActiveTask();
+    FlowableDtos.AssistRequest req = new FlowableDtos.AssistRequest();
+    req.setUserIds(List.of(USER_ID, "7", "7", "8"));
+
+    FlowableDtos.AssistResponse resp = service.addAssistUsers(TASK_ID, req);
+
+    verify(taskService, never()).addUserIdentityLink(eq(TASK_ID), eq(USER_ID), anyString());
+    verify(taskService).addUserIdentityLink(TASK_ID, "7", "candidate");
+    verify(taskService).addUserIdentityLink(TASK_ID, "8", "candidate");
+    assertThat(resp.getTaskId()).isEqualTo(TASK_ID);
+  }
+
+  @Test
+  void transferRejectsWhenNotAssignee() {
+    loginAs(USER_ID, "user");
+    stubActiveTaskAs("other-user");
+
+    FlowableDtos.TransferRequest req = new FlowableDtos.TransferRequest();
+    req.setTargetUserId("9");
+
+    assertThatThrownBy(() -> service.transfer(TASK_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("仅当前办理人或管理员可转办");
+    verify(taskService, never()).setAssignee(anyString(), anyString());
+  }
+
+  @Test
+  void transferRejectsSameUser() {
+    stubActiveTask();
+
+    FlowableDtos.TransferRequest req = new FlowableDtos.TransferRequest();
+    req.setTargetUserId(USER_ID);
+
+    assertThatThrownBy(() -> service.transfer(TASK_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("与当前办理人相同");
+  }
+
+  @Test
+  void transferChangesAssignee() {
+    stubActiveTask();
+
+    FlowableDtos.TransferRequest req = new FlowableDtos.TransferRequest();
+    req.setTargetUserId("9");
+
+    FlowableDtos.TransferResponse resp = service.transfer(TASK_ID, req);
+
+    verify(taskService).setAssignee(TASK_ID, "9");
+    assertThat(resp.getFromUserId()).isEqualTo(USER_ID);
+    assertThat(resp.getToUserId()).isEqualTo("9");
+  }
+
+  // ============================================================
   //  测试桩
   // ============================================================
 
-  /** 构造"当前 admin 用户是办理人"的活动任务，并接好审批流程所需的全部查询桩。 */
+  /** 流程实例查询桩：返回一个存在的运行态实例。 */
+  private void stubInstance() {
+    ProcessInstance instance = mock(ProcessInstance.class);
+    when(instance.getId()).thenReturn(INSTANCE_ID);
+    when(instance.getProcessDefinitionId()).thenReturn(DEF_ID);
+    ProcessInstanceQuery instanceQuery = mock(ProcessInstanceQuery.class);
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(instanceQuery);
+    when(instanceQuery.processInstanceId(anyString())).thenReturn(instanceQuery);
+    when(instanceQuery.singleResult()).thenReturn(instance);
+  }
+
+  /** 流程实例查询桩：实例不存在（singleResult 返回 null）。 */
+  private void stubMissingInstance() {
+    ProcessInstanceQuery instanceQuery = mock(ProcessInstanceQuery.class);
+    when(runtimeService.createProcessInstanceQuery()).thenReturn(instanceQuery);
+    when(instanceQuery.processInstanceId(anyString())).thenReturn(instanceQuery);
+    when(instanceQuery.singleResult()).thenReturn(null);
+  }
+
+  private void stubStarter(String startUserId) {
+    org.flowable.engine.history.HistoricProcessInstance historic =
+        mock(org.flowable.engine.history.HistoricProcessInstance.class);
+    when(historic.getStartUserId()).thenReturn(startUserId);
+    org.flowable.engine.history.HistoricProcessInstanceQuery query =
+        mock(org.flowable.engine.history.HistoricProcessInstanceQuery.class);
+    when(historyService.createHistoricProcessInstanceQuery()).thenReturn(query);
+    when(query.processInstanceId(anyString())).thenReturn(query);
+    when(query.singleResult()).thenReturn(historic);
+  }
+
+  private void stubActiveActivity(List<String> ids) {
+    ActivityInstanceQuery activityQuery = mock(ActivityInstanceQuery.class);
+    when(runtimeService.createActivityInstanceQuery()).thenReturn(activityQuery);
+    when(activityQuery.processInstanceId(anyString())).thenReturn(activityQuery);
+    when(activityQuery.unfinished()).thenReturn(activityQuery);
+    // 先建好 ActivityInstance 桩再整体 when(...)，避免在 when() 参数里嵌套 mock 触发 UnfinishedStubbing
+    List<ActivityInstance> activities = new java.util.ArrayList<>();
+    for (String id : ids) {
+      ActivityInstance a = mock(ActivityInstance.class);
+      when(a.getActivityId()).thenReturn(id);
+      when(a.getActivityName()).thenReturn(id);
+      activities.add(a);
+    }
+    when(activityQuery.list()).thenReturn(activities);
+  }
+
+  private void stubModelXml(String xml) {
+    ProcessDefinitionQuery defQuery = mock(ProcessDefinitionQuery.class);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(defQuery);
+    when(defQuery.processDefinitionId(anyString())).thenReturn(defQuery);
+    ProcessDefinition definition = mock(ProcessDefinition.class);
+    when(definition.getKey()).thenReturn(DEF_KEY);
+    when(defQuery.singleResult()).thenReturn(definition);
+    when(repositoryService.getProcessModel(anyString()))
+        .thenAnswer(
+            inv ->
+                new java.io.ByteArrayInputStream(
+                    xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  }
+
+  private ChangeActivityStateBuilder stubMoveBuilder() {
+    ChangeActivityStateBuilder builder = mock(ChangeActivityStateBuilder.class);
+    when(runtimeService.createChangeActivityStateBuilder()).thenReturn(builder);
+    when(builder.processInstanceId(anyString())).thenReturn(builder);
+    when(builder.moveActivityIdTo(anyString(), anyString())).thenReturn(builder);
+    return builder;
+  }
+
+  /** 构造指定办理人的活动任务。 */
+  private void stubActiveTaskAs(String assignee) {
+    stubActiveTask(assignee);
+  }
+
+  /** 构造“当前 admin 用户是办理人”的活动任务，并接好审批流程所需的全部查询桩。 */
   private void stubActiveTask() {
+    stubActiveTask(USER_ID);
+  }
+
+  private void stubActiveTask(String assignee) {
     TaskEntityImpl task = new TaskEntityImpl();
     task.setId(TASK_ID);
     task.setTaskDefinitionKey(ACT_ID);
     task.setProcessInstanceId(INSTANCE_ID);
     task.setProcessDefinitionId(DEF_ID);
-    task.setAssignee(USER_ID);
+    task.setAssignee(assignee);
 
     TaskQuery query = mock(TaskQuery.class);
     when(taskService.createTaskQuery()).thenReturn(query);

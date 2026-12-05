@@ -23,6 +23,9 @@ public class NodeConfigService {
 
   private final FlowableNodeConfigMapper nodeConfigMapper;
 
+  /** 会签人循环变量默认名。 */
+  private static final String DEFAULT_MI_VARIABLE = "assignee";
+
   /** 保存（upsert）节点配置。 */
   public FlowableDtos.NodeConfigResponse saveConfig(
       String processDefinitionKey, String activityId, FlowableDtos.NodeConfigRequest req) {
@@ -39,20 +42,63 @@ public class NodeConfigService {
     entity.setEventStart(flag(req.getEventStart()));
     entity.setEventResult(flag(req.getEventResult()));
     entity.setRejectTarget(trimToNull(req.getRejectTarget()));
+    applyMultiInstance(entity, req);
     if (isNew) {
       nodeConfigMapper.insert(entity);
     } else {
       nodeConfigMapper.updateById(entity);
     }
     log.info(
-        "节点配置已保存: {}:{} roles={} users={} eventStart={} eventResult={}",
+        "节点配置已保存: {}:{} roles={} users={} eventStart={} eventResult={} 会签={}",
         processDefinitionKey,
         activityId,
         entity.getRoles(),
         entity.getUsers(),
         entity.getEventStart(),
-        entity.getEventResult());
+        entity.getEventResult(),
+        entity.getMultiInstanceType());
     return toResponse(entity);
+  }
+
+  /**
+   * 会签字段归一与校验。
+   *
+   * <p>规则：类型未传按 none；非 none 时必须配置会签人（multiInstanceAssignees 或 users 二选一）， completion 未传按
+   * all；completion=ratio 时必须传 1~100 的比例。
+   */
+  private void applyMultiInstance(
+      FlowableNodeConfigEntity entity, FlowableDtos.NodeConfigRequest req) {
+    String type = trimToNull(req.getMultiInstanceType());
+    String normalizedType = type == null ? FlowableDtos.MI_TYPE_NONE : type.toLowerCase();
+    if (FlowableDtos.MI_TYPE_NONE.equals(normalizedType)) {
+      entity.setMultiInstanceType(FlowableDtos.MI_TYPE_NONE);
+      entity.setMultiInstanceAssignees(null);
+      entity.setMultiInstanceCompletion(FlowableDtos.COMPLETION_ALL);
+      entity.setMultiInstanceRatio(null);
+      entity.setMultiInstanceVariable(DEFAULT_MI_VARIABLE);
+      return;
+    }
+    String assignees = normalizeList(req.getMultiInstanceAssignees());
+    String users = normalizeList(req.getUsers());
+    if (assignees == null && users == null) {
+      throw new BusinessException(400, "会签节点必须配置会签人（multiInstanceAssignees 或 users）");
+    }
+    String completion = trimToNull(req.getMultiInstanceCompletion());
+    String normalizedCompletion =
+        completion == null ? FlowableDtos.COMPLETION_ALL : completion.toLowerCase();
+    if (FlowableDtos.COMPLETION_RATIO.equals(normalizedCompletion)
+        && req.getMultiInstanceRatio() == null) {
+      throw new BusinessException(400, "按比例会签必须传 multiInstanceRatio（1~100）");
+    }
+    String variable = trimToNull(req.getMultiInstanceVariable());
+    entity.setMultiInstanceType(normalizedType);
+    entity.setMultiInstanceAssignees(assignees);
+    entity.setMultiInstanceCompletion(normalizedCompletion);
+    entity.setMultiInstanceRatio(
+        FlowableDtos.COMPLETION_RATIO.equals(normalizedCompletion)
+            ? req.getMultiInstanceRatio()
+            : null);
+    entity.setMultiInstanceVariable(variable == null ? DEFAULT_MI_VARIABLE : variable);
   }
 
   /** 查节点配置；未配置返回 null（不抛错，前端按"未绑定"展示）。 */
@@ -107,6 +153,11 @@ public class NodeConfigService {
     r.setEventStart(e.getEventStart());
     r.setEventResult(e.getEventResult());
     r.setRejectTarget(e.getRejectTarget());
+    r.setMultiInstanceType(e.getMultiInstanceType());
+    r.setMultiInstanceAssignees(e.getMultiInstanceAssignees());
+    r.setMultiInstanceCompletion(e.getMultiInstanceCompletion());
+    r.setMultiInstanceRatio(e.getMultiInstanceRatio());
+    r.setMultiInstanceVariable(e.getMultiInstanceVariable());
     r.setUpdatedAt(e.getUpdatedAt());
     return r;
   }

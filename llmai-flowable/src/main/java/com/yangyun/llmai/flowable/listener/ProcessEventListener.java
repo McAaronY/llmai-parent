@@ -122,7 +122,7 @@ public class ProcessEventListener implements FlowableEventListener {
   private void bindNodeAssignments(TaskEntityImpl task) {
     String nodeKey = definitionKeyOf(task.getProcessDefinitionId());
     FlowableNodeConfigEntity config = loadConfig(nodeKey, task.getTaskDefinitionKey());
-    if (config == null || (isBlank(config.getRoles()) && isBlank(config.getUsers()))) {
+    if (config == null) {
       return;
     }
     if (!isBlank(config.getRoles())) {
@@ -131,11 +131,13 @@ public class ProcessEventListener implements FlowableEventListener {
     if (!isBlank(config.getUsers())) {
       task.addCandidateUsers(List.of(config.getUsers().split(",")));
     }
-    log.info(
-        "任务已绑定节点配置: taskId={} roles={} users={}",
-        task.getId(),
-        config.getRoles(),
-        config.getUsers());
+    if (!isBlank(config.getRoles()) || !isBlank(config.getUsers())) {
+      log.info(
+          "任务已绑定节点配置: taskId={} roles={} users={}",
+          task.getId(),
+          config.getRoles(),
+          config.getUsers());
+    }
   }
 
   // ============================================================

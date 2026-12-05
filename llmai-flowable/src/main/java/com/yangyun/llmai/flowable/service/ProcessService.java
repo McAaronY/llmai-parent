@@ -11,8 +11,10 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.ProcessEngine;
@@ -24,6 +26,8 @@ import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ActivityInstance;
 import org.flowable.engine.runtime.ProcessInstance;
+import org.flowable.identitylink.api.IdentityLink;
+import org.flowable.identitylink.api.IdentityLinkType;
 import org.flowable.task.api.Task;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -64,13 +68,23 @@ public class ProcessService {
   /** 评论类型：审批意见。 */
   private static final String COMMENT_TYPE_APPROVAL = "approval";
 
+  /** 评论类型：节点跳转。 */
+  private static final String COMMENT_TYPE_MOVE = "move";
+
+  /** 评论类型：流程终止。 */
+  private static final String COMMENT_TYPE_TERMINATE = "terminate";
+
   /** 超管角色（RBAC 内置），拥有所有任务的审批权。 */
   private static final String ROLE_ADMIN = "admin";
+
+  /** 流程终止时写入引擎的默认删除原因。 */
+  private static final String DEFAULT_TERMINATE_REASON = "用户主动终止";
 
   private final ProcessEngine processEngine;
   private final NodeConfigService nodeConfigService;
   private final FlowableNodeConfigMapper nodeConfigMapper;
   private final FlowableNodeEventMapper nodeEventMapper;
+  private final BpmnMultiInstanceInjector multiInstanceInjector;
 
   // ============================================================
   //  部署
@@ -112,6 +126,8 @@ public class ProcessService {
         throw new BusinessException(400, "BPMN XML 中未找到流程定义");
       }
     }
+    // 会签节点配置在部署时固化为 BPMN 多实例定义（配置变更需重新部署，不影响已在跑的实例）
+    String effectiveXml = multiInstanceInjector.inject(xml, effectiveKey);
     RepositoryService repositoryService = processEngine.getRepositoryService();
     String resource = effectiveKey + ".bpmn20.xml";
     Deployment deployment;
@@ -120,7 +136,7 @@ public class ProcessService {
           repositoryService
               .createDeployment()
               .name(processName != null && !processName.isBlank() ? processName : effectiveKey)
-              .addString(resource, xml)
+              .addString(resource, effectiveXml)
               .deploy();
     } catch (Exception e) {
       log.error("流程部署失败: key={}", effectiveKey, e);
@@ -210,12 +226,18 @@ public class ProcessService {
     RuntimeService runtimeService = processEngine.getRuntimeService();
     ProcessInstance instance;
     try {
+      Map<String, Object> variables =
+          req.getVariables() != null
+              ? new java.util.HashMap<>(req.getVariables())
+              : new java.util.HashMap<>();
+      // 会签人集合变量必须在流程走到会签节点前就位
+      multiInstanceInjector.initMultiInstanceVariables(req.getProcessKey(), variables);
       instance =
           runtimeService
               .createProcessInstanceBuilder()
               .processDefinitionKey(req.getProcessKey())
               .businessKey(req.getBusinessKey())
-              .variables(req.getVariables() != null ? req.getVariables() : Map.of())
+              .variables(variables)
               .start();
     } catch (Exception e) {
       log.error("流程启动失败: key={}", req.getProcessKey(), e);
@@ -361,6 +383,9 @@ public class ProcessService {
    * 审批：approve 通过 / reject 退回。
    *
    * <p>退回优先走 changeActivityState 跳转（显式目标或节点配置目标）；无目标时完成任务， 交由 BPMN 条件分支决定。
+   *
+   * <p>会签节点（BPMN 原生 multiInstanceLoopCharacteristics）不需要特殊处理：引擎为每个会签人各创建一个任务， 完成自己的任务后引擎按
+   * completionCondition 自动判定是否流出节点。
    */
   @Transactional
   public FlowableDtos.ApprovalResponse approve(String taskId, FlowableDtos.ApprovalRequest req) {
@@ -386,17 +411,11 @@ public class ProcessService {
 
     String targetActivityId = resolveRejectTarget(task, req);
     if (!approve && targetActivityId != null) {
-      // 退回：跳转到目标节点（引擎会取消当前任务并在新节点创建任务）
-      processEngine
-          .getRuntimeService()
-          .createChangeActivityStateBuilder()
-          .processInstanceId(task.getProcessInstanceId())
-          .moveActivityIdTo(task.getTaskDefinitionKey(), targetActivityId)
-          .changeState();
+      moveActivity(task.getProcessInstanceId(), task.getTaskDefinitionKey(), targetActivityId);
       log.info("审批退回（跳转）: taskId={} -> {} by={}", taskId, targetActivityId, CurrentUser.id());
     } else {
       taskService.complete(taskId, vars);
-      log.info("审批通过: taskId={} by={}", taskId, CurrentUser.id());
+      log.info("审批{}: taskId={} by={}", approve ? "通过" : "驳回", taskId, CurrentUser.id());
     }
     return approvalResponse(task, req);
   }
@@ -429,6 +448,222 @@ public class ProcessService {
             .singleResult();
     r.setProcessFinished(instance == null);
     r.setActiveActivityIds(instance == null ? List.of() : activeActivityIds(instance.getId()));
+    return r;
+  }
+
+  // ============================================================
+  //  流程终止 / 节点跳转
+  // ============================================================
+
+  /**
+   * 终止流程实例（强删运行态，保留历史）。
+   *
+   * <p>权限：发起人或 admin。终止后流程下所有待办任务消失，历史与节点事件保留（供审计查询）。
+   *
+   * @param instanceId 流程实例 ID
+   * @param req 终止请求（reason 可选）
+   */
+  @Transactional
+  public FlowableDtos.TerminateResponse terminate(
+      String instanceId, FlowableDtos.TerminateRequest req) {
+    ProcessInstance instance =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    if (instance == null) {
+      throw new BusinessException(404, "流程实例不存在或已结束: " + instanceId);
+    }
+    requireInstancePermission(instance);
+    String reason = req == null ? null : trimToNull(req.getReason());
+    String deleteReason = reason == null ? DEFAULT_TERMINATE_REASON : reason;
+    processEngine.getRuntimeService().deleteProcessInstance(instanceId, deleteReason);
+    log.info("流程已终止: instanceId={} reason={} by={}", instanceId, deleteReason, CurrentUser.id());
+    FlowableDtos.TerminateResponse r = new FlowableDtos.TerminateResponse();
+    r.setProcessInstanceId(instanceId);
+    r.setReason(deleteReason);
+    r.setFinished(true);
+    return r;
+  }
+
+  /**
+   * 节点自由跳转（与审批驳回解耦）。权限：发起人或 admin。
+   *
+   * <p>sourceActivityId 缺省取当前活动节点；存在多个当前节点时必须显式指定，避免跳错。 目标节点必须存在于 BPMN 模型中。
+   */
+  @Transactional
+  public FlowableDtos.MoveResponse move(String instanceId, FlowableDtos.MoveRequest req) {
+    ProcessInstance instance =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    if (instance == null) {
+      throw new BusinessException(404, "流程实例不存在或已结束: " + instanceId);
+    }
+    requireInstancePermission(instance);
+    String target = trimToNull(req.getTargetActivityId());
+    if (target == null) {
+      throw new BusinessException(400, "目标节点不能为空");
+    }
+    String source = resolveMoveSource(instanceId, req.getSourceActivityId(), target);
+    if (req.getVariables() != null && !req.getVariables().isEmpty()) {
+      processEngine.getRuntimeService().setVariables(instanceId, req.getVariables());
+    }
+    moveActivity(instanceId, source, target);
+    if (req.getComment() != null && !req.getComment().isBlank()) {
+      log.info(
+          "节点跳转: instanceId={} {} -> {} comment={} by={}",
+          instanceId,
+          source,
+          target,
+          req.getComment().trim(),
+          CurrentUser.id());
+    } else {
+      log.info("节点跳转: instanceId={} {} -> {} by={}", instanceId, source, target, CurrentUser.id());
+    }
+    FlowableDtos.MoveResponse r = new FlowableDtos.MoveResponse();
+    r.setProcessInstanceId(instanceId);
+    r.setSourceActivityId(source);
+    r.setTargetActivityId(target);
+    ProcessInstance after =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    r.setProcessFinished(after == null);
+    r.setActiveActivityIds(after == null ? List.of() : activeActivityIds(instanceId));
+    return r;
+  }
+
+  /** 跳转源节点：显式指定优先；否则取当前活动节点（多于 1 个时报错要求指定）。 */
+  private String resolveMoveSource(String instanceId, String requested, String target) {
+    String source = trimToNull(requested);
+    if (source != null) {
+      return source;
+    }
+    List<String> active = activeActivityIds(instanceId);
+    if (active.size() == 1) {
+      return active.get(0);
+    }
+    if (active.isEmpty()) {
+      throw new BusinessException(400, "流程当前无活动节点（可能已结束），无法跳转");
+    }
+    throw new BusinessException(400, "流程当前存在多个活动节点，请指定 sourceActivityId: " + active);
+  }
+
+  /** 引擎级节点跳转：取消源节点任务并在目标节点重新创建。 */
+  private void moveActivity(String instanceId, String sourceActivityId, String targetActivityId) {
+    try {
+      processEngine
+          .getRuntimeService()
+          .createChangeActivityStateBuilder()
+          .processInstanceId(instanceId)
+          .moveActivityIdTo(sourceActivityId, targetActivityId)
+          .changeState();
+    } catch (Exception e) {
+      log.error(
+          "节点跳转失败: instanceId={} {} -> {}", instanceId, sourceActivityId, targetActivityId, e);
+      throw new BusinessException(400, "节点跳转失败: " + e.getMessage());
+    }
+  }
+
+  /**
+   * 流程实例操作权限：发起人本人或 admin。
+   *
+   * <p>发起人从历史流程实例的 startUserId 读取（运行态实例不直接带该字段）。
+   */
+  private void requireInstancePermission(ProcessInstance instance) {
+    String userId = CurrentUser.id();
+    if (ROLE_ADMIN.equals(userId) || CurrentUser.roles().contains(ROLE_ADMIN)) {
+      return;
+    }
+    HistoricProcessInstance historic =
+        processEngine
+            .getHistoryService()
+            .createHistoricProcessInstanceQuery()
+            .processInstanceId(instance.getId())
+            .singleResult();
+    String startUserId = historic == null ? null : historic.getStartUserId();
+    if (userId.equals(startUserId)) {
+      return;
+    }
+    throw new BusinessException(403, "无权操作该流程实例: 仅发起人或管理员可终止/跳转");
+  }
+
+  // ============================================================
+  //  协助 / 转办
+  // ============================================================
+
+  /**
+   * 添加协办人。
+   *
+   * <p>协办人以候选用户身份加入任务：可办理（approve/complete），原办理人仍保留办理权。 对已办结任务、重复添加同一人幂等。
+   */
+  @Transactional
+  public FlowableDtos.AssistResponse addAssistUsers(String taskId, FlowableDtos.AssistRequest req) {
+    Task task = requireTask(taskId);
+    requireApprovalPermission(task);
+    TaskService taskService = processEngine.getTaskService();
+    for (String raw : new LinkedHashSet<>(req.getUserIds())) {
+      String userId = trimToNull(raw);
+      if (userId == null || userId.equals(task.getAssignee())) {
+        continue;
+      }
+      taskService.addUserIdentityLink(taskId, userId, IdentityLinkType.CANDIDATE);
+      log.info("已添加协办人: taskId={} userId={} by={}", taskId, userId, CurrentUser.id());
+    }
+    FlowableDtos.AssistResponse r = new FlowableDtos.AssistResponse();
+    r.setTaskId(taskId);
+    r.setAssistUserIds(assistUserIds(task));
+    return r;
+  }
+
+  /** 任务的协办人列表（候选用户，不含当前办理人）。 */
+  private List<String> assistUserIds(Task task) {
+    Set<String> result = new LinkedHashSet<>();
+    for (IdentityLink link : processEngine.getTaskService().getIdentityLinksForTask(task.getId())) {
+      if (IdentityLinkType.CANDIDATE.equals(link.getType())
+          && link.getUserId() != null
+          && !link.getUserId().equals(task.getAssignee())) {
+        result.add(link.getUserId());
+      }
+    }
+    return new ArrayList<>(result);
+  }
+
+  /** 任务转办：改派给新办理人，原办理人失去办理权。权限：当前办理人或管理员。 */
+  @Transactional
+  public FlowableDtos.TransferResponse transfer(String taskId, FlowableDtos.TransferRequest req) {
+    Task task = requireTask(taskId);
+    String targetUserId = trimToNull(req.getTargetUserId());
+    if (targetUserId == null) {
+      throw new BusinessException(400, "转办目标人不能为空");
+    }
+    String currentUserId = CurrentUser.id();
+    boolean isAdmin = ROLE_ADMIN.equals(currentUserId) || CurrentUser.roles().contains(ROLE_ADMIN);
+    if (!isAdmin) {
+      if (task.getAssignee() == null) {
+        throw new BusinessException(403, "任务尚未领取，不能转办（请先由候选人领取）");
+      }
+      if (!currentUserId.equals(task.getAssignee())) {
+        throw new BusinessException(403, "仅当前办理人或管理员可转办该任务");
+      }
+    }
+    if (targetUserId.equals(task.getAssignee())) {
+      throw new BusinessException(400, "转办目标人与当前办理人相同");
+    }
+    String fromUserId = task.getAssignee();
+    processEngine.getTaskService().setAssignee(taskId, targetUserId);
+    log.info(
+        "任务已转办: taskId={} from={} to={} by={}", taskId, fromUserId, targetUserId, currentUserId);
+    FlowableDtos.TransferResponse r = new FlowableDtos.TransferResponse();
+    r.setTaskId(taskId);
+    r.setFromUserId(fromUserId);
+    r.setToUserId(targetUserId);
     return r;
   }
 
@@ -540,6 +775,14 @@ public class ProcessService {
             .processDefinitionId(definitionId)
             .singleResult();
     return definition == null ? null : definition.getKey();
+  }
+
+  private String trimToNull(String s) {
+    if (s == null) {
+      return null;
+    }
+    String trimmed = s.trim();
+    return trimmed.isEmpty() ? null : trimmed;
   }
 
   private String resolveDefinitionIdOfInstance(String instanceId) {

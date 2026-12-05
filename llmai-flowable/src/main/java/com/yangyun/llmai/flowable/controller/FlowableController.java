@@ -1,8 +1,11 @@
 package com.yangyun.llmai.flowable.controller;
 
+import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
+import com.yangyun.llmai.flowable.service.BpmnMultiInstanceInjector;
+import com.yangyun.llmai.flowable.service.CcService;
 import com.yangyun.llmai.flowable.service.FlowableService;
 import com.yangyun.llmai.flowable.service.NodeConfigService;
 import com.yangyun.llmai.flowable.service.ProcessService;
@@ -10,7 +13,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
-import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -44,33 +46,9 @@ public class FlowableController {
 
   @Autowired private NodeConfigService nodeConfigService;
 
-  // ============================================================
-  //  部署
-  // ============================================================
+  @Autowired private CcService ccService;
 
-  /** 部署示例流程（硬编码简单 BPMN，含审批 userTask，便于体验审批）。 */
-  @PostMapping("/deploy-demo")
-  @Operation(summary = "部署示例流程")
-  public Result<Deployment> deployDemoProcess() {
-    String bpmn =
-        """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                             xmlns:flowable="http://flowable.org/bpmn"
-                             targetNamespace="examples">
-                    <process id="demoProcess" name="Demo Process">
-                        <startEvent id="start"/>
-                        <sequenceFlow id="flow1" sourceRef="start" targetRef="approval"/>
-                        <userTask id="approval" name="审批" candidateGroups="admin"/>
-                        <sequenceFlow id="flow2" sourceRef="approval" targetRef="end"/>
-                        <endEvent id="end"/>
-                    </process>
-                </definitions>
-                """;
-    Deployment deployment = flowableService.deployProcess("demoProcess", bpmn);
-    return Resp.ok(deployment);
-  }
+  @Autowired private BpmnMultiInstanceInjector multiInstanceInjector;
 
   /** 部署流程（JSON：xml + 可选 processKey/processName，来自流程编辑器）。 */
   @PostMapping("/deploy")
@@ -141,6 +119,57 @@ public class FlowableController {
     return Resp.ok(processService.getInstance(instanceId));
   }
 
+  /** 终止流程实例（发起人或管理员）。 */
+  @PostMapping("/process-instances/{instanceId}/terminate")
+  @Operation(summary = "终止流程实例")
+  public Result<FlowableDtos.TerminateResponse> terminate(
+      @PathVariable String instanceId, @Valid @RequestBody FlowableDtos.TerminateRequest req) {
+    return Resp.ok(processService.terminate(instanceId, req));
+  }
+
+  /** 节点自由跳转（发起人或管理员）。 */
+  @PostMapping("/process-instances/{instanceId}/move")
+  @Operation(summary = "流程节点跳转")
+  public Result<FlowableDtos.MoveResponse> move(
+      @PathVariable String instanceId, @Valid @RequestBody FlowableDtos.MoveRequest req) {
+    return Resp.ok(processService.move(instanceId, req));
+  }
+
+  // ============================================================
+  //  知会 / 抄送
+  // ============================================================
+
+  /** 发起抄送（不传 taskId 为流程级抄送；传 taskId 为任务级抄送）。 */
+  @PostMapping("/process-instances/{instanceId}/cc")
+  @Operation(summary = "发起知会/抄送")
+  public Result<FlowableDtos.CcCreateResponse> createCc(
+      @PathVariable String instanceId, @Valid @RequestBody FlowableDtos.CcRequest req) {
+    return Resp.ok(ccService.create(instanceId, req));
+  }
+
+  /** 某流程实例的全部抄送记录。 */
+  @GetMapping("/process-instances/{instanceId}/cc-records")
+  @Operation(summary = "流程实例抄送记录")
+  public Result<List<FlowableDtos.CcRecordResponse>> listCcByInstance(
+      @PathVariable String instanceId) {
+    return Resp.ok(ccService.listByInstance(instanceId));
+  }
+
+  /** 我的抄送列表（分页，可按已读状态过滤）。 */
+  @GetMapping("/cc-records")
+  @Operation(summary = "我的抄送列表")
+  public Result<PageResult<FlowableDtos.CcRecordResponse>> pageMyCc(
+      @Valid FlowableDtos.CcQuery query) {
+    return Resp.ok(ccService.pageMine(query));
+  }
+
+  /** 标记抄送已读（仅接收人本人）。 */
+  @PostMapping("/cc-records/{id}/read")
+  @Operation(summary = "标记抄送已读")
+  public Result<FlowableDtos.CcRecordResponse> markCcRead(@PathVariable Long id) {
+    return Resp.ok(ccService.markRead(id));
+  }
+
   // ============================================================
   //  任务
   // ============================================================
@@ -174,6 +203,22 @@ public class FlowableController {
   public Result<FlowableDtos.ApprovalResponse> approve(
       @PathVariable String taskId, @Valid @RequestBody FlowableDtos.ApprovalRequest req) {
     return Resp.ok(processService.approve(taskId, req));
+  }
+
+  /** 添加协办人（协办人获得办理权，原办理人保留）。 */
+  @PostMapping("/tasks/{taskId}/assist")
+  @Operation(summary = "添加协办人")
+  public Result<FlowableDtos.AssistResponse> addAssist(
+      @PathVariable String taskId, @Valid @RequestBody FlowableDtos.AssistRequest req) {
+    return Resp.ok(processService.addAssistUsers(taskId, req));
+  }
+
+  /** 任务转办（原办理人失去办理权）。 */
+  @PostMapping("/tasks/{taskId}/transfer")
+  @Operation(summary = "任务转办")
+  public Result<FlowableDtos.TransferResponse> transfer(
+      @PathVariable String taskId, @Valid @RequestBody FlowableDtos.TransferRequest req) {
+    return Resp.ok(processService.transfer(taskId, req));
   }
 
   // ============================================================
