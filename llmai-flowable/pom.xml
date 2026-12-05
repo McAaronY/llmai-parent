@@ -111,6 +111,15 @@
             <artifactId>llmai-common</artifactId>
         </dependency>
 
+        <!-- 脚本任务引擎：Flowable 通过 javax.script SPI 自动发现 GroovyScriptEngineFactory。
+             脚本任务（scriptTask）在 BPMN 里配 scriptFormat="groovy" + 脚本即可执行。
+             版本 4.0.28 与项目其他模块已有的 groovy 传递依赖一致。 -->
+        <dependency>
+            <groupId>org.apache.groovy</groupId>
+            <artifactId>groovy-jsr223</artifactId>
+            <version>4.0.28</version>
+        </dependency>
+
         <!-- 单元测试：Mockito + AssertJ + JUnit 5（与 OA/MES 模块一致） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

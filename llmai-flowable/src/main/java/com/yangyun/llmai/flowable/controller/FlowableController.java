@@ -151,6 +151,43 @@ public class FlowableController {
     return Resp.ok(processService.move(instanceId, req));
   }
 
+  /**
+   * 触发接收任务（receiveTask，发起人或管理员）。
+   *
+   * <p>receiveTask 是 BPMN 的等待型节点，流程进入后原地暂停，靠本接口推进。
+   */
+  @PostMapping("/process-instances/{instanceId}/receive")
+  @Operation(summary = "触发接收任务（receiveTask）")
+  public Result<FlowableDtos.ReceiveTriggerResponse> receive(
+      @PathVariable String instanceId,
+      @RequestBody(required = false) FlowableDtos.ReceiveTriggerRequest req) {
+    return Resp.ok(processService.triggerReceiveTask(instanceId, req));
+  }
+
+  /** 查询特设子流程的可执行活动（发起人或管理员）。 */
+  @GetMapping("/process-instances/{instanceId}/adhoc/activities")
+  @Operation(summary = "特设子流程可执行活动")
+  public Result<FlowableDtos.AdhocActivitiesResponse> adhocActivities(
+      @PathVariable String instanceId) {
+    return Resp.ok(processService.listAdhocActivities(instanceId));
+  }
+
+  /** 在特设子流程中执行指定活动（发起人或管理员）。 */
+  @PostMapping("/process-instances/{instanceId}/adhoc/execute")
+  @Operation(summary = "执行特设子流程内活动")
+  public Result<FlowableDtos.AdhocOperationResponse> adhocExecute(
+      @PathVariable String instanceId, @Valid @RequestBody FlowableDtos.AdhocExecuteRequest req) {
+    return Resp.ok(processService.executeAdhocActivity(instanceId, req));
+  }
+
+  /** 完成特设子流程（发起人或管理员）。 */
+  @PostMapping("/process-instances/{instanceId}/adhoc/complete")
+  @Operation(summary = "完成特设子流程")
+  public Result<FlowableDtos.AdhocOperationResponse> adhocComplete(
+      @PathVariable String instanceId) {
+    return Resp.ok(processService.completeAdhocSubProcess(instanceId));
+  }
+
   // ============================================================
   //  知会 / 抄送
   // ============================================================

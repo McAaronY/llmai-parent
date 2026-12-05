@@ -1,5 +1,54 @@
 # 任务记录
 
+## 2026-12（BPMN 元素能力：receiveTask / adHocSubProcess 补齐，sendTask / businessRuleTask 结论）
+
+**需求**：核对并实现 BPMN 常见元素在平台的可用性：服务任务、脚本任务、人工任务、接收任务、
+特设子流程、发送任务、规则任务。
+
+**完成状态：开发完成 + 容器实测通过（待用户确认收尾）**
+
+**逐项结论**：
+| 元素 | 结论 |
+|------|------|
+| `serviceTask` | ✅ 上一轮已实现：`delegateExpression="${flowableServiceTaskDelegate}"` + 变量 `taskType=log/script` |
+| `scriptTask` | ⚠️ 引擎自带 JUEL 对流程变量求值受限，不可靠；推荐用 `serviceTask` |
+| `manualTask` | ✅ 引擎原生直接通过，无需配置 |
+| `receiveTask` | ✅ **本次新增** `POST /process-instances/{id}/receive`（runtimeService.trigger） |
+| `adHocSubProcess` | ✅ **本次新增** `/adhoc/activities`、`/adhoc/execute`、`/adhoc/complete` |
+| `sendTask` | ⚠️ 引擎只认 `type=mail/mule/camel/dmn` 或 webservice `operation`，`SendTask` 模型无 implementation 字段，**无法支持 delegateExpression**（尝试自定义 ParseHandler 后确认模型层不具备该字段，已回滚） |
+| `businessRuleTask` | ⚠️ 原生强依赖 Drools `KieBase`，`BusinessRuleTask` 模型也无 implementation 字段，无法走通用委托（同上已回滚） |
+
+**新增接口**（4 个）：
+- `POST /api/flowable/process-instances/{instanceId}/receive`
+- `GET /api/flowable/process-instances/{instanceId}/adhoc/activities`
+- `POST /api/flowable/process-instances/{instanceId}/adhoc/execute`
+- `POST /api/flowable/process-instances/{instanceId}/adhoc/complete`
+
+**单测**：`llmai-flowable` 74 → **84 例全通过**（receiveTask 4 例、adhoc 6 例）。
+
+**容器实测（llmai-test-app 新镜像）**：
+1. `receiveTest` 流程：启动 → 停在 `waitreceiveTask`（无任务）→ `POST /receive` 带变量
+   → 推进到 `approve` 并生成任务；变量 `tripled=300`（Groovy `return orderAmount * 3`，orderAmount=100）、
+   触发变量 `signalApproved=true` 均正确写入。
+2. 重复触发同一实例 → `400 该流程实例当前没有等待中的接收任务`；不存在实例 → `404`。
+3. `mixTest` 流程（manualTask + adHocSubProcess）：`manualTask` 自动通过；特设子流程列出 `adhocA/adhocB`；
+   执行 `adhocB` 生成任务；子任务未处理完时 `/adhoc/complete` → `400 ...还有未完成的活动: [adhocB]`；
+   审批后 `/adhoc/complete` → `200 processFinished=true`。
+4. 流程定义删除保护复核：有在跑实例时 `DELETE /process-definitions/{id}` → `400`，终止后可删。
+
+**实测发现的真实缺陷（本轮修复）**：
+1. 特设子流程相关引擎 API 参数是**子执行实例 ID**，不是流程实例 ID（传流程实例 ID 报
+   `current flow element is not an ad-hoc sub process`）→ 新增 `requireAdhocExecution` 先定位子执行。
+2. 引擎在 `ACT_RU_ACTINST.ACT_TYPE_` 记录的类型名是 `adhocSubProcess`（小写 a），
+   不是 BPMN 模型类名 `adHocSubProcess` → 按实测值定义常量。
+3. `/adhoc/complete` 在子活动未完成时引擎抛 `FlowableException` 导致 `500` → 前置校验转 `400` 可读提示。
+
+**清理**：终止并删除测试定义/实例 `svcTest`、`receiveTest`、`mixTest`，恢复原有 5 个定义、0 个运行实例；
+临时 bpmn 与 id 文件已删除。
+
+**文档**：`docs/frontend/OA_MES_Flowable_API_Requirement.md` 新增 4 个接口说明与
+「BPMN 元素能力与限制」对照表。
+
 ## 2026-12（部门模块）
 
 **需求**：新增部门模块（组织架构），为请假审批提供「部门主管」审批人来源。用户确认：方式二（app 层编排，

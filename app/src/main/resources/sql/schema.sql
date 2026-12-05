@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS flowable_node_configs (
     reject_target          VARCHAR(255) NULL COMMENT '审批退回目标节点ID',
     multi_instance_type    VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '会签类型：none非会签/parallel并行会签/sequential串行会签',
     multi_instance_assignees VARCHAR(2000) NULL COMMENT '会签人用户ID（逗号分隔）',
-    multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all全部通过/any任一通过/ratio按比例',
+    multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all全部通过/ratio按比例（不支持any）',
     multi_instance_ratio   INT NULL COMMENT '会签通过比例（%，1~100，仅ratio生效）',
     multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名',
     created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

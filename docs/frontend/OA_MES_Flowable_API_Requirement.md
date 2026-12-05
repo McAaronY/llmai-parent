@@ -167,6 +167,10 @@
 | GET | `/process-instances/{instanceId}` | 实例状态（含已结束） | Path | `ProcessInstanceResponse`（`finished`/`activityIds`/`activityNames`） |
 | POST | `/process-instances/{instanceId}/terminate` | **终止流程实例** | Path + Body: `TerminateRequest`（`reason` 可选） | `TerminateResponse`（`processInstanceId`/`reason`/`finished`） |
 | POST | `/process-instances/{instanceId}/move` | **节点自由跳转** | Path + Body: `MoveRequest` | `MoveResponse` |
+| POST | `/process-instances/{instanceId}/receive` | **触发接收任务**（receiveTask） | Path + Body: `ReceiveTriggerRequest`（可空） | `ReceiveTriggerResponse` |
+| GET | `/process-instances/{instanceId}/adhoc/activities` | **特设子流程可执行活动** | Path | `AdhocActivitiesResponse` |
+| POST | `/process-instances/{instanceId}/adhoc/execute` | **执行特设子流程内活动** | Path + Body: `AdhocExecuteRequest`（`activityId` 必填） | `AdhocOperationResponse` |
+| POST | `/process-instances/{instanceId}/adhoc/complete` | **完成特设子流程** | Path | `AdhocOperationResponse` |
 
 **终止权限**：流程发起人或 `admin`；终止为引擎级删除（历史记录保留）。
 实例已结束时返回 `code=404`。
@@ -179,6 +183,34 @@
   "comment": "特殊审批，跳过主管"   // 可选，记入引擎评论
 }
 ```
+
+**接收任务（receiveTask）触发**：`receiveTask` 是 BPMN 的「等待型」节点，流程进入后原地暂停，
+不会生成任务，必须由外部显式触发才继续。调用 `/receive` 会一次性触发该实例下**所有**等待中的
+receiveTask，并可选写入流程变量：
+
+```json
+{
+  "variables": { "signalApproved": true },  // 可选，触发时写入流程变量
+  "comment": "外部信号到达"                  // 可选，仅审计日志
+}
+```
+
+响应 ` ReceiveTriggerResponse`：`processInstanceId` / `triggeredActivityIds`（被触发的节点） /
+`processFinished`（触发后是否结束）/ `activeActivityIds`。
+实例当前没有等待中的 receiveTask 时返回 `code=400`，实例不存在或已结束返回 `code=404`。
+
+**特设子流程（adHocSubProcess）**：与普通子流程不同，内部节点之间没有顺序流，进入子流程后
+**不会自动生成任务**，必须由业务人显式选择执行哪个内部活动，全部处理完后还要显式「完成子流程」。
+前端交互建议：
+
+1. `GET /adhoc/activities` 拉取可选活动（`activities[].activityId/activityName/activityType`）；
+2. 用户选择后 `POST /adhoc/execute`（`{"activityId":"adhocB"}`），引擎会生成对应任务，
+   之后照常走任务查询与审批接口；
+3. 子流程内活动全部处理完后 `POST /adhoc/complete` 让流程继续往下走。
+
+约束：子流程内**还有未处理完的活动时**调用 `/adhoc/complete` 返回 `code=400`
+（提示含未完成节点 ID 列表）；活动 ID 不在可执行列表返回 `code=400`；
+实例不在特设子流程中返回 `code=400`。
 
 ### 知会 / 抄送
 
@@ -291,6 +323,23 @@
 
 > `nodeContext` 是 JSON 字符串，前端 `JSON.parse` 后展示/编辑；事件只记录
 > 开启了 `eventStart`/`eventResult` 的 userTask 节点。
+
+### BPMN 元素能力与限制（服务端实测结论）
+
+| 元素 | 平台支持情况 | 说明 |
+|------|--------------|------|
+| `userTask` 用户任务 | ✅ 完整 | 审批/退回/会签/转办/协办/加签知会 |
+| `serviceTask` 服务任务 | ✅ 完整 | 用 `flowable:delegateExpression="${flowableServiceTaskDelegate}"` + 流程变量 `taskType=log/script` 执行；`script` 走 Groovy |
+| `scriptTask` 脚本任务 | ⚠️ 有限 | 引擎自带 JUEL 引擎对流程变量求值受限，**推荐改用上面的 `serviceTask`** |
+| `manualTask` 人工任务 | ✅ 原生 | 引擎直接通过（表示线下纸单动作），无需配置 |
+| `receiveTask` 接收任务 | ✅ 完整 | 由 `POST /process-instances/{id}/receive` 触发 |
+| `adHocSubProcess` 特设子流程 | ✅ 完整 | 用 `/adhoc/*` 三个接口选择活动与完成子流程 |
+| `sendTask` 发送任务 | ⚠️ 受引擎限制 | Flowable 6.8 只认 `flowable:type="mail/mule/camel/dmn"` 或 webservice `operation`，**不支持 `delegateExpression`**；需要发通知请用 `serviceTask` |
+| `businessRuleTask` 规则任务 | ⚠️ 受引擎限制 | 原生行为强依赖 Drools `KieBase`，本项目未引入 Drools；需要规则计算请用 `serviceTask`（`taskType=script`） |
+
+**结论**：凡是要「执行一段服务端逻辑」的场景，统一用
+`serviceTask + delegateExpression="${flowableServiceTaskDelegate}"`，通过流程变量传参，
+不要用 `sendTask` / `businessRuleTask` / 原生 `scriptTask`。
 
 ### 前端建议改造点（对应本次后端能力）
 

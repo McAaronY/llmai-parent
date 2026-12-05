@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.bpmn.model.FlowNode;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
@@ -25,6 +26,7 @@ import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ActivityInstance;
+import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.identitylink.api.IdentityLink;
 import org.flowable.identitylink.api.IdentityLinkType;
@@ -649,6 +651,282 @@ public class ProcessService {
     r.setProcessFinished(after == null);
     r.setActiveActivityIds(after == null ? List.of() : activeActivityIds(instanceId));
     return r;
+  }
+
+  /**
+   * 查询实例下特设子流程的可执行活动。权限：发起人或 admin。
+   *
+   * <p>特设子流程（adHocSubProcess）与嵌入式子流程的差异：内部节点没有顺序流， 进入子流程后不会自动生成任务，必须由外部显式选择“执行哪个内部活动”。
+   * 本方法返回可选的活动，供前端展示给业务人选择。
+   *
+   * @param instanceId 流程实例 ID
+   */
+  public FlowableDtos.AdhocActivitiesResponse listAdhocActivities(String instanceId) {
+    ProcessInstance instance = requireRunningInstance(instanceId);
+    requireInstancePermission(instance);
+    Execution adhoc = requireAdhocExecution(instanceId);
+    List<FlowNode> enabled =
+        processEngine.getRuntimeService().getEnabledActivitiesFromAdhocSubProcess(adhoc.getId());
+    List<FlowableDtos.AdhocActivityResponse> activities = new ArrayList<>();
+    for (FlowNode node : enabled) {
+      FlowableDtos.AdhocActivityResponse item = new FlowableDtos.AdhocActivityResponse();
+      item.setActivityId(node.getId());
+      item.setActivityName(node.getName());
+      item.setActivityType(activityTypeOf(node));
+      activities.add(item);
+    }
+    FlowableDtos.AdhocActivitiesResponse r = new FlowableDtos.AdhocActivitiesResponse();
+    r.setProcessInstanceId(instanceId);
+    r.setAdhocActivityId(adhoc.getActivityId());
+    r.setActivities(activities);
+    return r;
+  }
+
+  /**
+   * 在特设子流程中执行指定内部活动。权限：发起人或 admin。
+   *
+   * @param instanceId 流程实例 ID
+   * @param req 要执行的活动 ID
+   */
+  @Transactional
+  public FlowableDtos.AdhocOperationResponse executeAdhocActivity(
+      String instanceId, FlowableDtos.AdhocExecuteRequest req) {
+    ProcessInstance instance = requireRunningInstance(instanceId);
+    requireInstancePermission(instance);
+    Execution adhoc = requireAdhocExecution(instanceId);
+    String adhocActivityId = adhoc.getActivityId();
+    String activityId = trimToNull(req.getActivityId());
+    boolean enabled =
+        processEngine
+            .getRuntimeService()
+            .getEnabledActivitiesFromAdhocSubProcess(adhoc.getId())
+            .stream()
+            .anyMatch(node -> activityId != null && activityId.equals(node.getId()));
+    if (!enabled) {
+      throw new BusinessException(400, "该活动不在特设子流程的可执行列表中: " + activityId);
+    }
+    processEngine.getRuntimeService().executeActivityInAdhocSubProcess(adhoc.getId(), activityId);
+    log.info(
+        "特设子流程已执行活动: instanceId={} adhoc={} activity={} by={}",
+        instanceId,
+        adhocActivityId,
+        activityId,
+        CurrentUser.id());
+    return adhocResult(instanceId, adhocActivityId, activityId);
+  }
+
+  /**
+   * 完成特设子流程（后续到结束节点）。权限：发起人或 admin。
+   *
+   * <p>特设子流程不会因内部活动做完而自动结束（它没有顺序流），必须显式完成。
+   *
+   * @param instanceId 流程实例 ID
+   */
+  @Transactional
+  public FlowableDtos.AdhocOperationResponse completeAdhocSubProcess(String instanceId) {
+    ProcessInstance instance = requireRunningInstance(instanceId);
+    requireInstancePermission(instance);
+    Execution adhoc = requireAdhocExecution(instanceId);
+    String adhocActivityId = adhoc.getActivityId();
+    ensureNoRunningChildOfAdhoc(instanceId, adhocActivityId);
+    processEngine.getRuntimeService().completeAdhocSubProcess(adhoc.getId());
+    log.info(
+        "特设子流程已完成: instanceId={} adhoc={} by={}", instanceId, adhocActivityId, CurrentUser.id());
+    return adhocResult(instanceId, adhocActivityId, null);
+  }
+
+  /** 引擎在 ACT_RU_ACTINST.ACT_TYPE_ 中记录的特设子流程类型名（容器实测确认，非 adHocSubProcess）。 */
+  private static final String ACTIVITY_TYPE_ADHOC_SUB_PROCESS = "adhocSubProcess";
+
+  /**
+   * 校验特设子流程下无未完成的子活动。
+   *
+   * <p>引擎语义：子执行未完成时不允许结束特设子流程（比如此前已执行的任务还没处理完）。 引擎会抛 FlowableException，这里提前转成 400 与可读提示，避免以 500 暴露。
+   */
+  private void ensureNoRunningChildOfAdhoc(String instanceId, String adhocActivityId) {
+    List<String> runningChildren =
+        processEngine
+            .getRuntimeService()
+            .createActivityInstanceQuery()
+            .processInstanceId(instanceId)
+            .unfinished()
+            .list()
+            .stream()
+            .map(ActivityInstance::getActivityId)
+            .filter(id -> !adhocActivityId.equals(id))
+            .distinct()
+            .toList();
+    if (!runningChildren.isEmpty()) {
+      throw new BusinessException(400, "特设子流程还有未完成的活动，请先处理完: " + runningChildren);
+    }
+  }
+
+  /**
+   * 当前实例的特设子流程执行实例；不在特设子流程中抛 400。
+   *
+   * <p>注意：引擎的 getEnabledActivitiesFromAdhocSubProcess / executeActivityInAdhocSubProcess /
+   * completeAdhocSubProcess 参数都是“特设子流程自己的执行实例 ID”，不是流程实例 ID （传流程实例 ID 会报 current flow element is
+   * not an ad-hoc sub process）。
+   */
+  private Execution requireAdhocExecution(String instanceId) {
+    ActivityInstance adhocActivity =
+        processEngine
+            .getRuntimeService()
+            .createActivityInstanceQuery()
+            .processInstanceId(instanceId)
+            .unfinished()
+            .activityType(ACTIVITY_TYPE_ADHOC_SUB_PROCESS)
+            .list()
+            .stream()
+            .findFirst()
+            .orElse(null);
+    if (adhocActivity == null) {
+      throw new BusinessException(400, "该流程实例当前不在特设子流程中: " + instanceId);
+    }
+    Execution execution =
+        processEngine
+            .getRuntimeService()
+            .createExecutionQuery()
+            .processInstanceId(instanceId)
+            .activityId(adhocActivity.getActivityId())
+            .list()
+            .stream()
+            .findFirst()
+            .orElse(null);
+    if (execution == null) {
+      throw new BusinessException(400, "特设子流程执行实例不存在: " + instanceId);
+    }
+    return execution;
+  }
+
+  /** 组装特设子流程操作结果。 */
+  private FlowableDtos.AdhocOperationResponse adhocResult(
+      String instanceId, String adhocActivityId, String activityId) {
+    ProcessInstance after =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    FlowableDtos.AdhocOperationResponse r = new FlowableDtos.AdhocOperationResponse();
+    r.setProcessInstanceId(instanceId);
+    r.setAdhocActivityId(adhocActivityId);
+    r.setActivityId(activityId);
+    r.setProcessFinished(after == null);
+    r.setActiveActivityIds(after == null ? List.of() : activeActivityIds(instanceId));
+    return r;
+  }
+
+  /** 取 FlowNode 的 BPMN 元素类型名（用于前端展示与选择）。 */
+  private String activityTypeOf(FlowNode node) {
+    String simpleName = node.getClass().getSimpleName();
+    return Character.toLowerCase(simpleName.charAt(0)) + simpleName.substring(1);
+  }
+
+  /** 取运行中的流程实例（不存在或已结束抛 404）。 */
+  private ProcessInstance requireRunningInstance(String instanceId) {
+    ProcessInstance instance =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    if (instance == null) {
+      throw new BusinessException(404, "流程实例不存在或已结束: " + instanceId);
+    }
+    return instance;
+  }
+
+  /**
+   * 触发接收任务（receiveTask）：引擎级 runtimeService.trigger。权限：发起人或 admin。
+   *
+   * <p>receiveTask 是等待型节点，进入后流程原地暂停，必须外部触发才能继续。 本方法会找出该实例下所有未完成的 receiveTask 活动实例并逐一触发（并行场景一次全部推进），
+   * 避免调用方为了并行分支手动触发多次。
+   *
+   * @param instanceId 流程实例 ID
+   * @param req 触发请求（variables / comment 均可选）
+   */
+  @Transactional
+  public FlowableDtos.ReceiveTriggerResponse triggerReceiveTask(
+      String instanceId, FlowableDtos.ReceiveTriggerRequest req) {
+    ProcessInstance instance =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    if (instance == null) {
+      throw new BusinessException(404, "流程实例不存在或已结束: " + instanceId);
+    }
+    requireInstancePermission(instance);
+    List<String> receiveActivityIds = receiveTaskActivityIds(instanceId);
+    if (receiveActivityIds.isEmpty()) {
+      throw new BusinessException(400, "该流程实例当前没有等待中的接收任务（receiveTask）: " + instanceId);
+    }
+    Map<String, Object> variables = req == null ? null : req.getVariables();
+    for (String activityId : receiveActivityIds) {
+      triggerExecutionOf(instanceId, activityId, variables);
+    }
+    ProcessInstance after =
+        processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceId(instanceId)
+            .singleResult();
+    log.info(
+        "接收任务已触发: instanceId={} activities={} finished={} by={}",
+        instanceId,
+        receiveActivityIds,
+        after == null,
+        CurrentUser.id());
+    FlowableDtos.ReceiveTriggerResponse r = new FlowableDtos.ReceiveTriggerResponse();
+    r.setProcessInstanceId(instanceId);
+    r.setTriggeredActivityIds(receiveActivityIds);
+    r.setProcessFinished(after == null);
+    r.setActiveActivityIds(after == null ? List.of() : activeActivityIds(instanceId));
+    return r;
+  }
+
+  /** 当前实例下未完成的 receiveTask 节点 activityId 列表。 */
+  private List<String> receiveTaskActivityIds(String instanceId) {
+    return processEngine
+        .getRuntimeService()
+        .createActivityInstanceQuery()
+        .processInstanceId(instanceId)
+        .unfinished()
+        .activityType("receiveTask")
+        .list()
+        .stream()
+        .map(ActivityInstance::getActivityId)
+        .distinct()
+        .toList();
+  }
+
+  /** 按 activityId 找执行实例并触发（receiveTask 的执行即其活动实例）。 */
+  private void triggerExecutionOf(
+      String instanceId, String activityId, Map<String, Object> variables) {
+    List<org.flowable.engine.runtime.Execution> executions =
+        processEngine
+            .getRuntimeService()
+            .createExecutionQuery()
+            .processInstanceId(instanceId)
+            .activityId(activityId)
+            .list();
+    if (executions.isEmpty()) {
+      throw new BusinessException(400, "接收任务执行实例不存在: " + activityId);
+    }
+    for (org.flowable.engine.runtime.Execution execution : executions) {
+      try {
+        if (variables == null || variables.isEmpty()) {
+          processEngine.getRuntimeService().trigger(execution.getId());
+        } else {
+          processEngine.getRuntimeService().trigger(execution.getId(), variables);
+        }
+      } catch (Exception e) {
+        log.error("接收任务触发失败: instanceId={} activityId={}", instanceId, activityId, e);
+        throw new BusinessException(400, "接收任务触发失败: " + e.getMessage());
+      }
+    }
   }
 
   /** 跳转源节点：显式指定优先；否则取当前活动节点（多于 1 个时报错要求指定）。 */

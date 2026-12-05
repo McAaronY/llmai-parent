@@ -34,6 +34,8 @@ import org.flowable.engine.repository.ProcessDefinitionQuery;
 import org.flowable.engine.runtime.ActivityInstance;
 import org.flowable.engine.runtime.ActivityInstanceQuery;
 import org.flowable.engine.runtime.ChangeActivityStateBuilder;
+import org.flowable.engine.runtime.Execution;
+import org.flowable.engine.runtime.ExecutionQuery;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.task.api.TaskQuery;
@@ -65,6 +67,10 @@ class ProcessServiceTest {
   private static final String TASK_ID = "tsk-1";
   private static final String ACT_ID = "approve";
   private static final String INSTANCE_ID = "pi-1";
+
+  /** 特设子流程自己的执行实例 ID（引擎相关 API 传的是子执行 ID，不是流程实例 ID）。 */
+  private static final String ADHOC_EXECUTION_ID = "exec-adhoc";
+
   private static final String DEF_ID = "leaveRequest:1:100";
   private static final String DEF_KEY = "leaveRequest";
   private static final String USER_ID = "42";
@@ -341,6 +347,167 @@ class ProcessServiceTest {
     verify(runtimeService).deleteProcessInstance(eq(INSTANCE_ID), anyString());
   }
 
+  // ============================================================
+  //  接收任务（receiveTask）触发
+  // ============================================================
+
+  @Test
+  void triggerReceiveTaskTriggersAllWaitingActivities() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubReceiveActivities(List.of("waitA", "waitB"));
+    stubExecution("exec-a1", "exec-b1");
+
+    FlowableDtos.ReceiveTriggerRequest req = new FlowableDtos.ReceiveTriggerRequest();
+    req.setVariables(Map.of("approved", true));
+
+    FlowableDtos.ReceiveTriggerResponse resp = service.triggerReceiveTask(INSTANCE_ID, req);
+
+    verify(runtimeService).trigger(eq("exec-a1"), anyMap());
+    verify(runtimeService).trigger(eq("exec-b1"), anyMap());
+    assertThat(resp.getTriggeredActivityIds()).containsExactly("waitA", "waitB");
+    assertThat(resp.getProcessInstanceId()).isEqualTo(INSTANCE_ID);
+  }
+
+  @Test
+  void triggerReceiveTaskWithoutWaitingTaskThrows() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubReceiveActivities(List.of());
+
+    assertThatThrownBy(
+            () -> service.triggerReceiveTask(INSTANCE_ID, new FlowableDtos.ReceiveTriggerRequest()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("没有等待中的接收任务");
+    verify(runtimeService, never()).trigger(anyString());
+  }
+
+  @Test
+  void triggerReceiveTaskRejectsMissingInstance() {
+    stubMissingInstance();
+
+    assertThatThrownBy(
+            () -> service.triggerReceiveTask(INSTANCE_ID, new FlowableDtos.ReceiveTriggerRequest()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("流程实例不存在");
+  }
+
+  @Test
+  void triggerReceiveTaskRejectsNonStarter() {
+    loginAs(USER_ID, "user");
+    stubInstance();
+    stubStarter("other-user");
+
+    assertThatThrownBy(
+            () -> service.triggerReceiveTask(INSTANCE_ID, new FlowableDtos.ReceiveTriggerRequest()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("无权操作该流程实例");
+    verify(runtimeService, never()).trigger(anyString());
+  }
+
+  // ============================================================
+  //  特设子流程（adHocSubProcess）
+  // ============================================================
+
+  @Test
+  void listAdhocActivitiesReturnsEnabledNodes() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubAdhocSubProcess();
+    org.flowable.bpmn.model.UserTask taskA = new org.flowable.bpmn.model.UserTask();
+    taskA.setId("taskA");
+    taskA.setName("特设任务A");
+    when(runtimeService.getEnabledActivitiesFromAdhocSubProcess(ADHOC_EXECUTION_ID))
+        .thenReturn(List.of(taskA));
+
+    FlowableDtos.AdhocActivitiesResponse resp = service.listAdhocActivities(INSTANCE_ID);
+
+    assertThat(resp.getAdhocActivityId()).isEqualTo("adhoc");
+    assertThat(resp.getActivities()).hasSize(1);
+    assertThat(resp.getActivities().get(0).getActivityId()).isEqualTo("taskA");
+    assertThat(resp.getActivities().get(0).getActivityType()).isEqualTo("userTask");
+  }
+
+  @Test
+  void listAdhocActivitiesRejectsWhenNotInAdhoc() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubActivityTypeEmpty();
+
+    assertThatThrownBy(() -> service.listAdhocActivities(INSTANCE_ID))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("不在特设子流程中");
+  }
+
+  @Test
+  void executeAdhocActivityRejectsDisabledActivity() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubAdhocSubProcess();
+    when(runtimeService.getEnabledActivitiesFromAdhocSubProcess(ADHOC_EXECUTION_ID))
+        .thenReturn(List.of());
+
+    FlowableDtos.AdhocExecuteRequest req = new FlowableDtos.AdhocExecuteRequest();
+    req.setActivityId("taskX");
+
+    assertThatThrownBy(() -> service.executeAdhocActivity(INSTANCE_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("不在特设子流程的可执行列表中");
+    verify(runtimeService, never()).executeActivityInAdhocSubProcess(anyString(), anyString());
+  }
+
+  @Test
+  void executeAdhocActivityRunsEnabledActivity() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubAdhocSubProcess();
+    org.flowable.bpmn.model.UserTask taskA = new org.flowable.bpmn.model.UserTask();
+    taskA.setId("taskA");
+    when(runtimeService.getEnabledActivitiesFromAdhocSubProcess(ADHOC_EXECUTION_ID))
+        .thenReturn(List.of(taskA));
+
+    FlowableDtos.AdhocExecuteRequest req = new FlowableDtos.AdhocExecuteRequest();
+    req.setActivityId("taskA");
+
+    FlowableDtos.AdhocOperationResponse resp = service.executeAdhocActivity(INSTANCE_ID, req);
+
+    verify(runtimeService).executeActivityInAdhocSubProcess(ADHOC_EXECUTION_ID, "taskA");
+    assertThat(resp.getActivityId()).isEqualTo("taskA");
+    assertThat(resp.getAdhocActivityId()).isEqualTo("adhoc");
+  }
+
+  @Test
+  void completeAdhocSubProcessRejectsRunningChildren() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubAdhocSubProcess();
+    // 追加一个未完成的子活动实例，模拟“之前执行的任务还没处理完”
+    ActivityInstanceQuery activityQuery = runtimeService.createActivityInstanceQuery();
+    ActivityInstance child = mock(ActivityInstance.class);
+    when(child.getActivityId()).thenReturn("adhocB");
+    ActivityInstance adhoc = mock(ActivityInstance.class);
+    when(adhoc.getActivityId()).thenReturn("adhoc");
+    when(activityQuery.list()).thenReturn(List.of(adhoc, child));
+
+    assertThatThrownBy(() -> service.completeAdhocSubProcess(INSTANCE_ID))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("还有未完成的活动");
+    verify(runtimeService, never()).completeAdhocSubProcess(anyString());
+  }
+
+  @Test
+  void completeAdhocSubProcessCallsEngine() {
+    loginAs(USER_ID, "admin");
+    stubInstance();
+    stubAdhocSubProcess();
+
+    FlowableDtos.AdhocOperationResponse resp = service.completeAdhocSubProcess(INSTANCE_ID);
+
+    verify(runtimeService).completeAdhocSubProcess(ADHOC_EXECUTION_ID);
+    assertThat(resp.getAdhocActivityId()).isEqualTo("adhoc");
+    assertThat(resp.getActivityId()).isNull();
+  }
+
   @Test
   void moveUsesCurrentActivityAsSourceWhenNotSpecified() {
     stubInstance();
@@ -458,6 +625,71 @@ class ProcessServiceTest {
     when(runtimeService.createProcessInstanceQuery()).thenReturn(instanceQuery);
     when(instanceQuery.processInstanceId(anyString())).thenReturn(instanceQuery);
     when(instanceQuery.singleResult()).thenReturn(null);
+  }
+
+  /** 特设子流程查询桩：活动实例返回 adhoc 节点，执行实例返回其子执行 ID（引擎要求传子执行 ID）。 */
+  private void stubAdhocSubProcess() {
+    ActivityInstanceQuery activityQuery = mock(ActivityInstanceQuery.class);
+    when(runtimeService.createActivityInstanceQuery()).thenReturn(activityQuery);
+    when(activityQuery.processInstanceId(anyString())).thenReturn(activityQuery);
+    when(activityQuery.unfinished()).thenReturn(activityQuery);
+    when(activityQuery.activityType("adhocSubProcess")).thenReturn(activityQuery);
+    ActivityInstance adhoc = mock(ActivityInstance.class);
+    when(adhoc.getActivityId()).thenReturn("adhoc");
+    when(activityQuery.list()).thenReturn(List.of(adhoc));
+
+    Execution adhocExecution = mock(Execution.class);
+    when(adhocExecution.getId()).thenReturn(ADHOC_EXECUTION_ID);
+    when(adhocExecution.getActivityId()).thenReturn("adhoc");
+    ExecutionQuery executionQuery = mock(ExecutionQuery.class);
+    when(runtimeService.createExecutionQuery()).thenReturn(executionQuery);
+    when(executionQuery.processInstanceId(anyString())).thenReturn(executionQuery);
+    when(executionQuery.activityId(anyString())).thenReturn(executionQuery);
+    when(executionQuery.list()).thenReturn(List.of(adhocExecution));
+  }
+
+  /** 活动实例查询桩：任何 activityType 都返回空列表（表示不在特设子流程中）。 */
+  private void stubActivityTypeEmpty() {
+    ActivityInstanceQuery activityQuery = mock(ActivityInstanceQuery.class);
+    when(runtimeService.createActivityInstanceQuery()).thenReturn(activityQuery);
+    when(activityQuery.processInstanceId(anyString())).thenReturn(activityQuery);
+    when(activityQuery.unfinished()).thenReturn(activityQuery);
+    when(activityQuery.activityType(anyString())).thenReturn(activityQuery);
+    when(activityQuery.list()).thenReturn(List.of());
+  }
+
+  /** 接收任务查询桩：按 activityType=receiveTask 返回指定活动 ID。 */
+  private void stubReceiveActivities(List<String> activityIds) {
+    ActivityInstanceQuery activityQuery = mock(ActivityInstanceQuery.class);
+    when(runtimeService.createActivityInstanceQuery()).thenReturn(activityQuery);
+    when(activityQuery.processInstanceId(anyString())).thenReturn(activityQuery);
+    when(activityQuery.unfinished()).thenReturn(activityQuery);
+    when(activityQuery.activityType("receiveTask")).thenReturn(activityQuery);
+    List<ActivityInstance> activities = new java.util.ArrayList<>();
+    for (String id : activityIds) {
+      ActivityInstance a = mock(ActivityInstance.class);
+      when(a.getActivityId()).thenReturn(id);
+      activities.add(a);
+    }
+    when(activityQuery.list()).thenReturn(activities);
+  }
+
+  /** 执行实例查询桩：每次查询依次返回一个执行实例，执行 ID 按传入顺序给出。 */
+  private void stubExecution(String... executionIds) {
+    ExecutionQuery executionQuery = mock(org.flowable.engine.runtime.ExecutionQuery.class);
+    when(runtimeService.createExecutionQuery()).thenReturn(executionQuery);
+    when(executionQuery.processInstanceId(anyString())).thenReturn(executionQuery);
+    when(executionQuery.activityId(anyString())).thenReturn(executionQuery);
+    List<List<Execution>> answers = new java.util.ArrayList<>();
+    for (String id : executionIds) {
+      Execution e = mock(Execution.class);
+      when(e.getId()).thenReturn(id);
+      List<Execution> single = new java.util.ArrayList<>();
+      single.add(e);
+      answers.add(single);
+    }
+    when(executionQuery.list())
+        .thenReturn(answers.get(0), answers.subList(1, answers.size()).toArray(new List[0]));
   }
 
   private void stubStarter(String startUserId) {

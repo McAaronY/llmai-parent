@@ -12,6 +12,7 @@ import org.flowable.engine.ProcessEngineConfiguration;
 import org.flowable.spring.SpringProcessEngineConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
@@ -40,6 +41,8 @@ public class FlowableConfig {
 
   @Autowired private ObjectMapper objectMapper;
 
+  @Autowired private ApplicationContext applicationContext;
+
   @Autowired(required = false)
   private DataSourceTransactionManager transactionManager;
 
@@ -55,6 +58,9 @@ public class FlowableConfig {
       ProcessEventListener processEventListener) {
     SpringProcessEngineConfiguration conf = new SpringProcessEngineConfiguration();
     conf.setDataSource(dataSource);
+    // 注入 Spring 应用上下文：让 BPMN 里的 delegateExpression（如
+    // ${flowableServiceTaskDelegate}）能解析到 Spring 容器中的委托 Bean。
+    conf.setApplicationContext(applicationContext);
     if (transactionManager != null) {
       conf.setTransactionManager(transactionManager);
     }

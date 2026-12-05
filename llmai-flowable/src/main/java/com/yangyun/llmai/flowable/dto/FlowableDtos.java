@@ -373,6 +373,96 @@ public class FlowableDtos {
   }
 
   // ============================================================
+  //  特设子流程（adHocSubProcess）
+  // ============================================================
+
+  /** 特设子流程可执行活动（内部节点）。 */
+  @Data
+  public static class AdhocActivityResponse {
+    /** activityId，执行活动时传回。 */
+    private String activityId;
+
+    /** 节点名称。 */
+    private String activityName;
+
+    /** BPMN 元素类型（userTask / serviceTask 等）。 */
+    private String activityType;
+  }
+
+  /** 特设子流程可执行活动列表。 */
+  @Data
+  public static class AdhocActivitiesResponse {
+    /** 所属特设子流程的执行实例 ID（即 processInstanceId）。 */
+    private String processInstanceId;
+
+    /** 特设子流程节点 ID。 */
+    private String adhocActivityId;
+
+    /** 当前可执行的活动。 */
+    private List<AdhocActivityResponse> activities;
+  }
+
+  /** 在特设子流程中执行指定活动。 */
+  @Data
+  public static class AdhocExecuteRequest {
+    /** 要执行的内部活动 ID。 */
+    @NotBlank(message = "活动 ID 不能为空")
+    @Size(max = 255, message = "活动 ID 过长")
+    private String activityId;
+  }
+
+  /** 特设子流程操作结果。 */
+  @Data
+  public static class AdhocOperationResponse {
+    private String processInstanceId;
+    private String adhocActivityId;
+
+    /** 本次执行的活动 ID。 */
+    private String activityId;
+
+    /** 操作后流程是否已结束。 */
+    private boolean processFinished;
+
+    /** 操作后当前活动节点 ID 列表。 */
+    private List<String> activeActivityIds;
+  }
+
+  // ============================================================
+  //  接收任务（receiveTask）触发
+  // ============================================================
+
+  /**
+   * 接收任务触发请求。
+   *
+   * <p>BPMN 的 receiveTask 是“等待型”节点：流程进入后停在原地，必须由外部显式触发才能继续。 平台用本接口完成该触发（对应引擎
+   * runtimeService.trigger）。
+   */
+  @Data
+  public static class ReceiveTriggerRequest {
+    /** 触发时写入的流程变量（可选）。 */
+    private Map<String, Object> variables;
+
+    /** 触发说明（可选，仅用于审计日志）。 */
+    @Size(max = 500, message = "触发说明过长（上限 500 字）")
+    private String comment;
+  }
+
+  /** 接收任务触发结果。 */
+  @Data
+  public static class ReceiveTriggerResponse {
+    private String processInstanceId;
+
+    /** 被触发的节点 activityId 列表（同一实例可能存在多个并行 receiveTask，一次全部触发）。 */
+    private List<String> triggeredActivityIds;
+
+    /** 触发后流程是否已结束。 */
+    private boolean processFinished;
+
+    /** 触发后当前活动节点 ID 列表。 */
+    private List<String> activeActivityIds;
+  }
+
+  // ============================================================
   //  知会 / 抄送
   // ============================================================
 
