@@ -302,3 +302,39 @@ GET /api/flowable/process-instances/{instanceId}/progress
 选择默认关闭的理由：自动通过会让配置错误的审批节点静默放行，
 审批记录显示已完成但实际无人审核，事后审计难以发现。测试环境可通过
 `deploy/docker-compose.test.yml` 的命令行参数单独打开。
+
+---
+
+## 附：会签归属调整（2026-12-06）
+
+### 问题
+
+原实现让前端在「节点配置」里配会签类型/完成条件，平台部署时把这些配置注入进 BPMN XML。
+这造成三个矛盾：
+
+1. 会签本是流程图结构（`multiInstanceLoopCharacteristics`），却存在数据库里；
+2. 用户改了流程图看不到会签，改了会签配置流程图也不变；
+3. 改会签必须「重新部署」才生效，但用户并不知道自己动了什么需要部署。
+
+### 调整后的归属
+
+| 内容 | 归属 | 改动是否需重新部署 |
+|------|------|--------------------|
+| 并行/串行（`isSequential`） | BPMN 流程图 | 需要（引擎解析时固化） |
+| 完成条件（`completionCondition`） | BPMN 流程图 | 需要 |
+| 集合变量名（`flowable:collection`） | BPMN 流程图 | 需要 |
+| 元素变量名（`flowable:elementVariable`） | BPMN 流程图 | 需要 |
+| 会签人具体是谁（部门/角色/用户范围） | 节点配置（数据库） | 不需要 |
+
+即：**结构归图，人员归配置**。平台不再改写用户画的 BPMN，只在发起流程时按范围解析出人员，
+写入 BPMN 中 `collection` 指定的变量。
+
+### 读取规则
+
+平台在发起流程时解析 BPMN，收集所有带 `multiInstanceLoopCharacteristics` 的 userTask：
+
+- `collection` 属性支持 `${varName}` 与 `varName` 两种写法，统一取出变量名 `varName`；
+- 该变量名就是「会签人列表变量」，平台写入 `List<String>` 形式的用户 ID；
+- `elementVariable` 由流程图指定（默认 `assignee`），BPMN 的 userTask `assignee` 表达式引用它。
+
+缺少 `collection` 的会签节点无法确定人员来源，部署时直接返回 400 并指出节点 ID。
