@@ -96,6 +96,25 @@ class BpmnMultiInstanceInjectorTest {
       BPMN_SEQUENTIAL.replace(
           "flowable:collection=\"serialApprovers\"", "flowable:collection=\"a,b\"");
 
+  /** 前端 bpmn-js 默认写法：collection 与 elementVariable 均为 ${xxx} 表达式。 */
+  private static final String BPMN_FRONTEND_DEFAULT =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                   xmlns:flowable="http://flowable.org/bpmn"
+                   targetNamespace="http://llmai.com/flowable">
+        <process id="leaveApproval" name="请假审批" isExecutable="true">
+          <startEvent id="start"/>
+          <sequenceFlow id="f1" sourceRef="start" targetRef="counterSign"/>
+          <userTask id="counterSign" name="会签" flowable:assignee="${assignee}">
+            <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${assigneeList}" flowable:elementVariable="${assignee}"/>
+          </userTask>
+          <sequenceFlow id="f2" sourceRef="counterSign" targetRef="end"/>
+          <endEvent id="end"/>
+        </process>
+      </definitions>
+      """;
+
   @Mock private FlowableNodeConfigMapper nodeConfigMapper;
 
   private BpmnMultiInstanceInjector reader;
@@ -150,6 +169,38 @@ class BpmnMultiInstanceInjectorTest {
 
     assertThat(reader.validateDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY))
         .isEqualTo(BPMN_NO_MULTI_INSTANCE);
+  }
+
+  @Test
+  @DisplayName("前端默认写法 ${assigneeList} / ${assignee} 能正确取出纯变量名")
+  void readsFrontendDefaultExpressions() {
+    List<BpmnMultiInstanceInjector.MultiInstanceDefinition> definitions =
+        reader.readDefinitions(BPMN_FRONTEND_DEFAULT, PROCESS_KEY);
+
+    assertThat(definitions).hasSize(1);
+    BpmnMultiInstanceInjector.MultiInstanceDefinition d = definitions.get(0);
+    // 不能带 ${} 或尾括号
+    assertThat(d.collectionVariable()).isEqualTo("assigneeList");
+    assertThat(d.elementVariable()).isEqualTo("assignee");
+    assertThat(d.assigneeExpression()).isEqualTo("${assignee}");
+  }
+
+  @Test
+  @DisplayName("前端默认写法发起时写入 assigneeList，且已有 assignee 不被改写")
+  void initWritesFrontendDefaultVariableAndKeepsXml() {
+    FlowableNodeConfigEntity config = new FlowableNodeConfigEntity();
+    config.setProcessDefinitionKey(PROCESS_KEY);
+    config.setActivityId("counterSign");
+    config.setMultiInstanceAssignees("9,10");
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "counterSign")).thenReturn(config);
+    Map<String, Object> variables = new HashMap<>();
+
+    reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_FRONTEND_DEFAULT, variables);
+
+    assertThat(variables).containsEntry("assigneeList", List.of("9", "10"));
+    // 部署校验不改写已有 assignee 的 XML
+    assertThat(reader.validateDefinitions(BPMN_FRONTEND_DEFAULT, PROCESS_KEY))
+        .isEqualTo(BPMN_FRONTEND_DEFAULT);
   }
 
   @Test
@@ -224,7 +275,7 @@ class BpmnMultiInstanceInjectorTest {
 
     reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_PARALLEL, variables);
 
-    // 变量名来自 BPMN（countersignApprovers），不是平台拼的 miAssignees_xxx
+    // 变量名完全来自 BPMN 声明，平台不再拼接/生成变量名
     assertThat(variables).containsOnlyKeys("countersignApprovers");
     assertThat(variables).containsEntry("countersignApprovers", List.of("20", "21"));
   }

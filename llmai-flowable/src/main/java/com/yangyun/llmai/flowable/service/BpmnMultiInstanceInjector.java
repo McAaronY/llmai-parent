@@ -33,9 +33,11 @@ import org.springframework.util.StringUtils;
  *   <li>节点 ID（activityId）；
  *   <li>是否串行（sequential）；
  *   <li>完成条件表达式（completionCondition，如 {@code ${nrOfCompletedInstances == nrOfInstances}}）；
- *   <li>集合变量名（collection，如 {@code ${countersignApprovers}} 中的 countersignApprovers）；
+ *   <li>集合变量名（collection，如 {@code ${assigneeList}} 中的 assigneeList，由前端在流程图里声明）；
  *   <li>循环变量名（elementVariable，任务 assignee 表达式 {@code ${xxx}} 引用）。
  * </ul>
+ *
+ * <p>平台不再自动生成集合变量名（历史上的 miAssignees_&lt;activityId&gt; 机制已废弃），变量名一律以 BPMN 声明为准。
  *
  * <p>类名沿用历史名称（调用方与测试已引用），职责已由「注入器」改为「读取器」。
  */
@@ -44,9 +46,6 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "llmai.flowable", name = "enabled", havingValue = "true")
 public class BpmnMultiInstanceInjector {
-
-  /** 会签人集合流程变量缺失时的历史默认前缀：miAssignees_&lt;activityId&gt;。 */
-  public static final String VAR_MI_ASSIGNEES_PREFIX = "miAssignees_";
 
   /** 会签人循环变量默认名（BPMN 未声明 elementVariable 时使用）。 */
   public static final String DEFAULT_ELEMENT_VARIABLE = "assignee";
