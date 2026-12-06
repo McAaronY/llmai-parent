@@ -4,10 +4,13 @@ import com.yangyun.llmai.common.db.entity.oa.LeaveRequestEntity;
 import com.yangyun.llmai.common.db.mapper.oa.LeaveRequestMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
+import com.yangyun.llmai.flowable.entity.FlowableProcessBindingEntity;
+import com.yangyun.llmai.flowable.service.ProcessBindingService;
 import com.yangyun.llmai.flowable.service.ProcessService;
 import com.yangyun.llmai.oa.dto.LeaveRequestDtos;
 import com.yangyun.llmai.rbac.service.DepartmentService;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +58,7 @@ public class LeaveProcessOrchestrator {
   private final DepartmentService departmentService;
   private final ProcessService processService;
   private final LeaveNotifier leaveNotifier;
+  private final ProcessBindingService bindingService;
 
   /**
    * 为请假单发起审批流程。
@@ -90,7 +94,7 @@ public class LeaveProcessOrchestrator {
     FlowableDtos.StartProcessRequest req = new FlowableDtos.StartProcessRequest();
     req.setProcessKey(PROCESS_KEY);
     req.setBusinessKey(String.valueOf(leaveRequestId));
-    req.setVariables(Map.of("applicantId", applicantId, VAR_APPROVER, approverId));
+    req.setVariables(startVariables(leaveRequestId, applicantId, approverId));
     FlowableDtos.ProcessInstanceResponse instance = processService.startProcess(req);
 
     entity.setProcessInstanceId(instance.getId());
@@ -103,6 +107,25 @@ public class LeaveProcessOrchestrator {
         instance.getId(),
         approverId);
     return startResponse(entity, instance.getId(), "流程已发起，审批人：" + approverId);
+  }
+
+  /**
+   * 发起流程时写入的变量。
+   *
+   * <p>审批人变量用于动态指派；单据ID变量名由流程绑定配置的 {@code business_id_variable} 决定， 流程结束回写时按同名变量取单据——配置为空表示用
+   * businessKey，无需额外变量。
+   */
+  private Map<String, Object> startVariables(
+      Long leaveRequestId, Long applicantId, Long approverId) {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put("applicantId", applicantId);
+    variables.put(VAR_APPROVER, approverId);
+    FlowableProcessBindingEntity binding = bindingService.findEnabled(PROCESS_KEY);
+    String businessIdVariable = binding == null ? null : binding.getBusinessIdVariable();
+    if (businessIdVariable != null && !businessIdVariable.isBlank()) {
+      variables.put(businessIdVariable.trim(), leaveRequestId);
+    }
+    return variables;
   }
 
   /**

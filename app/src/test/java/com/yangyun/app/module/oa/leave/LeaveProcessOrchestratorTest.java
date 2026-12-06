@@ -16,6 +16,7 @@ import com.yangyun.llmai.common.db.entity.oa.LeaveRequestEntity;
 import com.yangyun.llmai.common.db.mapper.oa.LeaveRequestMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
+import com.yangyun.llmai.flowable.service.ProcessBindingService;
 import com.yangyun.llmai.flowable.service.ProcessService;
 import com.yangyun.llmai.oa.dto.LeaveRequestDtos;
 import com.yangyun.llmai.rbac.service.DepartmentService;
@@ -41,6 +42,7 @@ class LeaveProcessOrchestratorTest {
   @Mock private DepartmentService departmentService;
   @Mock private ProcessService processService;
   @Mock private LeaveNotifier leaveNotifier;
+  @Mock private ProcessBindingService bindingService;
 
   @InjectMocks private LeaveProcessOrchestrator orchestrator;
 
