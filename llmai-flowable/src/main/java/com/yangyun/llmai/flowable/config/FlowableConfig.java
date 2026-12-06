@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
 import org.flowable.spring.SpringProcessEngineConfiguration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
@@ -45,6 +46,16 @@ public class FlowableConfig {
 
   @Autowired(required = false)
   private DataSourceTransactionManager transactionManager;
+
+  /**
+   * 外部模块注册的额外引擎事件监听器（可选）。
+   *
+   * <p>用途：业务模块（如 app 层的请假编排）需要在流程结束/取消时回写自己的业务表， 又不方便让 flowable 模块反向依赖它。这里收集 Spring 容器中所有 {@code
+   * FlowableEventListener} Bean 一并注册进引擎，业务模块只要声明 {@code @Component} 即可生效。
+   */
+  @Autowired(required = false)
+  private ObjectProvider<org.flowable.common.engine.api.delegate.event.FlowableEventListener>
+      extraEventListeners;
 
   @Bean
   @Lazy
@@ -82,6 +93,9 @@ public class FlowableConfig {
             ? new ArrayList<>()
             : new ArrayList<>(conf.getEventListeners());
     listeners.add(processEventListener);
+    if (extraEventListeners != null) {
+      extraEventListeners.orderedStream().forEach(listeners::add);
+    }
     conf.setEventListeners(listeners);
     // 异步执行器：默认激活，保证 timer 等定时事件可触发。
     // buildProcessEngine 内部顺序为先建表/升级、后启动执行器，无需额外控制启动时机。

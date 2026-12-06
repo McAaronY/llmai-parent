@@ -1,5 +1,6 @@
 package com.yangyun.llmai.flowable.controller;
 
+import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
@@ -8,6 +9,8 @@ import com.yangyun.llmai.flowable.service.BpmnMultiInstanceInjector;
 import com.yangyun.llmai.flowable.service.CcService;
 import com.yangyun.llmai.flowable.service.FlowableService;
 import com.yangyun.llmai.flowable.service.NodeConfigService;
+import com.yangyun.llmai.flowable.service.ProcessBindingService;
+import com.yangyun.llmai.flowable.service.ProcessProgressService;
 import com.yangyun.llmai.flowable.service.ProcessService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -49,6 +52,10 @@ public class FlowableController {
   @Autowired private CcService ccService;
 
   @Autowired private BpmnMultiInstanceInjector multiInstanceInjector;
+
+  @Autowired private ProcessBindingService processBindingService;
+
+  @Autowired private ProcessProgressService processProgressService;
 
   /** 部署流程（JSON：xml + 可选 processKey/processName，来自流程编辑器）。 */
   @PostMapping("/deploy")
@@ -339,6 +346,58 @@ public class FlowableController {
   @Operation(summary = "节点事件详情")
   public Result<FlowableDtos.NodeEventResponse> getNodeEvent(@PathVariable Long id) {
     return Resp.ok(processService.getNodeEvent(id));
+  }
+
+  /** 流程进度（整合：当前节点 + 当前待办 + 完整轨迹）。运行中与已结束的实例都支持。 */
+  @GetMapping("/process-instances/{instanceId}/progress")
+  @Operation(summary = "流程进度（整合查询）")
+  public Result<FlowableDtos.ProcessProgressResponse> progress(@PathVariable String instanceId) {
+    return Resp.ok(processProgressService.progress(instanceId));
+  }
+
+  // ============================================================
+  //  流程业务绑定（流程级配置）
+  // ============================================================
+
+  /** 保存流程业务绑定（同一流程 key 只允许一条）。 */
+  @PostMapping("/process-bindings")
+  @Operation(summary = "保存流程业务绑定")
+  public Result<FlowableDtos.ProcessBindingResponse> saveProcessBinding(
+      @Valid @RequestBody FlowableDtos.SaveProcessBindingRequest req) {
+    return Resp.ok(processBindingService.save(req.getProcessDefinitionKey(), req.getRequest()));
+  }
+
+  /** 某流程的业务绑定；未绑定返回 data=null。 */
+  @GetMapping("/process-bindings/{processDefinitionKey}")
+  @Operation(summary = "查询流程业务绑定")
+  public Result<FlowableDtos.ProcessBindingResponse> getProcessBinding(
+      @PathVariable String processDefinitionKey) {
+    return Resp.ok(processBindingService.get(processDefinitionKey));
+  }
+
+  /** 全部流程业务绑定。 */
+  @GetMapping("/process-bindings")
+  @Operation(summary = "流程业务绑定列表")
+  public Result<List<FlowableDtos.ProcessBindingResponse>> listProcessBindings() {
+    return Resp.ok(processBindingService.list());
+  }
+
+  /** 删除流程业务绑定。 */
+  @DeleteMapping("/process-bindings/{processDefinitionKey}")
+  @Operation(summary = "删除流程业务绑定")
+  public Result<Void> deleteProcessBinding(@PathVariable String processDefinitionKey) {
+    if (!processBindingService.delete(processDefinitionKey)) {
+      throw new BusinessException(404, "流程绑定不存在: " + processDefinitionKey);
+    }
+    return Resp.okMsg("ok");
+  }
+
+  /** 启用 / 停用流程业务绑定。 */
+  @PutMapping("/process-bindings/{processDefinitionKey}/status")
+  @Operation(summary = "更新流程业务绑定状态")
+  public Result<FlowableDtos.ProcessBindingResponse> updateProcessBindingStatus(
+      @PathVariable String processDefinitionKey, @RequestParam int status) {
+    return Resp.ok(processBindingService.updateStatus(processDefinitionKey, status));
   }
 
   // ============================================================

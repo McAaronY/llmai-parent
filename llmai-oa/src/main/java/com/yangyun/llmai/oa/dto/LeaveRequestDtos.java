@@ -4,6 +4,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.Date;
 import lombok.Data;
 
@@ -68,10 +69,77 @@ public class LeaveRequestDtos {
     private Double days;
     private String reason;
     private String status;
+
+    /** 关联的 Flowable 流程实例ID；未走流程时为 null。 */
+    private String processInstanceId;
+
     private Long approverId;
     private Date approveTime;
     private String approvalComment;
     private Date createdAt;
     private Date updatedAt;
+  }
+
+  /** 发起请假审批流程请求。 */
+  @Data
+  public static class StartProcessRequest {
+    /** 申请人用户 ID，必须与请假单的 applicant 一致。 */
+    @NotNull(message = "申请人不能为空")
+    private Long applicantId;
+  }
+
+  /** 发起请假审批流程结果。 */
+  @Data
+  public static class StartProcessResponse {
+    /** 请假单 ID。 */
+    private Long leaveRequestId;
+
+    /** 流程实例 ID；申请被自动取消时为 null。 */
+    private String processInstanceId;
+
+    /** 发起后的单据状态。 */
+    private String status;
+
+    /** 说明（例如被自动取消的原因）。 */
+    private String message;
+  }
+
+  /** 请假流程审批请求。 */
+  @Data
+  public static class ProcessApprovalRequest {
+    /** 审批动作：approve 通过 / reject 驳回。 */
+    @NotBlank(message = "审批动作不能为空")
+    @Pattern(regexp = "approve|reject", message = "审批动作不合法，仅支持 approve/reject")
+    private String action;
+
+    /** 审批意见（可选）。 */
+    @Size(max = 2000, message = "审批意见过长")
+    private String comment;
+
+    /** 操作人用户 ID。 */
+    @NotNull(message = "操作人不能为空")
+    private Long operatorId;
+  }
+
+  /** 请假流程状态。 */
+  @Data
+  public static class ProcessStatusResponse {
+    /** 请假单 ID。 */
+    private Long leaveRequestId;
+
+    /** 单据状态。 */
+    private String status;
+
+    /** 流程实例 ID；未发起流程时为 null。 */
+    private String processInstanceId;
+
+    /** 流程是否已结束。 */
+    private boolean processFinished;
+
+    /** 当前活动节点 ID。 */
+    private java.util.List<String> activeActivityIds;
+
+    /** 当前活动节点名称。 */
+    private java.util.List<String> activeActivityNames;
   }
 }

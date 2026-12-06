@@ -259,7 +259,7 @@ receiveTask，并可选写入流程变量：
 
 通过时流程变量 `approved=true`；两种动作都会写 `approvedBy`（用户ID）、`approvedAt`（时间）。
 
-### 节点配置（角色/用户/事件/退回目标）
+### 节点配置（角色/用户/事件/退回目标/动态变量名）
 
 | 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
 |------|------|------|----------|----------|
@@ -281,9 +281,23 @@ receiveTask，并可选写入流程变量：
   "multiInstanceAssignees": "1,2,3",      // 会签人用户ID，逗号分隔；类型非 none 时必填
   "multiInstanceCompletion": "all",      // 完成条件：all 全部通过 / ratio 按比例（不支持 any）
   "multiInstanceRatio": 60,              // 通过比例 %（1~100），仅 completion=ratio 必填
-  "multiInstanceVariable": "assignee"    // 会签人循环变量名，默认 assignee
+  "multiInstanceVariable": "assignee",   // 会签人循环变量名，默认 assignee
+
+  "assigneeVariable": "approverId",      // 动态办理人：从哪个流程变量取办理人（可选，空则用 roles/users）
+  "resultVariable": "myResult",          // 审批结果写入哪个流程变量（可选，空则用 approved）
+  "approverVariable": "myApprover"       // 审批人写入哪个流程变量（可选，空则用 approvedBy）
 }
 ```
+
+**动态办理人 `assigneeVariable`**：适配「办理人运行时才知道」的场景（如申请人的部门负责人）。
+节点只声明去哪个变量取，由业务在发起流程时把算好的人写进同名变量；
+任务创建时引擎按变量自动指派，任务已有静态 `flowable:assignee` 时不覆盖。
+
+**审批结果/审批人变量名**：流程是前端画出来的，不同流程对这两个变量的命名可能不同。
+配置后，审批动作会写入你指定的变量名，BPMN 网关条件写 `${myResult == true}` 即可。
+未配置则用平台默认名 `approved` / `approvedBy`。
+
+**清空即生效**：请求中把字段传 `null` 保存，会真正清空库中旧值（不会被忽略）。
 
 **会签实现方式**：会签配置在**部署时**固化为 BPMN 原生 `multiInstanceLoopCharacteristics`
 （并行/串行 + 完成条件由引擎保证），因此：
@@ -299,6 +313,81 @@ receiveTask，并可选写入流程变量：
 
 但**会签字段（`multiInstanceType` 等）例外**：它写入的是 BPMN 多实例定义，
 必须**重新部署流程**才对新建实例生效（已在跑的实例不受影响）。
+
+### 流程进度（整合查询）
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| GET | `/process-instances/{instanceId}/progress` | 流程进度（当前节点 + 待办 + 轨迹） | Path | `ProcessProgressResponse` |
+
+**为什么整合**：原来前端画进度条要拼「实例详情 + 任务列表 + 节点事件」三四个接口再自行关联；
+本接口一次返回全量，运行中与已结束实例结构一致。
+
+**响应 `ProcessProgressResponse`**：
+```json
+{
+  "processInstanceId": "35001",
+  "processDefinitionKey": "leaveRequest",
+  "businessKey": "4",
+  "finished": true,          // 流程是否已结束
+  "cancelled": false,        // 是否因终止/删除而结束
+  "startTime": "2026-12-06T06:28:00.000Z",
+  "endTime": "2026-12-06T06:30:00.000Z",
+  "currentNodes": [],        // 已完成实例为空数组
+  "currentTasks": [],        // 已完成实例为空数组
+  "trace": [
+    {
+      "activityId": "apply",
+      "activityName": "提交申请",
+      "activityType": "userTask",
+      "assignee": "2",
+      "assigneeName": "test",
+      "state": "completed",   // completed 已完成 / active 进行中 / cancelled 已取消
+      "startTime": "2026-12-06T06:28:00.000Z",
+      "endTime": "2026-12-06T06:28:30.000Z",
+      "durationInMillis": 30000,
+      "comment": "同意，做好交接"   // 该节点的审批意见，无则 null
+    }
+  ]
+}
+```
+
+**说明**：
+- `trace` 覆盖**全部**节点（含网关、连线），前端做进度条时按 `activityType` 过滤
+  `userTask` 即可，`state` 决定节点显示为「已完成 / 进行中 / 未到达」；
+- `currentNodes` / `currentTasks` 只对运行中实例有值；
+- `assigneeName` 需要后端具备用户解析能力，未提供时返回 `null`，请前端做空值兜底（显示 ID）。
+
+### 流程业务绑定（流程 ↔ 业务单据）
+
+用于记录「哪条流程对应哪种业务单据、单据 ID 从哪个变量取」。**流程由前端可视化新建，
+变量名无法写死在代码里**，因此这层映射必须存库。
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| POST | `/process-bindings` | 新建/更新绑定（按流程 key upsert） | Body: `SaveProcessBindingRequest` | `ProcessBindingResponse` |
+| GET | `/process-bindings/{processDefinitionKey}` | 查绑定（未绑定返回 data=null） | Path | `ProcessBindingResponse` |
+| GET | `/process-bindings` | 全部绑定 | 无 | `List<ProcessBindingResponse>` |
+| DELETE | `/process-bindings/{processDefinitionKey}` | 删除绑定 | Path | 无数据 |
+| PUT | `/process-bindings/{processDefinitionKey}/status?status=1` | 启用/停用 | Query | `ProcessBindingResponse` |
+
+**请求 `SaveProcessBindingRequest`**：
+```json
+{
+  "processDefinitionKey": "leaveRequest",  // 流程定义 KEY（不是定义ID，定义有多个版本）
+  "request": {
+    "businessType": "oa_leave",            // 业务类型编码，小写字母开头、可含数字下划线
+    "businessIdVariable": "leaveRequestId",// 单据ID所在流程变量名；留空则取流程实例 businessKey
+    "remark": "请假流程"
+  }
+}
+```
+
+**绑定规则**：
+- 必须绑**流程定义 KEY**，不能绑定义 ID（流程重新部署会生成新版本 ID）；
+- 一条流程 KEY 只能绑一个业务类型；一个业务类型可对应多条流程；
+- 流程结束（完成/终止/删除）时，平台按绑定的业务类型分发到对应业务处理器回写业务表；
+- 未绑定的流程视为通用流程，结束后不回写任何业务表。
 
 ### 节点事件（开始/结果 + 节点内容）
 

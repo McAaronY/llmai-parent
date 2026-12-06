@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
 import com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity;
+import com.yangyun.llmai.flowable.listener.ProcessEventListener;
 import com.yangyun.llmai.flowable.mapper.FlowableNodeConfigMapper;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,6 +24,9 @@ import org.springframework.stereotype.Service;
 public class NodeConfigService {
 
   private final FlowableNodeConfigMapper nodeConfigMapper;
+
+  /** 事件监听器的配置缓存（可选：flowable 未启用时为空）。 */
+  private final ObjectProvider<ProcessEventListener> eventListenerProvider;
 
   /** 会签人循环变量默认名。 */
   private static final String DEFAULT_MI_VARIABLE = "assignee";
@@ -42,22 +47,35 @@ public class NodeConfigService {
     entity.setEventStart(flag(req.getEventStart()));
     entity.setEventResult(flag(req.getEventResult()));
     entity.setRejectTarget(trimToNull(req.getRejectTarget()));
+    entity.setAssigneeVariable(trimToNull(req.getAssigneeVariable()));
+    entity.setResultVariable(trimToNull(req.getResultVariable()));
+    entity.setApproverVariable(trimToNull(req.getApproverVariable()));
     applyMultiInstance(entity, req);
     if (isNew) {
       nodeConfigMapper.insert(entity);
     } else {
       nodeConfigMapper.updateById(entity);
     }
+    evictCache(processDefinitionKey);
     log.info(
-        "节点配置已保存: {}:{} roles={} users={} eventStart={} eventResult={} 会签={}",
+        "节点配置已保存: {}:{} roles={} users={} 办理人变量={} 结果变量={} 审批人变量={} 会签={}",
         processDefinitionKey,
         activityId,
         entity.getRoles(),
         entity.getUsers(),
-        entity.getEventStart(),
-        entity.getEventResult(),
+        entity.getAssigneeVariable(),
+        entity.getResultVariable(),
+        entity.getApproverVariable(),
         entity.getMultiInstanceType());
     return toResponse(entity);
+  }
+
+  /** 清除引擎侧节点配置缓存，使本次修改立即生效（不必等缓存 TTL 过期）。 */
+  private void evictCache(String processDefinitionKey) {
+    ProcessEventListener listener = eventListenerProvider.getIfAvailable();
+    if (listener != null) {
+      listener.evictConfigCache(processDefinitionKey);
+    }
   }
 
   /**
@@ -126,6 +144,7 @@ public class NodeConfigService {
       return false;
     }
     nodeConfigMapper.deleteById(entity.getId());
+    evictCache(processDefinitionKey);
     log.info("节点配置已删除: {}:{}", processDefinitionKey, activityId);
     return true;
   }
@@ -153,6 +172,9 @@ public class NodeConfigService {
     r.setEventStart(e.getEventStart());
     r.setEventResult(e.getEventResult());
     r.setRejectTarget(e.getRejectTarget());
+    r.setAssigneeVariable(e.getAssigneeVariable());
+    r.setResultVariable(e.getResultVariable());
+    r.setApproverVariable(e.getApproverVariable());
     r.setMultiInstanceType(e.getMultiInstanceType());
     r.setMultiInstanceAssignees(e.getMultiInstanceAssignees());
     r.setMultiInstanceCompletion(e.getMultiInstanceCompletion());

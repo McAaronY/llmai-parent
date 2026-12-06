@@ -1,5 +1,86 @@
 # 任务记录
 
+## 2026-12-06（流程业务绑定：开发完成，等待验收）
+
+**时间**：2026-12-06 14:00 ~ 15:00
+**状态**：开发完成 → 已测试（容器实测通过）→ **待用户确认结束**
+
+**已完成内容**：
+
+| 项 | 说明 |
+|----|------|
+| 新表 `flowable_process_bindings` | 流程级绑定：流程 key → 业务类型 + 单据ID变量；三处同步（`flowable-node.sql` / `schema.sql` / `migrations/011`） |
+| `flowable_node_configs` 加 3 列 | `assignee_variable` / `result_variable` / `approver_variable`，旧库由 `FlowableSchemaInitializer` 自动补列 |
+| 绑定管理接口 | `POST/GET/DELETE /process-bindings`、`PUT .../status`，5 个 |
+| `ProcessService.approve` 改造 | 结果/审批人变量名按节点配置；同时写元变量 `approvalSchema` 记录本次用的变量名 |
+| `ProcessEventListener` 改造 | 按 `assignee_variable` 动态指派；保存配置后主动清缓存（`evictConfigCache`） |
+| `ProcessProgressService` | `GET /process-instances/{id}/progress`：当前节点 + 待办 + 完整轨迹（含审批意见、办理人姓名） |
+| `ProcessUserNameResolver` | 接口在 flowable 模块，app 层 `UserNameResolver` 实现（查 `users` 表） |
+| `ProcessLifecycleListener` | 通用化：按绑定表分发到 `ProcessResultHandler<T>`，零业务字段 |
+| `LeaveProcessResultHandler` | 请假流程回写（自定义变量名经 `approvalSchema` 读取） |
+
+**实测修复的真实缺陷（4 个）**：
+
+1. **`@MapperScan("com.yangyun.app.module")` 误把 `ProcessResultHandler` 当 Mapper** → 启动即 `Invalid bound statement`。
+   改为只扫确切 mapper 包。
+2. **`NodeConfigService` 未保存/未回显 3 个新字段** → 配置接口返回 200 但字段恒为 null。补 `saveConfig` 与 `toResponse`。
+3. **MyBatis-Plus 更新跳过 null 字段** → 前端「清空绑定角色」保存后旧值残留，继续按旧角色派单。
+   可空字段加 `@TableField(updateStrategy = FieldStrategy.ALWAYS)`。
+4. **`ProcessEventListener.loadAllConfigs` 手写 ResultSet 映射漏字段** → 缓存对象 `assigneeVariable` 恒 null，
+   动态办理人静默失效。改用 `BeanPropertyRowMapper`，以后加字段不会再漏。
+   （另：`ProcessProgressService` 用 `Map.of()` 作评论索引，非用户任务节点 `taskId=null` 触发 NPE，已加判空。）
+
+**单元测试**：`llmai-flowable` 96 全通过；`app` 请假/监听器相关 30 全通过。
+
+**容器实测（llmai-test-app）全通过**：
+- 部署 `leaveRequest`（网关用 `${myResult == true}` 自定义变量名）→ 配节点（`approverId`/`myResult`/`myApprover`）→ 建绑定 `oa_leave`；
+- 建单 → 发起 → apply 任务 assignee=2 → 完成 → **审批任务自动指派 assignee=3（部门负责人，动态变量生效）**；
+- 审批通过 → 请假单回写 `approved` → 进度接口返回完整轨迹（含审批意见「同意，做好交接」、办理人姓名 test）。
+
+**待办**：用户验收确认后关闭任务。
+
+## 2026-12（流程与业务绑定设计：需求定稿，待开发）
+
+**需求**：流程由前端可视化新建，代码无法预知流程属于哪个业务、结果回写到哪张表。
+需要建立「流程 ↔ 业务」绑定机制，并补齐动态办理人、流程进度查询能力。
+
+**完成状态：代码已开发 + 单元测试 + 容器实测通过，待用户验收**
+
+**需求文档**：`docs/design/PROCESS_BUSINESS_BINDING.md`
+
+**确认结论**：
+| 编号 | 结论 |
+|------|------|
+| Q1 | 同一业务多步骤差异用「一套流程 + 排他网关分支」 |
+| Q2 | M1：节点配置 `assignee_variable` 声明「办理人取自哪个流程变量」 |
+| Q3 | N2：绑定表配置 `business_id_variable`，空则用 `businessKey` |
+| Q4 | 只加 `assignee_variable`，不加部门相关字段 |
+| Q5 | 结果/审批人变量名节点级可配，空则默认 `approved`/`approvedBy`；意见读 `ACT_HI_COMMENT` |
+| Q5-1 | 发起人由业务自己传，平台不写 `initiator` |
+| Q6 | 一条流程 key 只绑一个业务；一个业务类型可对应多条流程 |
+| Q7 | `result_variable`/`approver_variable` 放节点级（方案乙） |
+| TS1 | 进度接口 `trace` 带审批意见 |
+| TS2 | T-a：返回办理人 ID + 姓名，姓名解析走接口、app 层实现 |
+
+**设计要点**：
+- 新表 `flowable_process_bindings`（流程级）：`process_definition_key`(唯一)、`business_type`、`business_id_variable`、`status`、`remark`
+- `flowable_node_configs` 新增（节点级）：`assignee_variable`、`result_variable`、`approver_variable`
+- 新接口 `GET /api/flowable/process-instances/{instanceId}/progress`，整合 currentNodes/currentTasks/trace
+- 通用扩展点 `ProcessResultHandler<T>`：按 `businessType` 分发，新增业务不改监听器
+- 绑定绑流程 key 而非定义 ID（`ACT_RE_PROCDEF` 有多版本，绑 ID 会导致重部署要重绑）
+- 轨迹读 `ACT_HI_ACTINST`、意见读 `ACT_HI_COMMENT`，不新增业务表
+
+**过程中纠正的设计错误（记录以免重犯）**：
+1. 最初把请假业务（`leaveRequest`、变量名、状态字符串、Mapper）写死在流程监听器里
+   → 接第二个业务就得再加监听器，已改为通用分发 + 泛型业务处理器。
+2. 曾把「单据 ID 变量名」硬编码为 `VAR_LEAVE_REQUEST_ID`
+   → 流程是前端画的，变量名不可预知，已改为存库配置。
+3. 曾把「审批结果/审批人/意见变量名」当成外部配置塞进绑定表
+   → 这些是平台审批动作自己写入的输出，且审批在节点级、一条流程多节点可能不同名，已改为节点级配置。
+4. 文档中曾写「`ACT_ID_*` 基本为空」，实测为**表根本不存在**（`setDisableIdmEngine(true)` 后不建表），已改正。
+
+**待办**：按定稿文档开发（表 → 实体/Mapper → 绑定管理接口 → 监听器改造 → 节点配置扩展 → 进度接口 → 单测 → 容器实测 → 前端文档）
+
 ## 2026-12（BPMN 元素能力：receiveTask / adHocSubProcess 补齐，sendTask / businessRuleTask 结论）
 
 **需求**：核对并实现 BPMN 常见元素在平台的可用性：服务任务、脚本任务、人工任务、接收任务、

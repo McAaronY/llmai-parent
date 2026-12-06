@@ -15,8 +15,10 @@ import org.flowable.engine.RepositoryService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.event.FlowableActivityEvent;
 import org.flowable.engine.delegate.event.FlowableProcessEngineEvent;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.task.service.impl.persistence.entity.TaskEntityImpl;
+import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -78,6 +80,10 @@ public class ProcessEventListener implements FlowableEventListener {
     if (!(event.getType() instanceof FlowableEngineEventType type)) {
       return;
     }
+    log.info(
+        "DEBUG-EVT type={} entity={}",
+        type,
+        event instanceof FlowableEntityEvent fe ? fe.getEntity().getClass().getName() : "n/a");
     if (type == FlowableEngineEventType.ENTITY_CREATED
         && event instanceof FlowableEntityEvent entityEvent
         && entityEvent.getEntity() instanceof TaskEntityImpl task) {
@@ -122,6 +128,12 @@ public class ProcessEventListener implements FlowableEventListener {
   private void bindNodeAssignments(TaskEntityImpl task) {
     String nodeKey = definitionKeyOf(task.getProcessDefinitionId());
     FlowableNodeConfigEntity config = loadConfig(nodeKey, task.getTaskDefinitionKey());
+    log.info(
+        "DEBUG-BIND nodeKey={} act={} config={} av={}",
+        nodeKey,
+        task.getTaskDefinitionKey(),
+        config,
+        config == null ? null : config.getAssigneeVariable());
     if (config == null) {
       return;
     }
@@ -138,6 +150,46 @@ public class ProcessEventListener implements FlowableEventListener {
           config.getRoles(),
           config.getUsers());
     }
+    assignFromVariable(task, config);
+  }
+
+  /**
+   * 动态办理人：节点配置了 assignee_variable 时，取该流程变量的值作为任务办理人。
+   *
+   * <p>为什么用变量：审批人常在运行时才知道（如「申请人的部门负责人」）， 业务发起时把算好的人写进变量，节点配置只声明「去哪个变量取」。 已有办理人的任务不覆盖（尊重 BPMN 里
+   * flowable:assignee 的静态配置）。
+   */
+  private void assignFromVariable(TaskEntityImpl task, FlowableNodeConfigEntity config) {
+    String variableName = config.getAssigneeVariable();
+    if (isBlank(variableName) || !isBlank(task.getAssignee())) {
+      return;
+    }
+    Object value = variableOf(task, variableName);
+    if (value == null) {
+      log.warn(
+          "节点配置了办理人变量但流程中不存在该变量: taskId={} activityId={} variable={}",
+          task.getId(),
+          task.getTaskDefinitionKey(),
+          variableName);
+      return;
+    }
+    task.setAssignee(String.valueOf(value));
+    log.info(
+        "任务办理人已按变量指派: taskId={} activityId={} variable={} assignee={}",
+        task.getId(),
+        task.getTaskDefinitionKey(),
+        variableName,
+        value);
+  }
+
+  /** 读任务所属执行上的流程变量。 */
+  private Object variableOf(TaskEntityImpl task, String variableName) {
+    if (task.getExecutionId() == null) {
+      return null;
+    }
+    DelegateExecution execution =
+        CommandContextUtil.getExecutionEntityManager().findById(task.getExecutionId());
+    return execution == null ? null : execution.getVariable(variableName);
   }
 
   // ============================================================
@@ -210,6 +262,18 @@ public class ProcessEventListener implements FlowableEventListener {
   //  配置加载（本地缓存）
   // ============================================================
 
+  /**
+   * 清除指定流程的节点配置缓存，下次访问重新读库。
+   *
+   * <p>为什么需要：缓存 TTL 60 秒是为了减少高频回调的查库次数，但配置刚保存时用户立刻发起流程 会用到旧缓存（如清空了绑定角色仍按旧角色派单）。保存/删除配置后主动失效，配置即刻生效。
+   */
+  public void evictConfigCache(String processDefinitionKey) {
+    if (isBlank(processDefinitionKey)) {
+      return;
+    }
+    configCache.remove(processDefinitionKey);
+  }
+
   private FlowableNodeConfigEntity loadConfig(String processDefinitionKey, String activityId) {
     if (isBlank(processDefinitionKey) || isBlank(activityId)) {
       return null;
@@ -234,22 +298,14 @@ public class ProcessEventListener implements FlowableEventListener {
     try {
       entry.configs =
           jdbcTemplate.query(
-              "SELECT * FROM flowable_node_configs WHERE process_definition_key = ?",
-              (rs, rowNum) -> {
-                FlowableNodeConfigEntity e = new FlowableNodeConfigEntity();
-                e.setId(rs.getLong("id"));
-                e.setProcessDefinitionKey(rs.getString("process_definition_key"));
-                e.setActivityId(rs.getString("activity_id"));
-                e.setActivityName(rs.getString("activity_name"));
-                e.setRoles(rs.getString("roles"));
-                e.setUsers(rs.getString("users"));
-                e.setEventStart(
-                    rs.getObject("event_start") == null ? null : rs.getInt("event_start"));
-                e.setEventResult(
-                    rs.getObject("event_result") == null ? null : rs.getInt("event_result"));
-                e.setRejectTarget(rs.getString("reject_target"));
-                return e;
-              },
+              // 用 BeanPropertyRowMapper 自动按列名映射：手写逐列映射每加一个字段都要改这里，
+              // 漏改会导致新字段恒为 null（动态办理人取不到变量这类隐性问题）。
+              "SELECT id, process_definition_key, activity_id, activity_name, roles, users, "
+                  + "event_start, event_result, reject_target, multi_instance_type, "
+                  + "multi_instance_assignees, multi_instance_completion, multi_instance_ratio, "
+                  + "multi_instance_variable, assignee_variable, result_variable, approver_variable "
+                  + "FROM flowable_node_configs WHERE process_definition_key = ?",
+              new BeanPropertyRowMapper<>(FlowableNodeConfigEntity.class),
               processDefinitionKey);
     } catch (Exception e) {
       // 表未初始化等场景：返回空配置，事件回调不抛错

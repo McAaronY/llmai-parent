@@ -174,6 +174,7 @@ public class LeaveRequestService {
     resp.setDays(entity.getDays());
     resp.setReason(entity.getReason());
     resp.setStatus(entity.getStatus());
+    resp.setProcessInstanceId(entity.getProcessInstanceId());
     resp.setApproverId(entity.getApproverId());
     resp.setApproveTime(entity.getApproveTime());
     resp.setApprovalComment(entity.getApprovalComment());

@@ -35,6 +35,9 @@ public class LeaveRequestEntity {
   /** 状态：pending(待审批)、approved(已批准)、rejected(已拒绝)、cancelled(已撤销)。 */
   private String status;
 
+  /** 关联的 Flowable 流程实例ID；未走流程或历史数据为 null。 */
+  private String processInstanceId;
+
   /** 审批人ID（关联 users.id）。 */
   private Long approverId;
 

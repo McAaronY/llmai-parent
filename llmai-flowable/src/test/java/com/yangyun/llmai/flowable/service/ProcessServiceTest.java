@@ -50,6 +50,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -91,7 +92,7 @@ class ProcessServiceTest {
     service =
         new ProcessService(
             processEngine,
-            new NodeConfigService(nodeConfigMapper),
+            new NodeConfigService(nodeConfigMapper, org.mockito.Mockito.mock(ObjectProvider.class)),
             nodeConfigMapper,
             nodeEventMapper,
             multiInstanceInjector,

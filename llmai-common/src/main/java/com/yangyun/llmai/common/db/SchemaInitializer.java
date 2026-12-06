@@ -27,12 +27,40 @@ public class SchemaInitializer {
       ensureRoleColumn();
       ensurePasswordVersionColumn();
       ensureBotsTokenUniqueIndex();
+      ensureLeaveProcessInstanceColumn();
       seedAdmin();
       log.info("数据库 Schema 初始化完成");
     } catch (Exception e) {
       log.error("数据库初始化失败，应用退出", e);
       throw new IllegalStateException("数据库初始化失败：" + e.getMessage(), e);
     }
+  }
+
+  /**
+   * 旧库补列：oa_leave_requests.process_instance_id（请假单关联流程实例）。
+   *
+   * <p>MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，先查 information_schema 再决定是否执行 DDL。
+   */
+  private void ensureLeaveProcessInstanceColumn() {
+    Integer exists =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'oa_leave_requests'
+              AND COLUMN_NAME = 'process_instance_id'
+            """,
+            Integer.class);
+    if (exists != null && exists > 0) {
+      return;
+    }
+    jdbcTemplate.execute(
+        "ALTER TABLE oa_leave_requests ADD COLUMN process_instance_id VARCHAR(64) NULL"
+            + " COMMENT '关联的 Flowable 流程实例ID' AFTER status");
+    jdbcTemplate.execute(
+        "ALTER TABLE oa_leave_requests ADD INDEX idx_leave_requests_process_instance"
+            + " (process_instance_id)");
+    log.info("旧库升级：oa_leave_requests 已补 process_instance_id 列与索引");
   }
 
   private void createTables() {
@@ -188,7 +216,8 @@ public class SchemaInitializer {
                     end_time        DATETIME NOT NULL COMMENT '结束时间',
                     days            DOUBLE NOT NULL COMMENT '请假天数',
                     reason          LONGTEXT NOT NULL COMMENT '请假原因',
-                    status          VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/approved/rejected',
+                    status          VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/approved/rejected/cancelled',
+                    process_instance_id VARCHAR(64) NULL COMMENT '关联的 Flowable 流程实例ID',
                     approver_id     BIGINT NULL COMMENT '审批人用户ID',
                     approve_time    DATETIME NULL COMMENT '审批时间',
                     approval_comment LONGTEXT NULL COMMENT '审批意见',

@@ -147,11 +147,13 @@ CREATE TABLE IF NOT EXISTS oa_leave_requests (
     days            DOUBLE NOT NULL COMMENT '请假天数',
     reason          LONGTEXT NOT NULL COMMENT '请假原因',
     status          VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/approved/rejected',
+    process_instance_id VARCHAR(64) NULL COMMENT '关联的 Flowable 流程实例ID',
     approver_id     BIGINT NULL COMMENT '审批人用户ID',
     approve_time    DATETIME NULL COMMENT '审批时间',
     approval_comment LONGTEXT NULL COMMENT '审批意见',
     created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
+    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    INDEX idx_leave_requests_process_instance (process_instance_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA请假申请表';
 
 -- ---------- 第 12/15 张表 ----------
@@ -307,10 +309,26 @@ CREATE TABLE IF NOT EXISTS flowable_node_configs (
     multi_instance_completion VARCHAR(20) NOT NULL DEFAULT 'all' COMMENT '会签完成条件：all全部通过/ratio按比例（不支持any）',
     multi_instance_ratio   INT NULL COMMENT '会签通过比例（%，1~100，仅ratio生效）',
     multi_instance_variable VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名',
+    assignee_variable      VARCHAR(64) NULL COMMENT '办理人取自哪个流程变量',
+    result_variable        VARCHAR(64) NULL COMMENT '审批结果变量名，空默认 approved',
+    approver_variable      VARCHAR(64) NULL COMMENT '审批人变量名，空默认 approvedBy',
     created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     UNIQUE KEY uk_flowable_node_configs (process_definition_key, activity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程节点配置表';
+
+-- ---------- 流程业务绑定（流程级配置：变量名由前端画流程时决定，存库供代码读取） ----------
+CREATE TABLE IF NOT EXISTS flowable_process_bindings (
+    id                     BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    process_definition_key VARCHAR(255) NOT NULL COMMENT '流程定义Key（BPMN process id）',
+    business_type          VARCHAR(64) NOT NULL COMMENT '业务类型编码，对应 ProcessResultHandler 的注册键，如 oa_leave',
+    business_id_variable   VARCHAR(64) NULL COMMENT '业务单据ID所在的流程变量名；为空则用流程实例 businessKey',
+    status                 INT NOT NULL DEFAULT 1 COMMENT '状态：1启用 0停用',
+    remark                 VARCHAR(500) NULL COMMENT '备注',
+    created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_flowable_process_bindings (process_definition_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流程业务绑定表';
 
 -- ---------- 第 21 张表：流程节点事件记录（Flowable 工作流） ----------
 CREATE TABLE IF NOT EXISTS flowable_node_events (

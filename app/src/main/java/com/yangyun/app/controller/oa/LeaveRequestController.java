@@ -1,9 +1,11 @@
 package com.yangyun.app.controller.oa;
 
+import com.yangyun.app.module.oa.leave.LeaveProcessOrchestrator;
 import com.yangyun.llmai.common.web.IdResponse;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
+import com.yangyun.llmai.flowable.dto.FlowableDtos;
 import com.yangyun.llmai.oa.dto.LeaveRequestDtos;
 import com.yangyun.llmai.oa.service.LeaveRequestService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 public class LeaveRequestController {
 
   private final LeaveRequestService leaveRequestService;
+  private final LeaveProcessOrchestrator leaveProcessOrchestrator;
 
   @PostMapping
   @Operation(summary = "创建请假申请")
@@ -79,6 +82,28 @@ public class LeaveRequestController {
       @RequestParam(required = false) String comment) {
     leaveRequestService.approveLeaveRequest(id, approverId, comment);
     return Resp.okMsg("ok");
+  }
+
+  @PostMapping("/{id}/start-process")
+  @Operation(summary = "发起请假审批流程", description = "取申请人部门负责人作为审批人；无审批人时自动取消申请并通知申请人")
+  public Result<LeaveRequestDtos.StartProcessResponse> startProcess(
+      @PathVariable Long id, @Valid @RequestBody LeaveRequestDtos.StartProcessRequest req) {
+    return Resp.ok(leaveProcessOrchestrator.startProcess(id, req.getApplicantId()));
+  }
+
+  @PostMapping("/{id}/process-approval")
+  @Operation(summary = "审批请假流程", description = "驱动 Flowable 流程，业务状态由流程结束监听器回写")
+  public Result<FlowableDtos.ApprovalResponse> processApproval(
+      @PathVariable Long id, @Valid @RequestBody LeaveRequestDtos.ProcessApprovalRequest req) {
+    return Resp.ok(
+        leaveProcessOrchestrator.approve(
+            id, req.getAction(), req.getComment(), req.getOperatorId()));
+  }
+
+  @GetMapping("/{id}/process")
+  @Operation(summary = "查询请假流程进度")
+  public Result<LeaveRequestDtos.ProcessStatusResponse> processStatus(@PathVariable Long id) {
+    return Resp.ok(leaveProcessOrchestrator.processStatus(id));
   }
 
   @PostMapping("/{id}/reject")

@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 
 /**
- * Flowable 业务表初始化（节点配置 / 节点事件记录 / 知会拄送）。
+ * Flowable 业务表初始化（节点配置 / 节点事件记录 / 知会抄送 / 流程业务绑定）。
  *
  * <p>只负责<b>执行 SQL 脚本</b>，不内联任何建表语句：DDL 单一定义在 {@code classpath:sql/flowable-node.sql}（幂等，IF NOT
  * EXISTS）。 脚本内容与 {@code app/.../migrations/004_flowable_node.sql} 及 {@code app/.../schema.sql}
@@ -38,8 +38,8 @@ public class FlowableSchemaInitializer {
   /** 扩展脚本：知会/拄送表（幂等）。 */
   private static final String EXT_SCRIPT = "sql/flowable-ext.sql";
 
-  /** 会签字段：旧库升级时需补的列，定义与 schema.sql 保持一致。 */
-  private static final Map<String, String> MULTI_INSTANCE_COLUMNS =
+  /** 节点配置扩展列：旧库升级时需补的列，定义与 schema.sql 保持一致。 */
+  private static final Map<String, String> NODE_CONFIG_EXTRA_COLUMNS =
       new LinkedHashMap<>() {
         {
           put(
@@ -53,6 +53,9 @@ public class FlowableSchemaInitializer {
           put(
               "multi_instance_variable",
               "VARCHAR(64) NOT NULL DEFAULT 'assignee' COMMENT '会签人循环变量名（任务 assignee 表达式引用）'");
+          put("assignee_variable", "VARCHAR(64) NULL COMMENT '办理人取自哪个流程变量（任务无办理人时赋值）'");
+          put("result_variable", "VARCHAR(64) NULL COMMENT '审批结果变量名，空默认 approved'");
+          put("approver_variable", "VARCHAR(64) NULL COMMENT '审批人变量名，空默认 approvedBy'");
         }
       };
 
@@ -63,7 +66,7 @@ public class FlowableSchemaInitializer {
     try (var connection = dataSource.getConnection()) {
       ScriptUtils.executeSqlScript(connection, new ClassPathResource(SCHEMA_SCRIPT));
       ScriptUtils.executeSqlScript(connection, new ClassPathResource(EXT_SCRIPT));
-      addMultiInstanceColumns(connection);
+      addNodeConfigColumns(connection);
       log.info("Flowable 业务表初始化完成: {} + {}", SCHEMA_SCRIPT, EXT_SCRIPT);
     } catch (Exception e) {
       log.error("Flowable 业务表初始化失败，应用退出", e);
@@ -77,7 +80,7 @@ public class FlowableSchemaInitializer {
    * <p>为什么放在 Java 而非 SQL 脚本：MySQL 不支持 {@code ADD COLUMN IF NOT EXISTS}， 而用存储过程实现幂等时 {@code
    * ScriptUtils} 无法处理（它不支持 DELIMITER 语句）。 故按 information_schema 查现有列，缺哪列补哪列，保证幂等且可重复执行。
    */
-  private void addMultiInstanceColumns(java.sql.Connection connection) throws Exception {
+  private void addNodeConfigColumns(java.sql.Connection connection) throws Exception {
     Set<String> existing = new LinkedHashSet<>();
     String sql =
         "SELECT column_name FROM information_schema.columns "
@@ -88,7 +91,7 @@ public class FlowableSchemaInitializer {
         existing.add(rs.getString(1).toLowerCase());
       }
     }
-    for (Map.Entry<String, String> column : MULTI_INSTANCE_COLUMNS.entrySet()) {
+    for (Map.Entry<String, String> column : NODE_CONFIG_EXTRA_COLUMNS.entrySet()) {
       if (existing.contains(column.getKey())) {
         continue;
       }
@@ -99,7 +102,7 @@ public class FlowableSchemaInitializer {
                 + " "
                 + column.getValue());
       }
-      log.info("flowable_node_configs 补充会签列: {}", column.getKey());
+      log.info("flowable_node_configs 补充扩展列: {}", column.getKey());
     }
   }
 }

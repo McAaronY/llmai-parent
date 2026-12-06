@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
 import com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity;
+import com.yangyun.llmai.flowable.listener.ProcessEventListener;
 import com.yangyun.llmai.flowable.mapper.FlowableNodeConfigMapper;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 /** NodeConfigService 单元测试：节点配置的 upsert / 查询 / 删除 / 列表归一化。 */
 @ExtendWith(MockitoExtension.class)
@@ -27,11 +29,13 @@ class NodeConfigServiceTest {
 
   @Mock private FlowableNodeConfigMapper nodeConfigMapper;
 
+  @Mock private ObjectProvider<ProcessEventListener> eventListenerProvider;
+
   private NodeConfigService service;
 
   @BeforeEach
   void setUp() {
-    service = new NodeConfigService(nodeConfigMapper);
+    service = new NodeConfigService(nodeConfigMapper, eventListenerProvider);
   }
 
   @Test
@@ -43,6 +47,9 @@ class NodeConfigServiceTest {
     req.setEventStart(1);
     req.setEventResult(0);
     req.setRejectTarget("  apply  ");
+    req.setAssigneeVariable(" approverId ");
+    req.setResultVariable(" myResult ");
+    req.setApproverVariable(" myApprover ");
 
     FlowableDtos.NodeConfigResponse resp = service.saveConfig(DEF_KEY, ACT_ID, req);
 
@@ -53,6 +60,32 @@ class NodeConfigServiceTest {
     assertThat(resp.getEventStart()).isEqualTo(1);
     assertThat(resp.getEventResult()).isEqualTo(0);
     assertThat(resp.getRejectTarget()).isEqualTo("apply");
+    assertThat(resp.getAssigneeVariable()).isEqualTo("approverId");
+    assertThat(resp.getResultVariable()).isEqualTo("myResult");
+    assertThat(resp.getApproverVariable()).isEqualTo("myApprover");
+  }
+
+  @Test
+  void saveEvictsEngineCache() {
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
+    ProcessEventListener listener = org.mockito.Mockito.mock(ProcessEventListener.class);
+    when(eventListenerProvider.getIfAvailable()).thenReturn(listener);
+
+    service.saveConfig(DEF_KEY, ACT_ID, new FlowableDtos.NodeConfigRequest());
+
+    org.mockito.Mockito.verify(listener).evictConfigCache(DEF_KEY);
+  }
+
+  @Test
+  void saveDefaultsDynamicVariableNamesToNull() {
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
+
+    FlowableDtos.NodeConfigResponse resp =
+        service.saveConfig(DEF_KEY, ACT_ID, new FlowableDtos.NodeConfigRequest());
+
+    assertThat(resp.getAssigneeVariable()).isNull();
+    assertThat(resp.getResultVariable()).isNull();
+    assertThat(resp.getApproverVariable()).isNull();
   }
 
   @Test

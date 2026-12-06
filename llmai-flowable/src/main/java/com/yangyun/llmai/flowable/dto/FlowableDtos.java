@@ -42,6 +42,9 @@ public class FlowableDtos {
   /** 流程变量名合法值：字母或下划线开头，后续字母数字下划线。 */
   public static final String VARIABLE_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
 
+  /** 业务类型编码合法值：小写字母开头，后续小写字母数字下划线。 */
+  public static final String BUSINESS_TYPE_PATTERN = "^[a-z][a-z0-9_]*$";
+
   // ============================================================
   //  部署与查询
   // ============================================================
@@ -225,6 +228,21 @@ public class FlowableDtos {
     /** 会签人循环变量名（BPMN 多实例 elementVariable），默认 assignee。 */
     @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "会签变量名只能由字母、数字、下划线组成，且不以数字开头")
     private String multiInstanceVariable;
+
+    /** 办理人取自哪个流程变量；任务创建时无办理人则取其值作为 assignee。 */
+    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "办理人变量名只能由字母、数字、下划线组成，且不以数字开头")
+    @Size(max = 64, message = "办理人变量名过长")
+    private String assigneeVariable;
+
+    /** 审批结果变量名，为空默认 approved。 */
+    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "结果变量名只能由字母、数字、下划线组成，且不以数字开头")
+    @Size(max = 64, message = "结果变量名过长")
+    private String resultVariable;
+
+    /** 审批人变量名，为空默认 approvedBy。 */
+    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "审批人变量名只能由字母、数字、下划线组成，且不以数字开头")
+    @Size(max = 64, message = "审批人变量名过长")
+    private String approverVariable;
   }
 
   /** 节点配置。 */
@@ -244,6 +262,9 @@ public class FlowableDtos {
     private String multiInstanceCompletion;
     private Integer multiInstanceRatio;
     private String multiInstanceVariable;
+    private String assigneeVariable;
+    private String resultVariable;
+    private String approverVariable;
     private Date updatedAt;
   }
 
@@ -576,6 +597,129 @@ public class FlowableDtos {
   // ============================================================
   //  审批通过（驳回已在 ApprovalRequest）
   // ============================================================
+
+  // ============================================================
+  //  流程进度（整合查询）
+  // ============================================================
+
+  /** 流程进度：一次返回当前节点、当前待办、完整轨迹。 */
+  @Data
+  public static class ProcessProgressResponse {
+    private String processInstanceId;
+    private String processDefinitionKey;
+    private String businessKey;
+
+    /** 流程是否已结束。 */
+    private boolean finished;
+
+    /** 是否因终止/删除而结束。 */
+    private boolean cancelled;
+
+    private Date startTime;
+    private Date endTime;
+
+    /** 当前停留的节点（已结束的实例为空列表）。 */
+    private List<ProgressNode> currentNodes;
+
+    /** 当前待办任务（已结束的实例为空列表）。 */
+    private List<ProgressTask> currentTasks;
+
+    /** 完整节点轨迹，按开始时间升序。 */
+    private List<ProgressTraceItem> trace;
+  }
+
+  /** 进度节点。 */
+  @Data
+  public static class ProgressNode {
+    private String activityId;
+    private String activityName;
+    private String activityType;
+  }
+
+  /** 当前待办任务。 */
+  @Data
+  public static class ProgressTask {
+    private String taskId;
+    private String name;
+    private String assignee;
+
+    /** 办理人姓名；解析器未注册或无该用户时为 null。 */
+    private String assigneeName;
+
+    private Date createTime;
+  }
+
+  /** 轨迹项。 */
+  @Data
+  public static class ProgressTraceItem {
+    private String activityId;
+    private String activityName;
+    private String activityType;
+    private String assignee;
+    private String assigneeName;
+
+    /** 状态：completed 已完成 / active 进行中 / cancelled 已取消。 */
+    private String state;
+
+    private Date startTime;
+    private Date endTime;
+    private Long durationInMillis;
+
+    /** 该节点上的审批意见（多条时以换行拼接）；无则 null。 */
+    private String comment;
+  }
+
+  // ============================================================
+  //  流程业务绑定（流程级配置）
+  // ============================================================
+
+  /** 保存流程业务绑定请求。 */
+  @Data
+  public static class ProcessBindingRequest {
+    /** 业务类型编码，需与业务处理器注册键一致，如 oa_leave。 */
+    @NotBlank(message = "业务类型不能为空")
+    @Pattern(regexp = BUSINESS_TYPE_PATTERN, message = "业务类型只能由小写字母、数字、下划线组成")
+    @Size(max = 64, message = "业务类型过长")
+    private String businessType;
+
+    /** 业务单据 ID 所在的流程变量名；为空则用流程实例 businessKey。 */
+    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "单据ID变量名只能由字母、数字、下划线组成，且不以数字开头")
+    @Size(max = 64, message = "单据ID变量名过长")
+    private String businessIdVariable;
+
+    /** 状态：1 启用 0 停用；不传默认 1。 */
+    private Integer status;
+
+    @Size(max = 500, message = "备注过长")
+    private String remark;
+  }
+
+  /** 保存流程业务绑定请求（含流程 key 与绑定内容）。 */
+  @Data
+  public static class SaveProcessBindingRequest {
+    /** 流程定义 key。 */
+    @NotBlank(message = "流程定义Key不能为空")
+    @Size(max = 255, message = "流程定义Key过长")
+    private String processDefinitionKey;
+
+    /** 绑定内容。 */
+    @jakarta.validation.Valid
+    @jakarta.validation.constraints.NotNull(message = "绑定内容不能为空")
+    private ProcessBindingRequest request;
+  }
+
+  /** 流程业务绑定。 */
+  @Data
+  public static class ProcessBindingResponse {
+    private Long id;
+    private String processDefinitionKey;
+    private String businessType;
+    private String businessIdVariable;
+    private Integer status;
+    private String remark;
+    private Date createdAt;
+    private Date updatedAt;
+  }
 
   /** 审批历史流（审批意见 + 抄送）时间线。 */
   @Data

@@ -58,14 +58,27 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class ProcessService {
 
-  /** 审批结果流程变量名（BPMN 条件分支引用）。 */
+  /** 审批结果流程变量默认名；节点配置 result_variable 为空时使用。 */
   public static final String VAR_APPROVED = "approved";
 
-  /** 审批人流程变量名。 */
+  /** 审批人流程变量默认名；节点配置 approver_variable 为空时使用。 */
   public static final String VAR_APPROVED_BY = "approvedBy";
 
-  /** 审批时间流程变量名。 */
+  /** 审批时间流程变量名（固定，不提供自定义：仅用于业务单据回填审批时间）。 */
   public static final String VAR_APPROVED_AT = "approvedAt";
+
+  /**
+   * 审批元变量：记录「本次审批的结果与审批人分别写在哪个变量名」。
+   *
+   * <p>为什么需要：结果/审批人变量名由节点级配置自定义，流程结束时无法靠猜知道是哪个名字。 审批动作把实际使用的名字写进这个元变量，回写侧据此读取，避免遍历节点配置或写死名字。
+   */
+  public static final String VAR_APPROVAL_SCHEMA = "approvalSchema";
+
+  /** 元变量中「结果变量名」的键。 */
+  public static final String SCHEMA_KEY_RESULT = "resultVariable";
+
+  /** 元变量中「审批人变量名」的键。 */
+  public static final String SCHEMA_KEY_APPROVER = "approverVariable";
 
   /** 评论类型：审批意见。 */
   private static final String COMMENT_TYPE_APPROVAL = "approval";
@@ -512,8 +525,18 @@ public class ProcessService {
 
     TaskService taskService = processEngine.getTaskService();
     Map<String, Object> vars = new java.util.HashMap<>();
-    vars.put(VAR_APPROVED, approve);
-    vars.put(VAR_APPROVED_BY, CurrentUser.id());
+    // 结果/审批人变量名允许每个审批节点自行约定（前端画流程时决定），未配置则用平台默认名
+    FlowableNodeConfigEntity nodeConfig = loadNodeConfig(task);
+    String resultVariable =
+        variableName(nodeConfig == null ? null : nodeConfig.getResultVariable(), VAR_APPROVED);
+    String approverVariable =
+        variableName(nodeConfig == null ? null : nodeConfig.getApproverVariable(), VAR_APPROVED_BY);
+    vars.put(resultVariable, approve);
+    vars.put(approverVariable, CurrentUser.id());
+    // 记录本次实际使用的变量名，流程结束回写时按此读取（不同节点可各配各的名字）
+    vars.put(
+        VAR_APPROVAL_SCHEMA,
+        Map.of(SCHEMA_KEY_RESULT, resultVariable, SCHEMA_KEY_APPROVER, approverVariable));
     vars.put(VAR_APPROVED_AT, new Date());
     if (req.getVariables() != null) {
       vars.putAll(req.getVariables());
@@ -523,7 +546,7 @@ public class ProcessService {
           taskId, task.getProcessInstanceId(), COMMENT_TYPE_APPROVAL, req.getComment().trim());
     }
 
-    String targetActivityId = resolveRejectTarget(task, req);
+    String targetActivityId = resolveRejectTarget(task, nodeConfig, req);
     if (!approve && targetActivityId != null) {
       moveActivity(task.getProcessInstanceId(), task.getTaskDefinitionKey(), targetActivityId);
       log.info("审批退回（跳转）: taskId={} -> {} by={}", taskId, targetActivityId, CurrentUser.id());
@@ -534,18 +557,27 @@ public class ProcessService {
     return approvalResponse(task, req);
   }
 
+  /** 查任务所在节点的配置；查不到返回 null。 */
+  private FlowableNodeConfigEntity loadNodeConfig(Task task) {
+    String definitionKey = resolveDefinitionKey(task.getProcessDefinitionId());
+    return definitionKey == null
+        ? null
+        : nodeConfigMapper.selectByNodeKey(definitionKey, task.getTaskDefinitionKey());
+  }
+
+  /** 变量名：配置了用配置值，否则用默认名。 */
+  private String variableName(String configured, String defaultValue) {
+    String value = trimToNull(configured);
+    return value == null ? defaultValue : value;
+  }
+
   /** 退回目标：请求显式指定 > 节点配置 rejectTarget > null（走 BPMN 条件分支）。 */
-  private String resolveRejectTarget(Task task, FlowableDtos.ApprovalRequest req) {
+  private String resolveRejectTarget(
+      Task task, FlowableNodeConfigEntity nodeConfig, FlowableDtos.ApprovalRequest req) {
     if (req.getTargetActivityId() != null && !req.getTargetActivityId().isBlank()) {
       return req.getTargetActivityId().trim();
     }
-    String definitionKey = resolveDefinitionKey(task.getProcessDefinitionId());
-    if (definitionKey == null) {
-      return null;
-    }
-    FlowableNodeConfigEntity config =
-        nodeConfigMapper.selectByNodeKey(definitionKey, task.getTaskDefinitionKey());
-    return config == null ? null : config.getRejectTarget();
+    return nodeConfig == null ? null : nodeConfig.getRejectTarget();
   }
 
   private FlowableDtos.ApprovalResponse approvalResponse(
