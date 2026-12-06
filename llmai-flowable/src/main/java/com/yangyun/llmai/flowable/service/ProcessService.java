@@ -142,10 +142,10 @@ public class ProcessService {
         throw new BusinessException(400, "BPMN XML 中未找到流程定义");
       }
     }
-    // 会签由 BPMN 自身的 multiInstanceLoopCharacteristics 定义，部署时原样使用前端传来的 XML
-    // 仅在会签节点既无集合变量也无节点配置范围时拒绝部署，避免上线后无人可办
-    multiInstanceInjector.validateDefinitions(xml, effectiveKey);
-    String effectiveXml = nameWriter.writeProcessName(xml, effectiveKey, processName);
+    // 会签由 BPMN 自身的 multiInstanceLoopCharacteristics 定义，部署时原样使用前端传来的 XML；
+    // 仅对验收无范围或无 assignee 的会签节点做拦截/补全（返回补全后的 XML）
+    String validatedXml = multiInstanceInjector.validateDefinitions(xml, effectiveKey);
+    String effectiveXml = nameWriter.writeProcessName(validatedXml, effectiveKey, processName);
     RepositoryService repositoryService = processEngine.getRepositoryService();
     String resource = effectiveKey + ".bpmn20.xml";
     Deployment deployment;

@@ -1048,6 +1048,36 @@ class ProcessServiceTest {
   }
 
   @Test
+  @DisplayName("部署时会签节点缺少 assignee 的 XML 被自动补全后落库")
+  void deployPatchesMissingAssigneeOnCounterSignNode() {
+    String counterSignBpmnWithoutAssignee =
+        PLAIN_BPMN.replace(
+            "<userTask id=\"approve\" name=\"审批\"/>",
+            "<userTask id=\"approve\" name=\"审批\">"
+                + "<multiInstanceLoopCharacteristics isSequential=\"false\" "
+                + "flowable:collection=\"${countersignApprovers}\" flowable:elementVariable=\"assignee\"/>"
+                + "</userTask>");
+    Deployment deployment = deployment();
+    org.flowable.engine.repository.DeploymentBuilder builder =
+        mock(org.flowable.engine.repository.DeploymentBuilder.class);
+    when(repositoryService.createDeployment()).thenReturn(builder);
+    when(builder.name("请假申请")).thenReturn(builder);
+    ArgumentCaptor<String> deployed = ArgumentCaptor.forClass(String.class);
+    when(builder.addString(anyString(), deployed.capture())).thenReturn(builder);
+    when(builder.deploy()).thenReturn(deployment);
+
+    FlowableDtos.DeployRequest req = new FlowableDtos.DeployRequest();
+    req.setXml(counterSignBpmnWithoutAssignee);
+    req.setProcessKey(DEF_KEY);
+    req.setProcessName("请假申请");
+    service.deploy(req);
+
+    // 落库的 XML 已补上 assignee=${assignee}，否则会签子任务无人可办
+    assertThat(deployed.getValue()).contains("flowable:assignee=\"${assignee}\"");
+    assertThat(deployed.getValue()).contains("flowable:collection=\"${countersignApprovers}\"");
+  }
+
+  @Test
   @DisplayName("发起流程按 BPMN 的 collection 变量名写入会签人")
   void startWritesCountersignersByBpmnVariableName() {
     String counterSignBpmn =

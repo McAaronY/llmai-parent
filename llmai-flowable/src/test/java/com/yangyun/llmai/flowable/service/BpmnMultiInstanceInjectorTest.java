@@ -123,6 +123,7 @@ class BpmnMultiInstanceInjectorTest {
     assertThat(d.collectionVariable()).isEqualTo("countersignApprovers");
     assertThat(d.elementVariable()).isEqualTo("approver");
     assertThat(d.completionCondition()).contains("nrOfCompletedInstances");
+    assertThat(d.assigneeExpression()).isEqualTo("${approver}");
   }
 
   @Test
@@ -138,6 +139,8 @@ class BpmnMultiInstanceInjectorTest {
     assertThat(d.collectionVariable()).isEqualTo("serialApprovers");
     assertThat(d.elementVariable()).isEqualTo(BpmnMultiInstanceInjector.DEFAULT_ELEMENT_VARIABLE);
     assertThat(d.completionCondition()).isNull();
+    // 无 assignee 的会签节点读出为空值（部署时由 validateDefinitions 补全）
+    assertThat(d.assigneeExpression()).isNull();
   }
 
   @Test
@@ -145,13 +148,45 @@ class BpmnMultiInstanceInjectorTest {
   void ignoresNonMultiInstanceTasks() {
     assertThat(reader.readDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY)).isEmpty();
 
-    reader.validateDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY);
+    assertThat(reader.validateDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY))
+        .isEqualTo(BPMN_NO_MULTI_INSTANCE);
   }
 
   @Test
-  @DisplayName("会签节点有集合变量时部署校验通过，不查节点配置")
-  void validatePassesWhenCollectionDeclared() {
-    reader.validateDefinitions(BPMN_PARALLEL, PROCESS_KEY);
+  @DisplayName("会签节点有集合变量、已有 assignee 时部署 XML 原样返回")
+  void validateKeepsXmlWhenCollectionAndAssigneeDeclared() {
+    assertThat(reader.validateDefinitions(BPMN_PARALLEL, PROCESS_KEY)).isEqualTo(BPMN_PARALLEL);
+  }
+
+  @Test
+  @DisplayName("会签节点无 assignee 时部署 XML 补成 ${elementVariable}")
+  void validatePatchesMissingAssignee() {
+    String patched = reader.validateDefinitions(BPMN_SEQUENTIAL, PROCESS_KEY);
+
+    assertThat(patched).contains("flowable:assignee=\"${assignee}\"");
+    // 补全后的 XML 重新解析仍能正确读出会签定义
+    List<BpmnMultiInstanceInjector.MultiInstanceDefinition> definitions =
+        reader.readDefinitions(patched, PROCESS_KEY);
+    assertThat(definitions).hasSize(1);
+    assertThat(definitions.get(0).assigneeExpression()).isEqualTo("${assignee}");
+    assertThat(definitions.get(0).collectionVariable()).isEqualTo("serialApprovers");
+  }
+
+  @Test
+  @DisplayName("会签节点已有 assignee 时不被改写")
+  void validateKeepsExistingAssignee() {
+    String patched = reader.validateDefinitions(BPMN_PARALLEL, PROCESS_KEY);
+
+    assertThat(patched).isEqualTo(BPMN_PARALLEL);
+    assertThat(patched).contains("flowable:assignee=\"${approver}\"");
+    assertThat(patched).doesNotContain("${assignee}\"");
+  }
+
+  @Test
+  @DisplayName("无会签节点时部署校验原样返回")
+  void validateReturnsSameXmlWhenNoMultiInstance() {
+    assertThat(reader.validateDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY))
+        .isEqualTo(BPMN_NO_MULTI_INSTANCE);
   }
 
   @Test
@@ -174,7 +209,7 @@ class BpmnMultiInstanceInjectorTest {
     config.setCountersignRoles("ceo");
     when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "serialsign")).thenReturn(config);
 
-    reader.validateDefinitions(BPMN_FIXED_COLLECTION, PROCESS_KEY);
+    assertThat(reader.validateDefinitions(BPMN_FIXED_COLLECTION, PROCESS_KEY)).isNotBlank();
   }
 
   @Test

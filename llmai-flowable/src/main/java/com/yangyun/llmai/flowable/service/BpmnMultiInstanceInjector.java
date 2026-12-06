@@ -106,7 +106,8 @@ public class BpmnMultiInstanceInjector {
         loop.isSequential(),
         loop.getCompletionCondition(),
         collection,
-        elementVariable);
+        elementVariable,
+        userTask.getAssignee());
   }
 
   /** 递归收集流程（含子流程）中的全部用户任务。 */
@@ -132,33 +133,88 @@ public class BpmnMultiInstanceInjector {
   // ============================================================
 
   /**
-   * 部署前校验：会签节点必须能确定会签人来源。
+   * 部署前校验与自动补全，返回可部署的 BPMN XML。
    *
-   * <p>规则：BPMN 会签节点的 collection 若为单变量表达式，则发起流程时平台会把解析出的会签人写入该变量； 若 collection 缺失（或不是单变量表达式），
-   * 节点配置里必须配了会签人范围（countersign* 或 candidate*），否则运行时无人可办，直接 400 拒绝部署。
+   * <p>规则：
+   *
+   * <ul>
+   *   <li>集合变量：会签节点的 collection 若为单变量表达式，则发起流程时平台会把解析出的会签人写入该变量； 若 collection 缺失（或不是单变量表达式），
+   *       节点配置里必须配了会签人范围（countersign* / candidate* / 旧字段），否则运行时无人可办，直接 400 拒绝部署。
+   *   <li>任务办理人：会签节点的 {@code userTask.assignee} 为空时（手写 XML、导入外部 BPMN、老流程文件常见）， 部署前在内存中补成 {@code
+   *       ${elementVariable}} 并把补全后的 XML 落库，否则引擎生成的子任务没有办理人，流程会静默卡死。
+   * </ul>
+   *
+   * <p>无会签节点或无需修正时原样返回传入的 XML（不做 XML 重写，避免无谓的格式变化）。
    *
    * @param xml BPMN XML
    * @param processKey 流程定义 key
+   * @return 可部署的 BPMN XML（可能已补全会签节点 assignee）
    */
-  public void validateDefinitions(String xml, String processKey) {
+  public String validateDefinitions(String xml, String processKey) {
     List<MultiInstanceDefinition> definitions = readDefinitions(xml, processKey);
     if (definitions.isEmpty()) {
       // 无会签节点：原样部署，不做任何改写
-      return;
+      return xml;
     }
+    boolean patched = false;
     for (MultiInstanceDefinition definition : definitions) {
-      if (definition.collectionVariable() != null) {
+      checkCollection(processKey, definition);
+      if (StringUtils.hasText(definition.assigneeExpression())) {
+        // 已经声明了办理人，保持用户写法不动
         continue;
       }
-      if (!hasCountersignRange(processKey, definition.activityId())) {
-        throw new BusinessException(
-            400, "会签节点未在 BPMN 中声明集合变量（collection），节点配置也未配置会签人范围: " + definition.activityId());
-      }
-      log.warn(
-          "会签节点 BPMN 未声明集合变量，将仅依赖节点配置的会签人范围: key={} activityId={}",
+      log.info(
+          "会签节点未声明 assignee，已按元素变量自动补全: key={} activityId={} assignee=${{{}}}",
           processKey,
-          definition.activityId());
+          definition.activityId(),
+          definition.elementVariable());
+      patched = true;
     }
+    return patched ? patchAssigneeExpressions(xml, processKey, definitions) : xml;
+  }
+
+  /** 集合变量校验：缺失且无节点配置范围时拒部署。 */
+  private void checkCollection(String processKey, MultiInstanceDefinition definition) {
+    if (definition.collectionVariable() != null) {
+      return;
+    }
+    if (!hasCountersignRange(processKey, definition.activityId())) {
+      throw new BusinessException(
+          400, "会签节点未在 BPMN 中声明集合变量（collection），节点配置也未配置会签人范围: " + definition.activityId());
+    }
+    log.warn(
+        "会签节点 BPMN 未声明集合变量，将仅依赖节点配置的会签人范围: key={} activityId={}",
+        processKey,
+        definition.activityId());
+  }
+
+  /**
+   * 在 BPMN 模型上给 assignee 为空的会签节点补上 {@code ${elementVariable}}，回写为 XML。
+   *
+   * <p>只在内存态改写并落库，不回写用户的源文件；已声明 assignee 的节点不动。
+   */
+  private String patchAssigneeExpressions(
+      String xml, String processKey, List<MultiInstanceDefinition> definitions) {
+    BpmnModel model = BpmnModelReader.parse(xml);
+    Process process = StringUtils.hasText(processKey) ? model.getProcessById(processKey) : null;
+    if (process == null) {
+      process = BpmnModelReader.firstProcess(model);
+    }
+    if (process == null) {
+      throw new BusinessException(400, "BPMN XML 中未找到流程定义: " + processKey);
+    }
+    for (MultiInstanceDefinition definition : definitions) {
+      if (StringUtils.hasText(definition.assigneeExpression())) {
+        continue;
+      }
+      for (UserTask userTask : listUserTasks(process)) {
+        if (userTask.getId().equals(definition.activityId())) {
+          userTask.setAssignee("${" + definition.elementVariable() + "}");
+          break;
+        }
+      }
+    }
+    return BpmnModelReader.toXml(model);
   }
 
   /** 节点配置是否配置了会签人范围（countersign* 或 candidate*）。 */
@@ -206,6 +262,14 @@ public class BpmnMultiInstanceInjector {
         throw new BusinessException(400, "会签节点未配置会签人: " + definition.activityId());
       }
       variables.put(collectionVariable, assigneeIds);
+      if (!StringUtils.hasText(definition.assigneeExpression())) {
+        // 部署时已补全 assignee=${elementVariable}；此处元素变量由引擎从其 collection 迭代写入
+        log.info(
+            "会签节点 assignee 为空，已使用元素变量指向当前会签人: key={} activityId={} elementVariable={}",
+            processKey,
+            definition.activityId(),
+            definition.elementVariable());
+      }
       log.info(
           "会签人变量已写入: key={} activityId={} var={} 人数={} 串行={}",
           processKey,
@@ -258,6 +322,7 @@ public class BpmnMultiInstanceInjector {
    * @param completionCondition 完成条件表达式（BPMN 原值，可为空）
    * @param collectionVariable 集合变量名（单变量表达式时的变量名，否则为 null）
    * @param elementVariable 循环变量名（默认 assignee）
+   * @param assigneeExpression 任务办理人表达式（BPMN 原值，可为空；为空时部署阶段自动补成 ${elementVariable}）
    */
   public record MultiInstanceDefinition(
       String activityId,
@@ -265,5 +330,6 @@ public class BpmnMultiInstanceInjector {
       boolean sequential,
       String completionCondition,
       String collectionVariable,
-      String elementVariable) {}
+      String elementVariable,
+      String assigneeExpression) {}
 }
