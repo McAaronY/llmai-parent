@@ -112,6 +112,27 @@ multiInstanceLoopCharacteristics 节点 ID 集合），多实例则直接跳过�
 - 建单 → 发起 → apply 任务 assignee=2 → 完成 → **审批任务自动指派 assignee=3（部门负责人，动态变量生效）**；
 - 审批通过 → 请假单回写 `approved` → 进度接口返回完整轨迹（含审批意见「同意，做好交接」、办理人姓名 test）。
 
+**会签归属改造：结构归流程图，人员归配置（2026-12-07 02:30）**：用户指出「会签不是绑定在流程图的吗，怎么需要另外部署」——
+会签本是 BPMN 的 multiInstanceLoopCharacteristics，原实现却存在数据库、部署时注入 XML，导致画布看不到、改完必须重新部署，语义割裂。
+
+前后端并行改造（pi-agent-teams）：
+- 后端 `56ffbbf`：删除部署注入逻辑，改为读取器 `readDefinitions` 解析 BPMN 会签定义；
+  发起流程时按 `flowable:collection` 声明的变量名写入会签人（countersign* → candidate* → 旧字段）；
+  节点配置移除 4 个结构字段（type/completion/ratio/variable），仅保留人员范围
+- 后端 `2f8d01a`：部署时自动补全会签节点缺失的 assignee 为 `${元素变量}` 并落库，
+  覆盖手写/导入/老流程文件场景，避免子任务无人可办
+- 后端 `a3839a0`：会签多实例子任务不再被范围指派覆盖（此前两个子任务 assignee 都是同一人）
+- 后端 `ac1ae21`：删除废弃常量 miAssignees_，补 `${assigneeList}` 解析单测
+- 前端 `5d7c266`：接入 bpmn-js-properties-panel@5.65.4，画布节点可配多实例；自动写 assignee；
+  节点配置面板移除结构字段；vitest 用替身替换该包（其 ESM 内部导入省略扩展名，Node 解析失败）
+
+容器实测（2 人会签，技术部范围）：部署无 assignee 的会签 XML → 自动补全 →
+发起生成 2 个任务 assignee 分别为 3、2 → 逐个完成 → 流程结束 finished=true，trace 记录两人审批。
+
+**踩坑记录**：`mvn -pl app install` 增量构建复用了旧的 llmai-flowable 嵌套 jar，导致镜像里是旧代码，
+追查了一轮才定位。今后改依赖模块后必须 `mvn -pl app clean install`，并用 python zipfile 校验
+BOOT-INF/lib/llmai-flowable-*.jar 内的 class 是否含新代码，不能只看 mvn 退出码。
+
 **会签人范围修复（2026-12-06 19:20）**：实测发现会签人范围字段写了但没接上——
 `BpmnMultiInstanceInjector` 只认 `multiInstanceAssignees`/`users`，配 `countersign*`/`candidate*` 会 400 或静默不生效。
 - 保存校验放开：会签节点允许只配 `countersign*` 或 `candidate*` 范围；
