@@ -81,8 +81,6 @@ public class NodeAssigneeService {
                 config.getCountersignDepartments(),
                 config.getCountersignRoles(),
                 config.getCountersignUsers())));
-    resp.setMultiInstanceCompletion(config.getMultiInstanceCompletion());
-    resp.setMultiInstanceRatio(config.getMultiInstanceRatio());
     resp.setFallback(candidates.isEmpty());
     if (candidates.isEmpty()) {
       log.warn("审批节点未配置到任何办理人，将回退管理员兜底: {}:{}", processDefinitionKey, activityId);

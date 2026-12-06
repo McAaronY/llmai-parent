@@ -28,8 +28,8 @@ public class NodeConfigService {
   /** 事件监听器的配置缓存（可选：flowable 未启用时为空）。 */
   private final ObjectProvider<ProcessEventListener> eventListenerProvider;
 
-  /** 会签人循环变量默认名。 */
-  private static final String DEFAULT_MI_VARIABLE = "assignee";
+  /** 会签人伪造 ID 列表长度上限（字符数），防止恶意长串。 */
+  private static final int ASSIGNEES_MAX_LENGTH = 2000;
 
   /** 保存（upsert）节点配置。 */
   public FlowableDtos.NodeConfigResponse saveConfig(
@@ -51,7 +51,7 @@ public class NodeConfigService {
     entity.setResultVariable(trimToNull(req.getResultVariable()));
     entity.setApproverVariable(trimToNull(req.getApproverVariable()));
     applyAssigneeRanges(entity, req);
-    applyMultiInstance(entity, req);
+    applyMultiInstanceAssignees(entity, req);
     if (isNew) {
       nodeConfigMapper.insert(entity);
     } else {
@@ -59,7 +59,7 @@ public class NodeConfigService {
     }
     evictCache(processDefinitionKey);
     log.info(
-        "节点配置已保存: {}:{} roles={} users={} 办理人变量={} 结果变量={} 审批人变量={} 会签={}",
+        "节点配置已保存: {}:{} roles={} users={} 办理人变量={} 结果变量={} 审批人变量={} 会签人列表={}",
         processDefinitionKey,
         activityId,
         entity.getRoles(),
@@ -67,27 +67,8 @@ public class NodeConfigService {
         entity.getAssigneeVariable(),
         entity.getResultVariable(),
         entity.getApproverVariable(),
-        entity.getMultiInstanceType());
+        entity.getMultiInstanceAssignees());
     return toResponse(entity);
-  }
-
-  /**
-   * 是否配置了会签人范围。
-   *
-   * <p>会签人优先取 countersign* 范围；为空时回退到 candidate*（审批人范围）， 因为会签人本质也是流程参与者，配置端通常只配一套名单。
-   */
-  private boolean hasCountersignRange(FlowableDtos.NodeConfigRequest req) {
-    return notBlank(req.getCountersignDepartments())
-        || notBlank(req.getCountersignRoles())
-        || notBlank(req.getCountersignUsers())
-        || notBlank(req.getCandidateDepartments())
-        || notBlank(req.getCandidateRoles())
-        || notBlank(req.getCandidateUsers());
-  }
-
-  /** 非空白判断。 */
-  private boolean notBlank(String value) {
-    return trimToNull(value) != null;
   }
 
   /**
@@ -130,44 +111,18 @@ public class NodeConfigService {
   }
 
   /**
-   * 会签字段归一与校验。
+   * 会签人列表字段归一。
    *
-   * <p>规则：类型未传按 none；非 none 时必须配置会签人（multiInstanceAssignees 或 users 二选一）， completion 未传按
-   * all；completion=ratio 时必须传 1~100 的比例。
+   * <p>会签的<b>结构</b>（并行/串行、完成条件、通过比例、循环变量名、集合变量）全部由流程图 BPMN 的 {@code
+   * multiInstanceLoopCharacteristics} 定义，节点配置不再读写这些字段； 这里只处理历史遗留的会签人手填 ID 列表（优先级最低，仅与会签范围同时存在时作兼容）。
    */
-  private void applyMultiInstance(
+  private void applyMultiInstanceAssignees(
       FlowableNodeConfigEntity entity, FlowableDtos.NodeConfigRequest req) {
-    String type = trimToNull(req.getMultiInstanceType());
-    String normalizedType = type == null ? FlowableDtos.MI_TYPE_NONE : type.toLowerCase();
-    if (FlowableDtos.MI_TYPE_NONE.equals(normalizedType)) {
-      entity.setMultiInstanceType(FlowableDtos.MI_TYPE_NONE);
-      entity.setMultiInstanceAssignees(null);
-      entity.setMultiInstanceCompletion(FlowableDtos.COMPLETION_ALL);
-      entity.setMultiInstanceRatio(null);
-      entity.setMultiInstanceVariable(DEFAULT_MI_VARIABLE);
-      return;
+    String assignees = normalizeIdList(req.getMultiInstanceAssignees());
+    if (assignees != null && assignees.length() > ASSIGNEES_MAX_LENGTH) {
+      throw new BusinessException(400, "会签人列表过长（上限 " + ASSIGNEES_MAX_LENGTH + " 字符）");
     }
-    String assignees = normalizeList(req.getMultiInstanceAssignees());
-    if (assignees == null && !hasCountersignRange(req)) {
-      throw new BusinessException(
-          400, "会签节点必须配置会签人（countersign* 范围、candidate* 范围或 multiInstanceAssignees）");
-    }
-    String completion = trimToNull(req.getMultiInstanceCompletion());
-    String normalizedCompletion =
-        completion == null ? FlowableDtos.COMPLETION_ALL : completion.toLowerCase();
-    if (FlowableDtos.COMPLETION_RATIO.equals(normalizedCompletion)
-        && req.getMultiInstanceRatio() == null) {
-      throw new BusinessException(400, "按比例会签必须传 multiInstanceRatio（1~100）");
-    }
-    String variable = trimToNull(req.getMultiInstanceVariable());
-    entity.setMultiInstanceType(normalizedType);
     entity.setMultiInstanceAssignees(assignees);
-    entity.setMultiInstanceCompletion(normalizedCompletion);
-    entity.setMultiInstanceRatio(
-        FlowableDtos.COMPLETION_RATIO.equals(normalizedCompletion)
-            ? req.getMultiInstanceRatio()
-            : null);
-    entity.setMultiInstanceVariable(variable == null ? DEFAULT_MI_VARIABLE : variable);
   }
 
   /** 查节点配置；未配置返回 null（不抛错，前端按"未绑定"展示）。 */
@@ -232,11 +187,8 @@ public class NodeConfigService {
     r.setCountersignDepartments(e.getCountersignDepartments());
     r.setCountersignRoles(e.getCountersignRoles());
     r.setCountersignUsers(e.getCountersignUsers());
-    r.setMultiInstanceType(e.getMultiInstanceType());
+    // 会签结构字段（类型/完成条件/比例/循环变量名）归 BPMN 定义，节点配置不再回显
     r.setMultiInstanceAssignees(e.getMultiInstanceAssignees());
-    r.setMultiInstanceCompletion(e.getMultiInstanceCompletion());
-    r.setMultiInstanceRatio(e.getMultiInstanceRatio());
-    r.setMultiInstanceVariable(e.getMultiInstanceVariable());
     r.setUpdatedAt(e.getUpdatedAt());
     return r;
   }

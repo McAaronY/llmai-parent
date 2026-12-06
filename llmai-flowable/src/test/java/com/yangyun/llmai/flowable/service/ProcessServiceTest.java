@@ -83,12 +83,19 @@ class ProcessServiceTest {
   @Mock private HistoryService historyService;
   @Mock private FlowableNodeConfigMapper nodeConfigMapper;
   @Mock private FlowableNodeEventMapper nodeEventMapper;
-  @Mock private BpmnMultiInstanceInjector multiInstanceInjector;
 
   private ProcessService service;
 
+  /** 真实会签读取器（不 mock），让发起/部署用例验证真实 BPMN 解析行为。 */
+  private BpmnMultiInstanceInjector multiInstanceInjector;
+
   @BeforeEach
   void setUp() {
+    multiInstanceInjector =
+        new BpmnMultiInstanceInjector(
+            nodeConfigMapper,
+            new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+                .getBeanProvider(NodeAssigneeService.class));
     service =
         new ProcessService(
             processEngine,
@@ -994,6 +1001,105 @@ class ProcessServiceTest {
     when(deployment.getId()).thenReturn("dep-1");
     when(deployment.getName()).thenReturn("请假流程");
     return deployment;
+  }
+
+  // ============================================================
+  //  部署 / 发起：会签完全由 BPMN 定义
+  // ============================================================
+
+  /** 单节点 BPMN（无会签）。 */
+  private static final String PLAIN_BPMN =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                   xmlns:flowable="http://flowable.org/bpmn"
+                   targetNamespace="http://llmai.com/flowable">
+        <process id="leaveRequest" name="请假申请" isExecutable="true">
+          <startEvent id="start"/>
+          <sequenceFlow id="f1" sourceRef="start" targetRef="approve"/>
+          <userTask id="approve" name="审批"/>
+          <sequenceFlow id="f2" sourceRef="approve" targetRef="end"/>
+          <endEvent id="end"/>
+        </process>
+      </definitions>
+      """;
+
+  @Test
+  @DisplayName("部署时原样使用前端 BPMN：会签定义不被平台改写")
+  void deployKeepsBpmnMultiInstanceAsIs() {
+    Deployment deployment = deployment();
+    org.flowable.engine.repository.DeploymentBuilder builder =
+        mock(org.flowable.engine.repository.DeploymentBuilder.class);
+    when(repositoryService.createDeployment()).thenReturn(builder);
+    when(builder.name("请假申请")).thenReturn(builder);
+    ArgumentCaptor<String> xml = ArgumentCaptor.forClass(String.class);
+    when(builder.addString(anyString(), xml.capture())).thenReturn(builder);
+    when(builder.deploy()).thenReturn(deployment);
+
+    FlowableDtos.DeployRequest req = new FlowableDtos.DeployRequest();
+    req.setXml(PLAIN_BPMN);
+    req.setProcessKey(DEF_KEY);
+    req.setProcessName("请假申请");
+    service.deploy(req);
+
+    // 无会签节点时部署的 XML 与传入完全一致（仅流程名写入不影响原文）
+    assertThat(xml.getValue()).isEqualTo(PLAIN_BPMN);
+    verify(repositoryService, never()).getProcessModel(anyString());
+  }
+
+  @Test
+  @DisplayName("发起流程按 BPMN 的 collection 变量名写入会签人")
+  void startWritesCountersignersByBpmnVariableName() {
+    String counterSignBpmn =
+        PLAIN_BPMN.replace(
+            "<userTask id=\"approve\" name=\"审批\"/>",
+            "<userTask id=\"approve\" name=\"审批\" flowable:assignee=\"${assignee}\">"
+                + "<multiInstanceLoopCharacteristics isSequential=\"false\" "
+                + "flowable:collection=\"${countersignApprovers}\" flowable:elementVariable=\"assignee\"/>"
+                + "</userTask>");
+    ProcessDefinitionQuery defQuery = mock(ProcessDefinitionQuery.class);
+    when(repositoryService.createProcessDefinitionQuery()).thenReturn(defQuery);
+    when(defQuery.processDefinitionKey(DEF_KEY)).thenReturn(defQuery);
+    when(defQuery.latestVersion()).thenReturn(defQuery);
+    ProcessDefinition definition = mock(ProcessDefinition.class);
+    when(definition.getKey()).thenReturn(DEF_KEY);
+    when(definition.getId()).thenReturn(DEF_ID);
+    when(defQuery.singleResult()).thenReturn(definition);
+    when(repositoryService.getProcessModel(anyString()))
+        .thenAnswer(
+            inv ->
+                new java.io.ByteArrayInputStream(
+                    counterSignBpmn.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+    com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity config =
+        new com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity();
+    config.setProcessDefinitionKey(DEF_KEY);
+    config.setActivityId("approve");
+    config.setMultiInstanceAssignees("5,6");
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, "approve")).thenReturn(config);
+
+    org.flowable.engine.runtime.ProcessInstanceBuilder builder =
+        mock(org.flowable.engine.runtime.ProcessInstanceBuilder.class);
+    when(runtimeService.createProcessInstanceBuilder()).thenReturn(builder);
+    when(builder.processDefinitionKey(anyString())).thenReturn(builder);
+    when(builder.businessKey(anyString())).thenReturn(builder);
+    org.flowable.engine.runtime.ProcessInstance instance =
+        mock(org.flowable.engine.runtime.ProcessInstance.class);
+    when(instance.getId()).thenReturn(INSTANCE_ID);
+    when(instance.getProcessDefinitionId()).thenReturn(DEF_ID);
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> vars = ArgumentCaptor.forClass(Map.class);
+    when(builder.variables(vars.capture())).thenReturn(builder);
+    when(builder.start()).thenReturn(instance);
+    stubActiveActivity(List.of());
+
+    FlowableDtos.StartProcessRequest req = new FlowableDtos.StartProcessRequest();
+    req.setProcessKey(DEF_KEY);
+    req.setBusinessKey("leave-1");
+    service.startProcess(req);
+
+    assertThat(vars.getValue()).containsEntry("countersignApprovers", List.of("5", "6"));
+    assertThat(vars.getValue()).doesNotContainKey("miAssignees_approve");
   }
 
   /** 注入 JWT 登录态：user_id + username + roles（与 llmai-auth JwtService 签发口径一致）。 */

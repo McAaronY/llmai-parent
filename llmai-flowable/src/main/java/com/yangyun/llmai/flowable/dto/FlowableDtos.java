@@ -232,26 +232,14 @@ public class FlowableDtos {
     @Size(max = 255, message = "退回目标节点过长")
     private String rejectTarget;
 
-    /** 会签类型：none 非会签 / parallel 并行会签 / sequential 串行会签。 */
-    @Pattern(regexp = MULTI_INSTANCE_TYPE_PATTERN, message = "会签类型不合法，仅支持 none/parallel/sequential")
-    private String multiInstanceType;
-
-    /** 会签人用户 ID，逗号分隔；会签类型不为 none 时必填。 */
+    /**
+     * 历史兼容字段：会签人手填用户 ID 列表，逗号分隔。
+     *
+     * <p>会签结构（并行/串行、完成条件、通过比例、集合与循环变量）由流程图 BPMN 定义，节点配置不再保存； 本字段仅作为会签人来源的最低优先级兼容（优先用 countersign* 与
+     * candidate* 范围）。
+     */
     @Size(max = 2000, message = "会签人列表过长")
     private String multiInstanceAssignees;
-
-    /** 会签完成条件：all 全部通过 / ratio 按比例通过。 */
-    @Pattern(regexp = COMPLETION_PATTERN, message = "会签完成条件不合法，仅支持 all/ratio")
-    private String multiInstanceCompletion;
-
-    /** 会签通过比例（%，1~100），仅 completion=ratio 必填。 */
-    @Min(value = 1, message = "会签通过比例需在 1~100 之间")
-    @Max(value = 100, message = "会签通过比例需在 1~100 之间")
-    private Integer multiInstanceRatio;
-
-    /** 会签人循环变量名（BPMN 多实例 elementVariable），默认 assignee。 */
-    @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "会签变量名只能由字母、数字、下划线组成，且不以数字开头")
-    private String multiInstanceVariable;
 
     /** 办理人取自哪个流程变量；任务创建时无办理人则取其值作为 assignee。 */
     @Pattern(regexp = VARIABLE_NAME_PATTERN, message = "办理人变量名只能由字母、数字、下划线组成，且不以数字开头")
@@ -281,11 +269,10 @@ public class FlowableDtos {
     private Integer eventStart;
     private Integer eventResult;
     private String rejectTarget;
-    private String multiInstanceType;
+
+    /** 历史兼容：会签人手填列表（会签结构字段已归 BPMN，不回显）。 */
     private String multiInstanceAssignees;
-    private String multiInstanceCompletion;
-    private Integer multiInstanceRatio;
-    private String multiInstanceVariable;
+
     private String assigneeVariable;
     private String resultVariable;
     private String approverVariable;
@@ -326,12 +313,6 @@ public class FlowableDtos {
 
     /** 会签人候选池（全部或按比例都要办）。 */
     private List<CandidateUser> countersigners;
-
-    /** 会签完成条件：all / ratio。 */
-    private String multiInstanceCompletion;
-
-    /** 会签通过比例（%，仅 ratio 有值）。 */
-    private Integer multiInstanceRatio;
 
     /** 是否因未配置任何人而回退到管理员兜底。 */
     private boolean fallback;

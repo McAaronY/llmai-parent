@@ -2,31 +2,29 @@ package com.yangyun.llmai.flowable.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.flowable.dto.FlowableDtos;
 import com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity;
 import com.yangyun.llmai.flowable.mapper.FlowableNodeConfigMapper;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.flowable.bpmn.model.BpmnModel;
-import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
-import org.flowable.bpmn.model.Process;
-import org.flowable.bpmn.model.UserTask;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 /**
- * BpmnMultiInstanceInjector 单元测试：会签参数注入 BPMN、会签人变量初始化、非法配置拒绝。
+ * BpmnMultiInstanceInjector（会签读取器）单元测试。
  *
- * <p>断言落在重新解析后的 BpmnModel 上（而不是字符串匹配），避免 XML 格式细节导致测试脆弱。
+ * <p>覆盖：BPMN 会签定义解析（串行/集合变量/循环变量/完成条件）、非会签节点忽略、子流程内会签、 部署校验（无集合变量且无范围时拒绝）、发起流程按 BPMN 变量名写入会签人。
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -34,7 +32,8 @@ class BpmnMultiInstanceInjectorTest {
 
   private static final String PROCESS_KEY = "leaveApproval";
 
-  private static final String BPMN =
+  /** 并行会签：collection 引用流程变量 countersignApprovers，elementVariable 为 approver。 */
+  private static final String BPMN_PARALLEL =
       """
       <?xml version="1.0" encoding="UTF-8"?>
       <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -42,154 +41,241 @@ class BpmnMultiInstanceInjectorTest {
                    targetNamespace="http://llmai.com/flowable">
         <process id="leaveApproval" name="请假审批" isExecutable="true">
           <startEvent id="start"/>
-          <sequenceFlow id="f1" sourceRef="start" targetRef="counterSign"/>
-          <userTask id="counterSign" name="会签"/>
-          <sequenceFlow id="f2" sourceRef="counterSign" targetRef="end"/>
+          <sequenceFlow id="f1" sourceRef="start" targetRef="single"/>
+          <userTask id="single" name="单人审批"/>
+          <sequenceFlow id="f2" sourceRef="single" targetRef="counterSign"/>
+          <userTask id="counterSign" name="会签" flowable:assignee="${approver}">
+            <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${countersignApprovers}" flowable:elementVariable="approver">
+              <completionCondition>${nrOfCompletedInstances == nrOfInstances}</completionCondition>
+            </multiInstanceLoopCharacteristics>
+          </userTask>
+          <sequenceFlow id="f3" sourceRef="counterSign" targetRef="end"/>
           <endEvent id="end"/>
         </process>
       </definitions>
       """;
 
+  /** 串行会签：无 elementVariable（默认 assignee），无完成条件。 */
+  private static final String BPMN_SEQUENTIAL =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                   xmlns:flowable="http://flowable.org/bpmn"
+                   targetNamespace="http://llmai.com/flowable">
+        <process id="leaveApproval" name="请假审批" isExecutable="true">
+          <startEvent id="start"/>
+          <sequenceFlow id="f1" sourceRef="start" targetRef="serialsign"/>
+          <userTask id="serialsign" name="串行会签">
+            <multiInstanceLoopCharacteristics isSequential="true" flowable:collection="serialApprovers"/>
+          </userTask>
+          <sequenceFlow id="f2" sourceRef="serialsign" targetRef="end"/>
+          <endEvent id="end"/>
+        </process>
+      </definitions>
+      """;
+
+  /** 无任何会签节点。 */
+  private static final String BPMN_NO_MULTI_INSTANCE =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                   xmlns:flowable="http://flowable.org/bpmn"
+                   targetNamespace="http://llmai.com/flowable">
+        <process id="leaveApproval" name="请假审批" isExecutable="true">
+          <startEvent id="start"/>
+          <sequenceFlow id="f1" sourceRef="start" targetRef="single"/>
+          <userTask id="single" name="单人审批"/>
+          <sequenceFlow id="f2" sourceRef="single" targetRef="end"/>
+          <endEvent id="end"/>
+        </process>
+      </definitions>
+      """;
+
+  /** 会签节点既无 collection 表达式（固定列表）也无配置范围。 */
+  private static final String BPMN_FIXED_COLLECTION =
+      BPMN_SEQUENTIAL.replace(
+          "flowable:collection=\"serialApprovers\"", "flowable:collection=\"a,b\"");
+
   @Mock private FlowableNodeConfigMapper nodeConfigMapper;
 
-  private BpmnMultiInstanceInjector injector;
+  private BpmnMultiInstanceInjector reader;
 
   @BeforeEach
   void setUp() {
-    // 未注入范围解析器：走 multiInstanceAssignees / users 的历史路径
-    injector =
+    // 未注入范围解析器：会签人走 multiInstanceAssignees / users 的历史路径
+    reader =
         new BpmnMultiInstanceInjector(
             nodeConfigMapper,
-            new org.springframework.beans.factory.support.DefaultListableBeanFactory()
-                .getBeanProvider(NodeAssigneeService.class));
+            new DefaultListableBeanFactory().getBeanProvider(NodeAssigneeService.class));
   }
 
   @Test
-  void injectsParallelAllLoopCharacteristics() {
-    stubConfigs(config("parallel", "all", null, "20,21"));
+  @DisplayName("读取并行会签：串行标记、集合变量、循环变量、完成条件")
+  void readsParallelDefinition() {
+    List<BpmnMultiInstanceInjector.MultiInstanceDefinition> definitions =
+        reader.readDefinitions(BPMN_PARALLEL, PROCESS_KEY);
 
-    BpmnModel model = BpmnModelReader.parse(injector.inject(BPMN, PROCESS_KEY));
-    UserTask task = userTaskOf(model);
-
-    MultiInstanceLoopCharacteristics loop = task.getLoopCharacteristics();
-    assertThat(loop).isNotNull();
-    assertThat(loop.isSequential()).isFalse();
-    assertThat(loop.getInputDataItem()).isEqualTo("${miAssignees_" + "counterSign" + "}");
-    assertThat(loop.getElementVariable()).isEqualTo("assignee");
-    assertThat(loop.getCompletionCondition()).isEqualTo(BpmnMultiInstanceInjector.CONDITION_ALL);
-    assertThat(task.getAssignee()).isEqualTo("${assignee}");
-    // 候选人在会签节点上已无意义（assignee 由循环变量决定），注入时必须清空
-    assertThat(task.getCandidateUsers()).isEmpty();
-    assertThat(task.getCandidateGroups()).isEmpty();
+    assertThat(definitions).hasSize(1);
+    BpmnMultiInstanceInjector.MultiInstanceDefinition d = definitions.get(0);
+    assertThat(d.activityId()).isEqualTo("counterSign");
+    assertThat(d.activityName()).isEqualTo("会签");
+    assertThat(d.sequential()).isFalse();
+    assertThat(d.collectionVariable()).isEqualTo("countersignApprovers");
+    assertThat(d.elementVariable()).isEqualTo("approver");
+    assertThat(d.completionCondition()).contains("nrOfCompletedInstances");
   }
 
   @Test
-  void injectsSequentialRatioCondition() {
-    stubConfigs(config("sequential", "ratio", 60, "20,21,22"));
+  @DisplayName("读取串行会签：无循环变量时默认 assignee，无完成条件为空")
+  void readsSequentialDefinitionWithDefaults() {
+    List<BpmnMultiInstanceInjector.MultiInstanceDefinition> definitions =
+        reader.readDefinitions(BPMN_SEQUENTIAL, PROCESS_KEY);
 
-    BpmnModel model = BpmnModelReader.parse(injector.inject(BPMN, PROCESS_KEY));
-    MultiInstanceLoopCharacteristics loop = userTaskOf(model).getLoopCharacteristics();
-
-    assertThat(loop.isSequential()).isTrue();
-    assertThat(loop.getCompletionCondition()).contains(">= 60");
+    assertThat(definitions).hasSize(1);
+    BpmnMultiInstanceInjector.MultiInstanceDefinition d = definitions.get(0);
+    assertThat(d.activityId()).isEqualTo("serialsign");
+    assertThat(d.sequential()).isTrue();
+    assertThat(d.collectionVariable()).isEqualTo("serialApprovers");
+    assertThat(d.elementVariable()).isEqualTo(BpmnMultiInstanceInjector.DEFAULT_ELEMENT_VARIABLE);
+    assertThat(d.completionCondition()).isNull();
   }
 
   @Test
-  void keepsXmlWhenNoMultiInstanceConfig() {
-    stubConfigs(config("none", "all", null, null));
+  @DisplayName("无会签节点时返回空列表且部署放行")
+  void ignoresNonMultiInstanceTasks() {
+    assertThat(reader.readDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY)).isEmpty();
 
-    assertThat(injector.inject(BPMN, PROCESS_KEY)).isEqualTo(BPMN);
+    reader.validateDefinitions(BPMN_NO_MULTI_INSTANCE, PROCESS_KEY);
   }
 
   @Test
-  void rejectsWhenNodeAlreadyHasBpmnLoopCharacteristics() {
-    String withLoop =
-        BPMN.replace(
-            "<userTask id=\"counterSign\" name=\"会签\"/>",
-            "<userTask id=\"counterSign\" name=\"会签\">"
-                + "<multiInstanceLoopCharacteristics isSequential=\"true\"/></userTask>");
-    stubConfigs(config("parallel", "all", null, "20"));
+  @DisplayName("会签节点有集合变量时部署校验通过，不查节点配置")
+  void validatePassesWhenCollectionDeclared() {
+    reader.validateDefinitions(BPMN_PARALLEL, PROCESS_KEY);
+  }
 
-    assertThatThrownBy(() -> injector.inject(withLoop, PROCESS_KEY))
+  @Test
+  @DisplayName("会签节点无集合变量且节点未配会签人范围时拒绝部署")
+  void validateRejectsWhenNoCollectionAndNoRange() {
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "serialsign")).thenReturn(null);
+
+    assertThatThrownBy(() -> reader.validateDefinitions(BPMN_FIXED_COLLECTION, PROCESS_KEY))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("已定义多实例");
+        .hasMessageContaining("未在 BPMN 中声明集合变量")
+        .hasMessageContaining("serialsign");
   }
 
   @Test
-  void rejectsRatioWithoutValue() {
-    stubConfigs(config("parallel", "ratio", null, "20"));
+  @DisplayName("会签节点无集合变量但配置了 countersign 范围时放行")
+  void validatePassesWhenRangeConfigured() {
+    FlowableNodeConfigEntity config = new FlowableNodeConfigEntity();
+    config.setProcessDefinitionKey(PROCESS_KEY);
+    config.setActivityId("serialsign");
+    config.setCountersignRoles("ceo");
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "serialsign")).thenReturn(config);
 
-    assertThatThrownBy(() -> injector.inject(BPMN, PROCESS_KEY))
-        .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("通过比例必须在 1~100 之间");
+    reader.validateDefinitions(BPMN_FIXED_COLLECTION, PROCESS_KEY);
   }
 
   @Test
-  void rejectsWhenConfiguredNodeIsNotUserTask() {
-    FlowableNodeConfigEntity c = config("parallel", "all", null, "20");
-    c.setActivityId("start");
-    stubConfigs(c);
-
-    assertThatThrownBy(() -> injector.inject(BPMN, PROCESS_KEY))
-        .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("不是用户任务");
-  }
-
-  @Test
-  void initVariablesWritesAssigneeListPerNode() {
-    stubConfigs(config("parallel", "all", null, "20, 21 ,,"));
+  @DisplayName("发起流程按 BPMN 声明的变量名写入会签人列表")
+  void initWritesAssigneesByBpmnVariableName() {
+    FlowableNodeConfigEntity config = new FlowableNodeConfigEntity();
+    config.setProcessDefinitionKey(PROCESS_KEY);
+    config.setActivityId("counterSign");
+    config.setMultiInstanceAssignees("20, 21 ,,");
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "counterSign")).thenReturn(config);
     Map<String, Object> variables = new HashMap<>();
 
-    injector.initMultiInstanceVariables(PROCESS_KEY, variables);
+    reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_PARALLEL, variables);
 
-    assertThat(variables)
-        .containsEntry(
-            BpmnMultiInstanceInjector.VAR_MI_ASSIGNEES_PREFIX + "counterSign", List.of("20", "21"));
+    // 变量名来自 BPMN（countersignApprovers），不是平台拼的 miAssignees_xxx
+    assertThat(variables).containsOnlyKeys("countersignApprovers");
+    assertThat(variables).containsEntry("countersignApprovers", List.of("20", "21"));
   }
 
   @Test
-  void initVariablesFallsBackToUsersWhenAssigneesBlank() {
-    FlowableNodeConfigEntity c = config("sequential", "all", null, null);
-    c.setUsers("30,31");
-    stubConfigs(c);
+  @DisplayName("会签人范围为空时回退节点配置 users 旧字段")
+  void initFallsBackToUsersWhenAssigneesBlank() {
+    FlowableNodeConfigEntity config = new FlowableNodeConfigEntity();
+    config.setProcessDefinitionKey(PROCESS_KEY);
+    config.setActivityId("serialsign");
+    config.setUsers("30,31");
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "serialsign")).thenReturn(config);
     Map<String, Object> variables = new HashMap<>();
 
-    injector.initMultiInstanceVariables(PROCESS_KEY, variables);
+    reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_SEQUENTIAL, variables);
 
-    assertThat(variables)
-        .containsEntry(
-            BpmnMultiInstanceInjector.VAR_MI_ASSIGNEES_PREFIX + "counterSign", List.of("30", "31"));
+    assertThat(variables).containsEntry("serialApprovers", List.of("30", "31"));
   }
 
   @Test
-  void initVariablesRejectsEmptyAssignees() {
-    stubConfigs(config("parallel", "all", null, null));
+  @DisplayName("会签节点解析不出会签人时拒绝发起")
+  void initRejectsEmptyAssignees() {
+    when(nodeConfigMapper.selectByNodeKey(PROCESS_KEY, "serialsign")).thenReturn(null);
 
-    assertThatThrownBy(() -> injector.initMultiInstanceVariables(PROCESS_KEY, new HashMap<>()))
+    assertThatThrownBy(
+            () -> reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_SEQUENTIAL, new HashMap<>()))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("未配置会签人");
   }
 
-  /** 构造一个会签节点配置。 */
-  private FlowableNodeConfigEntity config(
-      String type, String completion, Integer ratio, String assignees) {
-    FlowableNodeConfigEntity c = new FlowableNodeConfigEntity();
-    c.setProcessDefinitionKey(PROCESS_KEY);
-    c.setActivityId("counterSign");
-    c.setMultiInstanceType(type);
-    c.setMultiInstanceCompletion(completion);
-    c.setMultiInstanceRatio(ratio);
-    c.setMultiInstanceAssignees(assignees);
-    c.setMultiInstanceVariable("assignee");
-    return c;
+  @Test
+  @DisplayName("集合不是单变量表达式时由流程自管，平台跳过写入")
+  void initSkipsNonVariableCollection() {
+    Map<String, Object> variables = new HashMap<>();
+
+    reader.initMultiInstanceVariables(PROCESS_KEY, BPMN_FIXED_COLLECTION, variables);
+
+    assertThat(variables).isEmpty();
   }
 
-  private void stubConfigs(FlowableNodeConfigEntity config) {
-    when(nodeConfigMapper.selectList(any())).thenReturn(List.of(config));
+  @Test
+  @DisplayName("processKey 与 XML 不一致时回退到 XML 内第一个流程")
+  void fallsBackToFirstProcessWhenKeyUnknown() {
+    assertThat(reader.readDefinitions(BPMN_PARALLEL, "noSuchProcess"))
+        .extracting(BpmnMultiInstanceInjector.MultiInstanceDefinition::activityId)
+        .containsExactly("counterSign");
   }
 
-  private UserTask userTaskOf(BpmnModel model) {
-    Process process = model.getProcessById(PROCESS_KEY);
-    return (UserTask) process.getFlowElement("counterSign");
+  @Test
+  @DisplayName("XML 内无流程定义时抛 400")
+  void rejectsXmlWithoutProcess() {
+    String empty =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
+            + " targetNamespace=\"http://llmai.com/flowable\"></definitions>";
+
+    assertThatThrownBy(() -> reader.readDefinitions(empty, PROCESS_KEY))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("未找到流程定义");
+  }
+
+  @Test
+  @DisplayName("会签人优先按 countersign 范围解析")
+  void initPrefersCountersignRange() {
+    NodeAssigneeService nodeAssigneeService = org.mockito.Mockito.mock(NodeAssigneeService.class);
+    when(nodeAssigneeService.countersignAssigneeIds(PROCESS_KEY, "counterSign"))
+        .thenReturn(List.of("77", "88"));
+    DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+    factory.registerSingleton("nodeAssigneeService", nodeAssigneeService);
+    BpmnMultiInstanceInjector withRange =
+        new BpmnMultiInstanceInjector(
+            nodeConfigMapper, factory.getBeanProvider(NodeAssigneeService.class));
+    Map<String, Object> variables = new HashMap<>();
+
+    withRange.initMultiInstanceVariables(PROCESS_KEY, BPMN_PARALLEL, variables);
+
+    assertThat(variables).containsEntry("countersignApprovers", List.of("77", "88"));
+    // 范围命中时不再读节点配置
+    org.mockito.Mockito.verify(nodeConfigMapper, org.mockito.Mockito.never())
+        .selectByNodeKey(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+  }
+
+  /** 确保 DTO 常量仍可用（会签类型常量供其它模块引用）。 */
+  @Test
+  void dtoConstantsRemainAvailable() {
+    assertThat(FlowableDtos.MI_TYPE_NONE).isEqualTo("none");
   }
 }

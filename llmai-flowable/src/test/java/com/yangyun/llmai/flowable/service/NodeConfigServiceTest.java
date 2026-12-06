@@ -14,6 +14,7 @@ import com.yangyun.llmai.flowable.listener.ProcessEventListener;
 import com.yangyun.llmai.flowable.mapper.FlowableNodeConfigMapper;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -123,39 +124,42 @@ class NodeConfigServiceTest {
   }
 
   @Test
-  void countersignAcceptsRangeWithoutLegacyAssignees() {
+  void countersignKeepsRangeAndLegacyAssigneesOnly() {
     when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
     FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
-    req.setMultiInstanceType("parallel");
     req.setCandidateDepartments("5");
+    req.setMultiInstanceAssignees("1, 2");
 
     FlowableDtos.NodeConfigResponse resp = service.saveConfig(DEF_KEY, ACT_ID, req);
 
-    assertThat(resp.getMultiInstanceType()).isEqualTo("parallel");
     assertThat(resp.getCandidateDepartments()).isEqualTo("5");
+    assertThat(resp.getMultiInstanceAssignees()).isEqualTo("1,2");
   }
 
   @Test
-  void countersignPrioritizesCountersignRange() {
+  @DisplayName("会签结构字段归 BPMN，节点配置不再报错也不保存结构")
+  void countersignDoesNotValidateStructureFields() {
     when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
     FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
-    req.setMultiInstanceType("parallel");
     req.setCountersignUsers("1,2");
 
     FlowableDtos.NodeConfigResponse resp = service.saveConfig(DEF_KEY, ACT_ID, req);
 
     assertThat(resp.getCountersignUsers()).isEqualTo("1,2");
+    // 结构字段已从响应/保存中移除
+    assertThat(resp.getMultiInstanceAssignees()).isNull();
   }
 
   @Test
-  void countersignRejectsWhenNoAssigneeAtAll() {
+  @DisplayName("会签人列表必须为数字 ID")
+  void countersignRejectsNonNumericAssignees() {
     when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
     FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
-    req.setMultiInstanceType("parallel");
+    req.setMultiInstanceAssignees("u1");
 
     assertThatThrownBy(() -> service.saveConfig(DEF_KEY, ACT_ID, req))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("会签节点必须配置会签人");
+        .hasMessageContaining("必须为数字");
   }
 
   @Test

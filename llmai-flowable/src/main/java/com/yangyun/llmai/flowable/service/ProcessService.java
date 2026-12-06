@@ -142,10 +142,10 @@ public class ProcessService {
         throw new BusinessException(400, "BPMN XML 中未找到流程定义");
       }
     }
-    // 会签节点配置在部署时固化为 BPMN 多实例定义（配置变更需重新部署，不影响已在跑的实例）
-    String effectiveXml = multiInstanceInjector.inject(xml, effectiveKey);
-    // 前端传入的流程名称写进 <process name>，否则流程定义列表的 name 仍为 null
-    effectiveXml = nameWriter.writeProcessName(effectiveXml, effectiveKey, processName);
+    // 会签由 BPMN 自身的 multiInstanceLoopCharacteristics 定义，部署时原样使用前端传来的 XML
+    // 仅在会签节点既无集合变量也无节点配置范围时拒绝部署，避免上线后无人可办
+    multiInstanceInjector.validateDefinitions(xml, effectiveKey);
+    String effectiveXml = nameWriter.writeProcessName(xml, effectiveKey, processName);
     RepositoryService repositoryService = processEngine.getRepositoryService();
     String resource = effectiveKey + ".bpmn20.xml";
     Deployment deployment;
@@ -321,14 +321,16 @@ public class ProcessService {
       throw new BusinessException(404, "流程定义不存在: " + req.getProcessKey());
     }
     RuntimeService runtimeService = processEngine.getRuntimeService();
+    // 会签节点的集合变量按 BPMN 中声明的变量名写入，必须在流程走到会签节点前就位
+    String definitionXml = readModelXml(definition);
     ProcessInstance instance;
     try {
       Map<String, Object> variables =
           req.getVariables() != null
               ? new java.util.HashMap<>(req.getVariables())
               : new java.util.HashMap<>();
-      // 会签人集合变量必须在流程走到会签节点前就位
-      multiInstanceInjector.initMultiInstanceVariables(req.getProcessKey(), variables);
+      multiInstanceInjector.initMultiInstanceVariables(
+          req.getProcessKey(), definitionXml, variables);
       instance =
           runtimeService
               .createProcessInstanceBuilder()

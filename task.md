@@ -1,5 +1,24 @@
 # 任务记录
 
+## 2026-12-07（会签改为读 BPMN 定义，删除平台注入逻辑）
+
+**时间**：2026-12-07 00:00 ~ 00:45
+**状态**：开发完成 → 单测通过（112）→ **待用户确认结束**
+
+**需求**：会签必须绑定在流程图（bpmn-js 的 multiInstanceLoopCharacteristics）上，平台不得改写用户 BPMN；
+废弃部署时把数据库会签配置注入 XML 的逻辑。
+
+| 项 | 说明 |
+|----|------|
+| `ProcessService.doDeploy` | 删除 `multiInstanceInjector.inject()`，改为 `validateDefinitions()` 校验后原样部署前端 XML |
+| `ProcessService.startProcess` | 读流程定义的 BPMN XML，调用 `initMultiInstanceVariables(processKey, xml, vars)` |
+| `BpmnMultiInstanceInjector` | 由「注入器」改「读取器」：新增 `readDefinitions(xml, key)` 返回 `MultiInstanceDefinition`（activityId/name/sequential/completionCondition/collectionVariable/elementVariable）、`validateDefinitions()` |
+| `initMultiInstanceVariables` | 按 BPMN 声明的 collection 变量名写入会签人列表，人员来源仍是 countersign* → candidate* → 旧字段 |
+| `NodeConfigService` | 删除 `multiInstanceType/Completion/Ratio/Variable` 的保存与校验，只保留 `multiInstanceAssignees` 与 countersign* 范围 |
+| DTO | `NodeConfigRequest/NodeConfigResponse` 移除四个结构字段（数据库列保留，实体字段标注废弃） |
+| 部署校验 | 会签节点无 collection 变量且节点无会签人范围 → 400 并说明节点 ID |
+| 单测 | `llmai-flowable` 112 全通过（会签读取 14 例 + ProcessService 部署/发起 2 例） |
+
 ## 2026-12-06（办理人范围：部门/角色/用户多选，开发完成待验收）
 
 **时间**：2026-12-06 16:00 ~ 18:00

@@ -51,21 +51,25 @@ public class FlowableNodeConfigEntity {
   @TableField(updateStrategy = FieldStrategy.ALWAYS)
   private String rejectTarget;
 
-  /** 会签类型：none 非会签 / parallel 并行会签 / sequential 串行会签。 */
+  /**
+   * 已废弃：会签类型改由流程图 BPMN 的 multiInstanceLoopCharacteristics 定义，代码不再读写。
+   *
+   * <p>数据库列保留以避免破坏存量数据，仅作历史兼容，新配置一律以 BPMN 为准。
+   */
   private String multiInstanceType;
 
-  /** 会签人用户 ID，逗号分隔；为空时回落到原有 roles/users 候选配置。 */
+  /** 历史兼容：会签人手填用户 ID 列表，逗号分隔；为空时回落到 countersign*\candidate* 范围或旧 roles/users 配置。 */
   @TableField(updateStrategy = FieldStrategy.ALWAYS)
   private String multiInstanceAssignees;
 
-  /** 会签完成条件：all 全部通过 / any 任一通过 / ratio 按比例通过。 */
+  /** 已废弃：会签完成条件改由 BPMN completionCondition 定义，代码不再读写。 */
   private String multiInstanceCompletion;
 
-  /** 会签通过比例（%，1~100），仅 completion=ratio 生效。 */
+  /** 已废弃：会签通过比例随 completionCondition 走 BPMN 表达式，代码不再读写。 */
   @TableField(updateStrategy = FieldStrategy.ALWAYS)
   private Integer multiInstanceRatio;
 
-  /** 会签人循环变量名（BPMN 多实例 elementVariable，默认 assignee）。 */
+  /** 已废弃：会签循环变量名改由 BPMN elementVariable 定义，代码不再读写。 */
   private String multiInstanceVariable;
 
   /** 办理人取自哪个流程变量：任务创建时无办理人则把该变量值设为 assignee；为空不自动指派。 */

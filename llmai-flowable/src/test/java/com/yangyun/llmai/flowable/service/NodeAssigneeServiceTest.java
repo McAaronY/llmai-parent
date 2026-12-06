@@ -45,7 +45,6 @@ class NodeAssigneeServiceTest {
     c.setCandidateDepartments(depts);
     c.setCandidateRoles(roles);
     c.setCandidateUsers(users);
-    c.setMultiInstanceCompletion("all");
     return c;
   }
 
