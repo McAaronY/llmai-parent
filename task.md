@@ -1,5 +1,21 @@
 # 任务记录
 
+## 2026-12-07（会签多实例子任务被范围指派覆盖 —— 阻塞级缺陷修复）
+
+**时间**：2026-12-07 01:30 ~ 02:00
+**状态**：修复完成 → 单测通过（121）→ **待重新打镜像实测**
+
+**现象**：技术部范围（用户 2、3）的会签流程发起后生成 2 个子任务，但 assignee 都是 2。
+
+**根因**：`ProcessEventListener.assignFromRange` 在子任务创建（ENTITY_CREATED）时，
+引擎尚未按 `elementVariable` 赋 assignee，`task.getAssignee()` 为 null 使保护失效，
+平台取 `candidates.get(0)` 把两个子任务都改成第一人。
+
+**修复**：`bindNodeAssignments` 开头判断节点是否多实例（缓存 `RepositoryService.getBpmnModel` 解析出的
+multiInstanceLoopCharacteristics 节点 ID 集合），多实例则直接跳过范围指派与变量指派，由引擎按 collection 迭代赋值。
+
+**单测**：新增 `ProcessEventListenerTest` 3 例（会签不被覆盖 / 非会签仍指派 / 按节点 ID 命中）；`llmai-flowable` 121 全绿。
+
 ## 2026-12-07（会签改为读 BPMN 定义，删除平台注入逻辑）
 
 **时间**：2026-12-07 00:00 ~ 00:45

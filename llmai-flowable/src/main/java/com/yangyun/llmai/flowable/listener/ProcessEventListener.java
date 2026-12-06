@@ -7,8 +7,12 @@ import com.yangyun.llmai.flowable.service.NodeAssigneeService;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.delegate.event.FlowableEngineEventType;
 import org.flowable.common.engine.api.delegate.event.FlowableEntityEvent;
 import org.flowable.common.engine.api.delegate.event.FlowableEvent;
@@ -101,6 +105,14 @@ public class ProcessEventListener implements FlowableEventListener {
   /** 流程定义ID -> processDefinitionKey（定义ID不可变，永久缓存）。 */
   private final Map<String, String> definitionKeyCache = new ConcurrentHashMap<>();
 
+  /**
+   * 流程定义ID -> 该定义下多实例（会签）节点的 activityId 集合。
+   *
+   * <p>为什么需要：会签节点每个子任务由 BPMN 的 collection + elementVariable 决定办理人，
+   * 平台不能按「范围取第一个候选」指派，否则会把引擎按循环变量分配好的人覆盖成第一人，导致其他会签人拿不到任务。 定义ID不可变，解析结果可永久缓存。
+   */
+  private final Map<String, Set<String>> multiInstanceCache = new ConcurrentHashMap<>();
+
   public ProcessEventListener(
       JdbcTemplate jdbcTemplate,
       ObjectMapper objectMapper,
@@ -167,6 +179,15 @@ public class ProcessEventListener implements FlowableEventListener {
   // ============================================================
 
   private void bindNodeAssignments(TaskEntityImpl task) {
+    // 会签（多实例）节点：每个子任务的办理人由 BPMN 的 collection + elementVariable 决定，
+    // 平台不得按范围取第一个候选覆盖，否则其余会签人拿不到任务
+    if (isMultiInstanceTask(task)) {
+      log.info(
+          "会签子任务跳过范围指派（由 BPMN 循环变量赋办理人）: taskId={} activityId={}",
+          task.getId(),
+          task.getTaskDefinitionKey());
+      return;
+    }
     String nodeKey = definitionKeyOf(task.getProcessDefinitionId());
     FlowableNodeConfigEntity config = loadConfig(nodeKey, task.getTaskDefinitionKey());
     if (config == null) {
@@ -529,6 +550,54 @@ public class ProcessEventListener implements FlowableEventListener {
             return null;
           }
         });
+  }
+
+  /** 任务所在节点是否为多实例（会签）节点。 */
+  private boolean isMultiInstanceTask(TaskEntityImpl task) {
+    String definitionId = task.getProcessDefinitionId();
+    if (isBlank(definitionId) || isBlank(task.getTaskDefinitionKey())) {
+      return false;
+    }
+    return multiInstanceActivities(definitionId).contains(task.getTaskDefinitionKey());
+  }
+
+  /**
+   * 取流程定义下全部多实例（会签）节点的 activityId。
+   *
+   * <p>直接读流程定义模型判断 {@link UserTask} 是否带 multiInstanceLoopCharacteristics，
+   * 不依赖平台自己拼的变量名；解析失败时返回空集（降级为原逻辑，不阻断流程）。
+   */
+  private Set<String> multiInstanceActivities(String processDefinitionId) {
+    return multiInstanceCache.computeIfAbsent(
+        processDefinitionId, this::parseMultiInstanceActivities);
+  }
+
+  /** 解析流程定义模型中的会签节点 ID；读不到模型时返回空集。 */
+  private Set<String> parseMultiInstanceActivities(String processDefinitionId) {
+    if (repositoryService == null) {
+      return Set.of();
+    }
+    try {
+      BpmnModel model = repositoryService.getBpmnModel(processDefinitionId);
+      if (model == null) {
+        return Set.of();
+      }
+      Set<String> ids = new java.util.HashSet<>();
+      for (Process process : model.getProcesses()) {
+        for (org.flowable.bpmn.model.FlowElement element : process.getFlowElementMap().values()) {
+          if (element instanceof UserTask userTask && userTask.getLoopCharacteristics() != null) {
+            ids.add(userTask.getId());
+          }
+        }
+      }
+      if (!ids.isEmpty()) {
+        log.info("流程定义中的会签节点已识别: processDefinitionId={} nodes={}", processDefinitionId, ids);
+      }
+      return ids;
+    } catch (Exception e) {
+      log.warn("解析流程定义会签节点失败，降级为范围指派: processDefinitionId={}", processDefinitionId, e);
+      return Set.of();
+    }
   }
 
   private String eventTypeOf(FlowableEngineEventType type) {
