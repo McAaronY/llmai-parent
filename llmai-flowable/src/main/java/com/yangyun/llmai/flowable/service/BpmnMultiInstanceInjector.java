@@ -163,7 +163,7 @@ public class BpmnMultiInstanceInjector {
         continue;
       }
       log.info(
-          "会签节点未声明 assignee，已按元素变量自动补全: key={} activityId={} assignee=${{{}}}",
+          "会签节点未声明 assignee，已按元素变量自动补全: key={} activityId={} assignee=${{}}",
           processKey,
           definition.activityId(),
           definition.elementVariable());

@@ -277,11 +277,7 @@ receiveTask，并可选写入流程变量：
   "eventResult": 1,               // 记录节点结果事件（完成/取消）：1 是 0 否
   "rejectTarget": "apply",       // 审批退回跳转目标节点 activityId（可选）
 
-  "multiInstanceType": "parallel",       // 会签类型：none 非会签 / parallel 并行 / sequential 串行
-  "multiInstanceAssignees": "1,2,3",      // 会签人用户ID，逗号分隔；类型非 none 时必填
-  "multiInstanceCompletion": "all",      // 完成条件：all 全部通过 / ratio 按比例（不支持 any）
-  "multiInstanceRatio": 60,              // 通过比例 %（1~100），仅 completion=ratio 必填
-  "multiInstanceVariable": "assignee",   // 会签人循环变量名，默认 assignee
+  "multiInstanceAssignees": "1,2,3",      // 会签人用户ID，逗号分隔（旧的固定名单写法，仍兼容）
 
   "assigneeVariable": "approverId",      // 动态办理人：从哪个流程变量取办理人（可选，空则用 roles/users）
   "resultVariable": "myResult",          // 审批结果写入哪个流程变量（可选，空则用 approved）
@@ -299,21 +295,40 @@ receiveTask，并可选写入流程变量：
 
 **清空即生效**：请求中把字段传 `null` 保存，会真正清空库中旧值（不会被忽略）。
 
-**会签实现方式**：会签配置在**部署时**固化为 BPMN 原生 `multiInstanceLoopCharacteristics`
-（并行/串行 + 完成条件由引擎保证），因此：
+**会签实现方式（已调整）**：会签是**流程图结构**，必须在画布节点的「多实例」属性里配置，
+不再是节点配置表的字段。节点配置只负责「会签人是谁」。
 
-- 修改会签配置后**必须重新部署流程**才生效（新版本不影响已在跑的实例）；
-  先部署后配会签不生效——会签人只在发起时按配置写入，多实例结构却来自部署时的 XML；
-- 启动流程时平台按配置写入会签人集合变量，BPMN 的 userTask 用 `${assignee}` 取当前会签人；
-- **不支持的 `any`（任一通过）** 在配置保存时直接返回 400：原生完成条件只看已办数量、看不到每票结论，
-  提供该选项会给出语义错误的能力。
+| 内容 | 在哪配 | 改动是否需重新部署 |
+|------|--------|--------------------|
+| 并行/串行、完成条件、集合变量、元素变量 | 流程图节点属性面板 | 需要（引擎解析时固化） |
+| 会签人具体是谁（部门/角色/用户范围） | 节点配置接口 | 不需要 |
+
+画布上需要配置的多实例属性：
+
+- `isSequential`：并行 / 串行；
+- `completionCondition`：`${nrOfCompletedInstances == nrOfInstances}` 全部通过，
+  或按比例 `${nrOfCompletedInstances * 100 / nrOfInstances >= N}`；
+- `flowable:collection`：会签人列表变量名，如 `${assigneeList}`（平台发起时把解析出的人员写入该变量）；
+- `flowable:elementVariable`：循环变量名，默认 `assignee`；
+- **任务 `flowable:assignee` 必须写成 `${assignee}`**（即 `${元素变量名}`）。
+  漏写时平台部署会自动补成 `${元素变量名}` 并打 INFO 日志，落库的是补全后的 XML。
+
+发起流程时，平台按 BPMN 里声明的 `flowable:collection` 变量名写入会签人列表，
+优先级为会签人范围 `countersign*` → 候选人范围 `candidate*` → 旧字段 `multiInstanceAssignees`。
+
+会签节点的子任务**不走范围取第一个候选**的指派逻辑：每个子任务的办理人由引擎按
+`collection` + `elementVariable` 分配，确保每个会签人各得一个任务。
+
+- **不支持的 `any`（任一通过）**：原生完成条件只看已办数量、看不到每票结论，
+  提供该选项会给出语义错误的能力，请用「全部通过」或「按比例通过」。
 
 **生效时机**：保存配置后，**新创建**的任务自动获得 `candidateGroups`/`candidateUsers`
 （已存在的任务不追溯）；事件开关对**新发生**的节点事件生效，
 这两类修改**无需重新部署流程**。
 
-但**会签字段（`multiInstanceType` 等）例外**：它写入的是 BPMN 多实例定义，
-必须**重新部署流程**才对新建实例生效（已在跑的实例不受影响）。
+但**会签结构（并行/串行、完成条件、集合变量）例外**：它属于流程图，
+必须改画布并**重新部署流程**才对新建实例生效（已在跑的实例不受影响）；
+**会签人范围**属于节点配置，改完即时对新建任务生效，无需重新部署。
 
 ### 办理人选项（多选下拉数据源）
 
@@ -397,8 +412,6 @@ receiveTask，并可选写入流程变量：
     {"userId": 2, "userName": "test", "source": "DEPARTMENT", "sourceKey": "5"}
   ],
   "countersigners": [],
-  "multiInstanceCompletion": "all",
-  "multiInstanceRatio": null,
   "fallback": false
 }
 ```
