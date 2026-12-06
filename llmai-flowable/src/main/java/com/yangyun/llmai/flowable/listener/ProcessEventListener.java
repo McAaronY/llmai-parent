@@ -1,7 +1,9 @@
 package com.yangyun.llmai.flowable.listener;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yangyun.llmai.flowable.dto.FlowableDtos;
 import com.yangyun.llmai.flowable.entity.FlowableNodeConfigEntity;
+import com.yangyun.llmai.flowable.service.NodeAssigneeService;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +13,7 @@ import org.flowable.common.engine.api.delegate.event.FlowableEngineEventType;
 import org.flowable.common.engine.api.delegate.event.FlowableEntityEvent;
 import org.flowable.common.engine.api.delegate.event.FlowableEvent;
 import org.flowable.common.engine.api.delegate.event.FlowableEventListener;
+import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.event.FlowableActivityEvent;
@@ -18,8 +21,11 @@ import org.flowable.engine.delegate.event.FlowableProcessEngineEvent;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.task.service.impl.persistence.entity.TaskEntityImpl;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 流程引擎全局事件监听器：节点角色绑定 + 节点开始/结果事件记录。
@@ -49,14 +55,35 @@ public class ProcessEventListener implements FlowableEventListener {
   /** 用户任务活动类型（BPMN userTask 节点的 activityType）。 */
   private static final String ACTIVITY_TYPE_USER_TASK = "userTask";
 
+  /** 兜底角色：系统管理员。 */
+  private static final String ROLE_ADMIN = "admin";
+
+  /** 用户启用状态（与 users.status 列一致）。 */
+  private static final String STATUS_ACTIVE = "enabled";
+
+  /** 兜底自动通过时写入的审批结果变量名。 */
+  private static final String VAR_FALLBACK_APPROVED = "approved";
+
+  /** 兜底自动通过时写入的审批人变量名。 */
+  private static final String VAR_FALLBACK_APPROVER = "approvedBy";
+
+  /** 兜底自动通过的任务描述标记，便于前端与排查识别。 */
+  private static final String DESCRIPTION_AUTO_APPROVED = "范围内无办理人，已由系统管理员自动通过";
+
   /** 节点配置缓存 TTL。 */
   private static final long CONFIG_CACHE_TTL_MILLIS = 60_000L;
 
   private final JdbcTemplate jdbcTemplate;
   private final ObjectMapper objectMapper;
 
+  /** 节点办理人范围解析（可选：未启用流程配置时为 null）。 */
+  private final ObjectProvider<NodeAssigneeService> nodeAssigneeServiceProvider;
+
   /** 引擎构建完成后由 FlowableConfig 回填（避免与 processEngine 构建循环依赖）。 */
   private volatile RepositoryService repositoryService;
+
+  /** 引擎实例（同样由 FlowableConfig 回填），兜底自动通过时需要 TaskService。 */
+  private volatile ProcessEngine processEngine;
 
   /** processDefinitionKey -> 该定义下全部节点配置。 */
   private final Map<String, ConfigCacheEntry> configCache = new ConcurrentHashMap<>();
@@ -64,14 +91,20 @@ public class ProcessEventListener implements FlowableEventListener {
   /** 流程定义ID -> processDefinitionKey（定义ID不可变，永久缓存）。 */
   private final Map<String, String> definitionKeyCache = new ConcurrentHashMap<>();
 
-  public ProcessEventListener(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+  public ProcessEventListener(
+      JdbcTemplate jdbcTemplate,
+      ObjectMapper objectMapper,
+      ObjectProvider<NodeAssigneeService> nodeAssigneeServiceProvider) {
     this.jdbcTemplate = jdbcTemplate;
     this.objectMapper = objectMapper;
+    this.nodeAssigneeServiceProvider = nodeAssigneeServiceProvider;
   }
 
-  /** 引擎构建完成后回填 RepositoryService。 */
-  public void bindRepositoryService(RepositoryService repositoryService) {
+  /** 引擎构建完成后回填 RepositoryService 与 ProcessEngine。 */
+  public void bindRepositoryService(
+      RepositoryService repositoryService, ProcessEngine processEngine) {
     this.repositoryService = repositoryService;
+    this.processEngine = processEngine;
   }
 
   @Override
@@ -80,10 +113,6 @@ public class ProcessEventListener implements FlowableEventListener {
     if (!(event.getType() instanceof FlowableEngineEventType type)) {
       return;
     }
-    log.info(
-        "DEBUG-EVT type={} entity={}",
-        type,
-        event instanceof FlowableEntityEvent fe ? fe.getEntity().getClass().getName() : "n/a");
     if (type == FlowableEngineEventType.ENTITY_CREATED
         && event instanceof FlowableEntityEvent entityEvent
         && entityEvent.getEntity() instanceof TaskEntityImpl task) {
@@ -128,12 +157,6 @@ public class ProcessEventListener implements FlowableEventListener {
   private void bindNodeAssignments(TaskEntityImpl task) {
     String nodeKey = definitionKeyOf(task.getProcessDefinitionId());
     FlowableNodeConfigEntity config = loadConfig(nodeKey, task.getTaskDefinitionKey());
-    log.info(
-        "DEBUG-BIND nodeKey={} act={} config={} av={}",
-        nodeKey,
-        task.getTaskDefinitionKey(),
-        config,
-        config == null ? null : config.getAssigneeVariable());
     if (config == null) {
       return;
     }
@@ -150,7 +173,142 @@ public class ProcessEventListener implements FlowableEventListener {
           config.getRoles(),
           config.getUsers());
     }
-    assignFromVariable(task, config);
+    // 优先级：范围规格 > 办理人变量 > BPMN 静态 assignee > 管理员兜底
+    if (!assignFromRange(task, nodeKey)) {
+      assignFromVariable(task, config);
+    }
+  }
+
+  /**
+   * 按节点配置的「部门/角色/用户」范围指派办理人。
+   *
+   * <p>范围解析出多个候选时，取第一个作为默认办理人，其他人进候选组 —— 前端待办列表按候选组也能看到该任务，任一人办理即可。
+   *
+   * @return true 表示已按范围处理（含兜底），false 表示未配置范围
+   */
+  private boolean assignFromRange(TaskEntityImpl task, String processDefinitionKey) {
+    NodeAssigneeService service = nodeAssigneeServiceProvider.getIfAvailable();
+    if (service == null) {
+      return false;
+    }
+    FlowableDtos.NodeConfigResponse config =
+        service.getNodeConfig(processDefinitionKey, task.getTaskDefinitionKey());
+    if (config == null || !hasRanges(config)) {
+      // 未配置任何范围：交给后续机制（办理人变量 / BPMN 静态 assignee），不能当兜底处理
+      return false;
+    }
+    FlowableDtos.NodeAssigneeResponse resolved =
+        service.resolveAssignees(processDefinitionKey, task.getTaskDefinitionKey());
+    List<FlowableDtos.CandidateUser> candidates = resolved.getCandidates();
+    if (candidates.isEmpty()) {
+      // 配了范围但解析不出人（部门被清空 / 角色无人）：交管理员并自动通过，避免流程卡死
+      assignToAdmin(task, config);
+      return true;
+    }
+    if (!isBlank(task.getAssignee())) {
+      return false;
+    }
+    task.setAssignee(String.valueOf(candidates.get(0).getUserId()));
+    log.info(
+        "任务已按范围指派: taskId={} activityId={} assignee={} 候选数={}",
+        task.getId(),
+        task.getTaskDefinitionKey(),
+        candidates.get(0).getUserId(),
+        candidates.size());
+    return true;
+  }
+
+  /**
+   * 管理员兜底：节点范围内无人可办时，把任务交给系统管理员并自动审核通过。
+   *
+   * <p>为什么自动通过：这是给「新建流程试跑」的保底策略，避免配置空范围导致流程卡死。 正常业务应由前端在发起时校验办理人是否为空，不会走到这里；日志按 WARN 记录便于排查错配。
+   */
+  private void assignToAdmin(TaskEntityImpl task, FlowableDtos.NodeConfigResponse config) {
+    String adminId = resolveAdminUserId();
+    if (adminId == null) {
+      log.error("节点无人可办且未配置管理员兜底，任务将保持未指派: taskId={}", task.getId());
+      return;
+    }
+    task.setAssignee(adminId);
+    task.setDescription(DESCRIPTION_AUTO_APPROVED);
+    // 变量名跟随节点配置：BPMN 网关条件读的是该节点约定的名字，写错名会导致网关取不到值
+    String resultVariable =
+        blankToDefault(config == null ? null : config.getResultVariable(), VAR_FALLBACK_APPROVED);
+    String approverVariable =
+        blankToDefault(config == null ? null : config.getApproverVariable(), VAR_FALLBACK_APPROVER);
+    log.warn(
+        "节点范围内无人可办，已回退管理员并准备自动通过: taskId={} activityId={} admin={}",
+        task.getId(),
+        task.getTaskDefinitionKey(),
+        adminId);
+    autoCompleteAfterCommit(task.getId(), adminId, resultVariable, approverVariable);
+  }
+
+  /** 节点是否配置了任一审批人范围（部门/角色/用户）。 */
+  private boolean hasRanges(FlowableDtos.NodeConfigResponse config) {
+    return !isBlank(config.getCandidateDepartments())
+        || !isBlank(config.getCandidateRoles())
+        || !isBlank(config.getCandidateUsers());
+  }
+
+  /** 空值取默认名。 */
+  private String blankToDefault(String value, String defaultValue) {
+    return isBlank(value) ? defaultValue : value.trim();
+  }
+
+  /**
+   * 事务提交后自动完成兜底任务。
+   *
+   * <p>为什么不能当场完成：本方法处于引擎的任务创建回调内，同一命令上下文中再发起完成任务会产生 嵌套命令，引擎不允许；因此等当前事务提交后再单独执行一次完成命令。
+   *
+   * <p>为什么用 afterCommit 而非新开异步线程：afterCommit 保证任务已落库、可见，且顺序确定， 避免异步线程与原事务竞争。
+   */
+  private void autoCompleteAfterCommit(
+      String taskId, String adminId, String resultVariable, String approverVariable) {
+    Runnable action =
+        () -> {
+          ProcessEngine engine = processEngine;
+          if (engine == null) {
+            log.error("自动通过失败：引擎未初始化 taskId={}", taskId);
+            return;
+          }
+          try {
+            Map<String, Object> variables = new java.util.HashMap<>();
+            variables.put(resultVariable, Boolean.TRUE);
+            variables.put(approverVariable, adminId);
+            engine.getTaskService().complete(taskId, variables);
+            log.warn("兜底任务已自动通过: taskId={} admin={}", taskId, adminId);
+          } catch (Exception e) {
+            log.error("兜底任务自动通过失败（任务仍在待办，可人工处理）: taskId={}", taskId, e);
+          }
+        };
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              action.run();
+            }
+          });
+      return;
+    }
+    action.run();
+  }
+
+  /** 取系统管理员用户 ID（role=admin 的最小 ID）。 */
+  private String resolveAdminUserId() {
+    try {
+      List<String> ids =
+          jdbcTemplate.queryForList(
+              "SELECT id FROM users WHERE role = ? AND status = ? ORDER BY id LIMIT 1",
+              String.class,
+              ROLE_ADMIN,
+              STATUS_ACTIVE);
+      return ids.isEmpty() ? null : ids.get(0);
+    } catch (Exception e) {
+      log.warn("查询管理员用户失败", e);
+      return null;
+    }
   }
 
   /**
@@ -184,12 +342,26 @@ public class ProcessEventListener implements FlowableEventListener {
 
   /** 读任务所属执行上的流程变量。 */
   private Object variableOf(TaskEntityImpl task, String variableName) {
+    DelegateExecution execution = executionOf(task);
+    return execution == null ? null : execution.getVariable(variableName);
+  }
+
+  /** 写流程变量（作用域为任务所属的执行，随当前命令一起提交）。 */
+  private void setVariable(TaskEntityImpl task, String variableName, Object value) {
+    DelegateExecution execution = executionOf(task);
+    if (execution == null) {
+      log.warn("写流程变量失败：任务没有可用的执行对象 taskId={}", task.getId());
+      return;
+    }
+    execution.setVariable(variableName, value);
+  }
+
+  /** 任务所属执行对象；取不到返回 null。 */
+  private DelegateExecution executionOf(TaskEntityImpl task) {
     if (task.getExecutionId() == null) {
       return null;
     }
-    DelegateExecution execution =
-        CommandContextUtil.getExecutionEntityManager().findById(task.getExecutionId());
-    return execution == null ? null : execution.getVariable(variableName);
+    return CommandContextUtil.getExecutionEntityManager().findById(task.getExecutionId());
   }
 
   // ============================================================

@@ -314,6 +314,81 @@ receiveTask，并可选写入流程变量：
 但**会签字段（`multiInstanceType` 等）例外**：它写入的是 BPMN 多实例定义，
 必须**重新部署流程**才对新建实例生效（已在跑的实例不受影响）。
 
+### 办理人选项（多选下拉数据源）
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| GET | `/assignee-options` | 办理人三合一下拉数据 | 无 | `AssigneeOptionsResponse` |
+
+**响应结构**：
+```json
+{
+  "departments": [{"value": "5", "label": "技术部"}],
+  "roles": [{"value": "ceo", "label": "CEO"}],
+  "users": [{"value": "2", "label": "test"}]
+}
+```
+
+**前端用法**：配审批人/会签人时用一个支持多选的下拉，按 `departments` / `roles` / `users`
+分组展示，选中的值分别写回节点的 `candidate*` / `countersign*` 字段。**不再让用户手填 ID。**
+
+### 节点办理人范围（部门/角色/用户）
+
+审批人、会签人各有一套范围，**均支持多选**，三类可以混合配置：
+
+```json
+{
+  "candidateDepartments": "5,6",     // 审批人-部门：部门内所有人可审
+  "candidateRoles": "admin,ceo",     // 审批人-角色：角色内所有人可审
+  "candidateUsers": "3,7",           // 审批人-用户：仅指定人可审
+
+  "countersignDepartments": "5",     // 会签人-部门
+  "countersignRoles": "hr",          // 会签人-角色
+  "countersignUsers": "1,2"          // 会签人-用户
+}
+```
+
+**语义**：
+- 范围是「准入白名单」，运行时按当前办理人反查其部门/角色判断能否办理；
+- 三档取**并集**，同一人被多档命中时只算最高档：**角色 > 部门 > 人**；
+- 部门范围**只含本部门**，不递归下级部门。
+
+**生效优先级**（节点任务创建时依次判断）：
+```
+范围规格(candidate*) > 办理人变量(assigneeVariable) > BPMN 静态 assignee > 管理员兜底
+```
+
+**兜底规则**：配了范围但解析不出任何人（部门被清空、角色无人）时，
+任务指派给系统管理员（`users.role='admin'` 最小 ID）并**自动审核通过**，
+避免流程卡死在无人可办的节点。日志按 WARN 记录，便于排查配置错误。
+
+> 未配置任何范围时**不会**触发兜底，会依次回退到 `assigneeVariable` 与 BPMN 静态办理人。
+
+### 解析节点办理人（查看实际可办人）
+
+| 方法 | 路径 | 描述 | 请求参数 | 响应数据 |
+|------|------|------|----------|----------|
+| GET | `/node-configs/{nodeKey}/assignees` | 把部门/角色展开成具体人员 | Path | `NodeAssigneeResponse` |
+
+**响应**：
+```json
+{
+  "processDefinitionKey": "leaveRequest",
+  "activityId": "approve",
+  "candidates": [
+    {"userId": 12, "userName": "t_ceo", "source": "ROLE", "sourceKey": "ceo"},
+    {"userId": 2, "userName": "test", "source": "DEPARTMENT", "sourceKey": "5"}
+  ],
+  "countersigners": [],
+  "multiInstanceCompletion": "all",
+  "multiInstanceRatio": null,
+  "fallback": false
+}
+```
+
+- `source`：`ROLE` / `DEPARTMENT` / `USER`，前端可据此分组展示"为什么他能审"；
+- `fallback=true` 表示该节点范围解析不出人，运行时将走管理员兜底自动通过。
+
 ### 流程进度（整合查询）
 
 | 方法 | 路径 | 描述 | 请求参数 | 响应数据 |

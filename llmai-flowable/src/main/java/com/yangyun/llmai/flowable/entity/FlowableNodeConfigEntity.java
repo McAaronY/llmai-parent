@@ -80,6 +80,30 @@ public class FlowableNodeConfigEntity {
   @TableField(updateStrategy = FieldStrategy.ALWAYS)
   private String approverVariable;
 
+  /** 审批人范围-部门ID，逗号分隔；该部门内所有人可审。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String candidateDepartments;
+
+  /** 审批人范围-角色编码，逗号分隔；该角色所有人可审。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String candidateRoles;
+
+  /** 审批人范围-用户ID，逗号分隔；仅指定用户可审。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String candidateUsers;
+
+  /** 会签人范围-部门ID，逗号分隔。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String countersignDepartments;
+
+  /** 会签人范围-角色编码，逗号分隔。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String countersignRoles;
+
+  /** 会签人范围-用户ID，逗号分隔。 */
+  @TableField(updateStrategy = FieldStrategy.ALWAYS)
+  private String countersignUsers;
+
   private Date createdAt;
 
   private Date updatedAt;

@@ -5,9 +5,11 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.flowable.dto.FlowableDtos;
+import com.yangyun.llmai.flowable.service.AssigneeOptionProvider;
 import com.yangyun.llmai.flowable.service.BpmnMultiInstanceInjector;
 import com.yangyun.llmai.flowable.service.CcService;
 import com.yangyun.llmai.flowable.service.FlowableService;
+import com.yangyun.llmai.flowable.service.NodeAssigneeService;
 import com.yangyun.llmai.flowable.service.NodeConfigService;
 import com.yangyun.llmai.flowable.service.ProcessBindingService;
 import com.yangyun.llmai.flowable.service.ProcessProgressService;
@@ -56,6 +58,11 @@ public class FlowableController {
   @Autowired private ProcessBindingService processBindingService;
 
   @Autowired private ProcessProgressService processProgressService;
+
+  @Autowired private NodeAssigneeService nodeAssigneeService;
+
+  @Autowired(required = false)
+  private AssigneeOptionProvider assigneeOptionProvider;
 
   /** 部署流程（JSON：xml + 可选 processKey/processName，来自流程编辑器）。 */
   @PostMapping("/deploy")
@@ -294,6 +301,28 @@ public class FlowableController {
   // ============================================================
   //  节点配置
   // ============================================================
+
+  /** 办理人选项：部门 + 角色 + 用户三合一下拉数据，供流程设计器多选办理人。 */
+  @GetMapping("/assignee-options")
+  @Operation(summary = "办理人选项（部门/角色/用户）")
+  public Result<FlowableDtos.AssigneeOptionsResponse> assigneeOptions() {
+    if (assigneeOptionProvider == null) {
+      FlowableDtos.AssigneeOptionsResponse empty = new FlowableDtos.AssigneeOptionsResponse();
+      empty.setDepartments(List.of());
+      empty.setRoles(List.of());
+      empty.setUsers(List.of());
+      return Resp.ok(empty);
+    }
+    return Resp.ok(assigneeOptionProvider.options());
+  }
+
+  /** 解析节点办理人范围：把部门/角色展开成具体人员，任意一人可办。 */
+  @GetMapping("/node-configs/{nodeKey:.+}/assignees")
+  @Operation(summary = "解析节点办理人范围")
+  public Result<FlowableDtos.NodeAssigneeResponse> nodeAssignees(@PathVariable String nodeKey) {
+    String[] parts = splitNodeKey(nodeKey);
+    return Resp.ok(nodeAssigneeService.resolveAssignees(parts[0], parts[1]));
+  }
 
   /** 保存节点配置（角色/用户/事件开关/退回目标）。 */
   @PostMapping("/node-configs/{nodeKey:.+}")

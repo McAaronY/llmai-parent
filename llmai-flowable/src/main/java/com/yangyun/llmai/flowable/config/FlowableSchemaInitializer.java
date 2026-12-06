@@ -56,6 +56,12 @@ public class FlowableSchemaInitializer {
           put("assignee_variable", "VARCHAR(64) NULL COMMENT '办理人取自哪个流程变量（任务无办理人时赋值）'");
           put("result_variable", "VARCHAR(64) NULL COMMENT '审批结果变量名，空默认 approved'");
           put("approver_variable", "VARCHAR(64) NULL COMMENT '审批人变量名，空默认 approvedBy'");
+          put("candidate_departments", "VARCHAR(500) NULL COMMENT '审批人部门ID（逗号分隔，部门内所有人可审）'");
+          put("candidate_roles", "VARCHAR(500) NULL COMMENT '审批人角色编码（逗号分隔，角色内所有人可审）'");
+          put("candidate_users", "VARCHAR(500) NULL COMMENT '审批人用户ID（逗号分隔，仅指定人可审）'");
+          put("countersign_departments", "VARCHAR(500) NULL COMMENT '会签人部门ID（逗号分隔）'");
+          put("countersign_roles", "VARCHAR(500) NULL COMMENT '会签人角色编码（逗号分隔）'");
+          put("countersign_users", "VARCHAR(500) NULL COMMENT '会签人用户ID（逗号分隔）'");
         }
       };
 

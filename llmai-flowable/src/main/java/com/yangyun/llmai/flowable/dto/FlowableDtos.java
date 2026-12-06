@@ -194,6 +194,30 @@ public class FlowableDtos {
     @Size(max = 500, message = "用户列表过长")
     private String users;
 
+    /** 审批人范围-部门 ID，逗号分隔（该部门内所有人可审）。 */
+    @Size(max = 500, message = "审批人部门列表过长")
+    private String candidateDepartments;
+
+    /** 审批人范围-角色编码，逗号分隔（该角色所有人可审）。 */
+    @Size(max = 500, message = "审批人角色列表过长")
+    private String candidateRoles;
+
+    /** 审批人范围-用户 ID，逗号分隔（仅指定用户可审）。 */
+    @Size(max = 500, message = "审批人用户列表过长")
+    private String candidateUsers;
+
+    /** 会签人范围-部门 ID，逗号分隔。 */
+    @Size(max = 500, message = "会签人部门列表过长")
+    private String countersignDepartments;
+
+    /** 会签人范围-角色编码，逗号分隔。 */
+    @Size(max = 500, message = "会签人角色列表过长")
+    private String countersignRoles;
+
+    /** 会签人范围-用户 ID，逗号分隔。 */
+    @Size(max = 500, message = "会签人用户列表过长")
+    private String countersignUsers;
+
     /** 是否记录节点开始事件：1 是 0 否。 */
     @Min(value = 0, message = "eventStart 只能为 0 或 1")
     @Max(value = 1, message = "eventStart 只能为 0 或 1")
@@ -265,7 +289,67 @@ public class FlowableDtos {
     private String assigneeVariable;
     private String resultVariable;
     private String approverVariable;
+    private String candidateDepartments;
+    private String candidateRoles;
+    private String candidateUsers;
+    private String countersignDepartments;
+    private String countersignRoles;
+    private String countersignUsers;
     private Date updatedAt;
+  }
+
+  // ============================================================
+  //  办理人范围
+  // ============================================================
+
+  /** 候选人（审批人或会签人），来源标记表示命中哪一档范围。 */
+  @Data
+  public static class CandidateUser {
+    private Long userId;
+    private String userName;
+
+    /** 命中来源：ROLE 角色 / DEPARTMENT 部门 / USER 直接指定。 */
+    private String source;
+
+    /** 命中来源的具体标识（角色编码 / 部门ID / 用户ID）。 */
+    private String sourceKey;
+  }
+
+  /** 节点办理人范围解析结果。 */
+  @Data
+  public static class NodeAssigneeResponse {
+    private String processDefinitionKey;
+    private String activityId;
+
+    /** 审批人候选池（任意一人可办）。为空表示未配置审批人范围。 */
+    private List<CandidateUser> candidates;
+
+    /** 会签人候选池（全部或按比例都要办）。 */
+    private List<CandidateUser> countersigners;
+
+    /** 会签完成条件：all / ratio。 */
+    private String multiInstanceCompletion;
+
+    /** 会签通过比例（%，仅 ratio 有值）。 */
+    private Integer multiInstanceRatio;
+
+    /** 是否因未配置任何人而回退到管理员兜底。 */
+    private boolean fallback;
+  }
+
+  /** 办理人选项（供前端下拉使用：部门 + 角色 + 用户三合一下拉）。 */
+  @Data
+  public static class AssigneeOptionsResponse {
+    private List<OptionItem> departments;
+    private List<OptionItem> roles;
+    private List<OptionItem> users;
+  }
+
+  /** 下拉选项项。 */
+  @Data
+  public static class OptionItem {
+    private String value;
+    private String label;
   }
 
   // ============================================================

@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS flowable_node_configs (
     assignee_variable      VARCHAR(64) NULL COMMENT '办理人取自哪个流程变量（任务无办理人时赋值）',
     result_variable        VARCHAR(64) NULL COMMENT '审批结果变量名，空默认 approved',
     approver_variable      VARCHAR(64) NULL COMMENT '审批人变量名，空默认 approvedBy',
+    candidate_departments  VARCHAR(500) NULL COMMENT '审批人部门ID（逗号分隔，部门内所有人可审）',
+    candidate_roles        VARCHAR(500) NULL COMMENT '审批人角色编码（逗号分隔，角色内所有人可审）',
+    candidate_users        VARCHAR(500) NULL COMMENT '审批人用户ID（逗号分隔，仅指定人可审）',
+    countersign_departments VARCHAR(500) NULL COMMENT '会签人部门ID（逗号分隔）',
+    countersign_roles      VARCHAR(500) NULL COMMENT '会签人角色编码（逗号分隔）',
+    countersign_users      VARCHAR(500) NULL COMMENT '会签人用户ID（逗号分隔）',
     created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     UNIQUE KEY uk_flowable_node_configs (process_definition_key, activity_id)

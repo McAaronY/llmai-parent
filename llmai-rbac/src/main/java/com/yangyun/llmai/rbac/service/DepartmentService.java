@@ -425,6 +425,22 @@ public class DepartmentService {
   //  审批流程所需能力
   // ============================================================
 
+  /**
+   * 全部正常状态部门（供流程设计器下拉选项使用，不分页）。
+   *
+   * <p>为什么不分页：选项下拉需要一次拉全，分页会造成用户翻页才能选到目标部门； 只返回启用状态，已停用部门不应再被配置为审批范围。
+   */
+  public List<DepartmentDtos.DepartmentResponse> departmentsForOption() {
+    List<DepartmentEntity> departments =
+        departmentMapper.selectList(
+            new LambdaQueryWrapper<DepartmentEntity>()
+                .eq(DepartmentEntity::getStatus, STATUS_ACTIVE)
+                .orderByAsc(DepartmentEntity::getLevel)
+                .orderByAsc(DepartmentEntity::getSortOrder)
+                .orderByAsc(DepartmentEntity::getId));
+    return departments.stream().map(e -> toResponse(e, 0, 0, null)).toList();
+  }
+
   /** 某人所属的全部部门（一人可属多部门）。 */
   public List<DepartmentDtos.DepartmentResponse> departmentsOfUser(Long userId) {
     List<DepartmentMemberEntity> members =

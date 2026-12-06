@@ -3,6 +3,7 @@ package com.yangyun.llmai.flowable.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.flowable.listener.ProcessEventListener;
 import com.yangyun.llmai.flowable.service.FlowableService;
+import com.yangyun.llmai.flowable.service.NodeAssigneeService;
 import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
@@ -59,8 +60,10 @@ public class FlowableConfig {
 
   @Bean
   @Lazy
-  public ProcessEventListener processEventListener() {
-    return new ProcessEventListener(jdbcTemplate, objectMapper);
+  public ProcessEventListener processEventListener(
+      org.springframework.beans.factory.ObjectProvider<NodeAssigneeService>
+          nodeAssigneeServiceProvider) {
+    return new ProcessEventListener(jdbcTemplate, objectMapper, nodeAssigneeServiceProvider);
   }
 
   @Bean
@@ -119,7 +122,7 @@ public class FlowableConfig {
       ProcessEventListener processEventListener) {
     ProcessEngine engine = processEngineConfiguration.buildProcessEngine();
     // 引擎构建完成后回填 RepositoryService（监听器按流程定义ID反查 key）
-    processEventListener.bindRepositoryService(engine.getRepositoryService());
+    processEventListener.bindRepositoryService(engine.getRepositoryService(), engine);
     log.info("Flowable 引擎已启动，节点事件监听器已注册");
     return engine;
   }

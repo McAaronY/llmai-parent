@@ -1,5 +1,43 @@
 # 任务记录
 
+## 2026-12-06（办理人范围：部门/角色/用户多选，开发完成待验收）
+
+**时间**：2026-12-06 16:00 ~ 18:00
+**状态**：开发完成 → 单测通过 → 容器实测通过 → **待用户确认结束**
+
+**需求**：审批人/会签人不能由前端手填，改成后端给多选下拉；范围支持部门、角色、用户，
+运行时按当前办理人反查归属判定权限；范围无人时兜底管理员并自动通过。
+
+| 项 | 说明 |
+|----|------|
+| 表新增 6 列 | `candidate_departments/roles/users`、`countersign_departments/roles/users`；三处脚本同步 + 初始化器自动补列 |
+| `GET /assignee-options` | 部门+角色+用户三合一下拉数据 |
+| `GET /node-configs/{nodeKey}/assignees` | 范围展开为具体人员，带 source 标记与姓名 |
+| `AssigneeRangeResolver` | flowable 模块接口，app 层 `DbAssigneeRangeResolver` 实现（查部门成员/角色关联） |
+| `NodeAssigneeService` | 范围解析、会签人取值、准入判定（`canHandle`） |
+| `ProcessEventListener` | 任务创建按范围指派；范围无人→管理员兜底+事务提交后自动通过 |
+| 优先级 | 范围规格 > assigneeVariable > BPMN 静态 > 管理员兜底 |
+| 优先级去重 | 角色 > 部门 > 人（并集，同一人取最高档） |
+
+**本轮修复的缺陷（3 个）**：
+
+1. **用户状态字段猜错**：写死 `status='active'`，实际值是 `enabled`，导致下拉用户列表为空。改用项目已有的 `AccountStatus.ENABLED`。
+2. **兜底写错变量名**：写死 `approved`，但节点配的是 `res2`，网关取不到值报 `Unknown property used in expression`。改为按节点配置的 `result_variable/approver_variable` 写。
+3. **兜底误伤未配范围的节点**：请假节点只配了 `assignee_variable`，被当成"无人可办"直接自动通过、跳过审批。
+   改为「配了范围才可能兜底」，未配范围回退到 assigneeVariable。**这个缺陷是靠回归实测发现的，单测没覆盖到。**
+
+另清理了遗留的 `DEBUG-BIND` / `DEBUG-EVT` 调试日志。
+
+**单测**：`llmai-flowable` 102 全通过（新增 `NodeAssigneeServiceTest` 6 例）；
+`app` 36 全通过（新增 `DbAssigneeRangeResolverTest` 6 例，覆盖三档优先级）。
+
+**容器实测全通过**：
+- 请假流程：`assignee_variable` 机制正常，审批人=3，请假单回写 approved；
+- 部门范围：技术部（成员2、3）→ 主管任务指派 2；
+- 角色范围：ceo 角色 → 人事任务指派 12；
+- 兜底：配不存在的部门 999 → 候选空 → 指派管理员 1 → **自动通过** → 走到 endApproved；
+- 优先级验证：部门5+角色ceo+用户4 → 12(ROLE)、2(DEPARTMENT)、3(DEPARTMENT)、4(USER)，无重复。
+
 ## 2026-12-06（流程业务绑定：开发完成，等待验收）
 
 **时间**：2026-12-06 14:00 ~ 15:00

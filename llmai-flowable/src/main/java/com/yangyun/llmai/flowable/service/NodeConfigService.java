@@ -50,6 +50,7 @@ public class NodeConfigService {
     entity.setAssigneeVariable(trimToNull(req.getAssigneeVariable()));
     entity.setResultVariable(trimToNull(req.getResultVariable()));
     entity.setApproverVariable(trimToNull(req.getApproverVariable()));
+    applyAssigneeRanges(entity, req);
     applyMultiInstance(entity, req);
     if (isNew) {
       nodeConfigMapper.insert(entity);
@@ -68,6 +69,37 @@ public class NodeConfigService {
         entity.getApproverVariable(),
         entity.getMultiInstanceType());
     return toResponse(entity);
+  }
+
+  /**
+   * 办理人范围写入。
+   *
+   * <p>部门/用户按数字 ID 列表归一，角色按编码列表归一；三类都为空表示该节点不限定范围。
+   */
+  private void applyAssigneeRanges(
+      FlowableNodeConfigEntity entity, FlowableDtos.NodeConfigRequest req) {
+    entity.setCandidateDepartments(normalizeIdList(req.getCandidateDepartments()));
+    entity.setCandidateRoles(normalizeList(req.getCandidateRoles()));
+    entity.setCandidateUsers(normalizeIdList(req.getCandidateUsers()));
+    entity.setCountersignDepartments(normalizeIdList(req.getCountersignDepartments()));
+    entity.setCountersignRoles(normalizeList(req.getCountersignRoles()));
+    entity.setCountersignUsers(normalizeIdList(req.getCountersignUsers()));
+  }
+
+  /** 数字 ID 列表归一：去空白、去空项、非数字抛 400。 */
+  private String normalizeIdList(String raw) {
+    String normalized = normalizeList(raw);
+    if (normalized == null) {
+      return null;
+    }
+    for (String part : normalized.split(",")) {
+      try {
+        Long.parseLong(part);
+      } catch (NumberFormatException e) {
+        throw new BusinessException(400, "办理人部门/用户ID必须为数字: " + part);
+      }
+    }
+    return normalized;
   }
 
   /** 清除引擎侧节点配置缓存，使本次修改立即生效（不必等缓存 TTL 过期）。 */
@@ -175,6 +207,12 @@ public class NodeConfigService {
     r.setAssigneeVariable(e.getAssigneeVariable());
     r.setResultVariable(e.getResultVariable());
     r.setApproverVariable(e.getApproverVariable());
+    r.setCandidateDepartments(e.getCandidateDepartments());
+    r.setCandidateRoles(e.getCandidateRoles());
+    r.setCandidateUsers(e.getCandidateUsers());
+    r.setCountersignDepartments(e.getCountersignDepartments());
+    r.setCountersignRoles(e.getCountersignRoles());
+    r.setCountersignUsers(e.getCountersignUsers());
     r.setMultiInstanceType(e.getMultiInstanceType());
     r.setMultiInstanceAssignees(e.getMultiInstanceAssignees());
     r.setMultiInstanceCompletion(e.getMultiInstanceCompletion());
