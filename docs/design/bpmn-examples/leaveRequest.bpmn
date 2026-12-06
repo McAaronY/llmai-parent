@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             targetNamespace="http://flowable.org/bpmn">
+  <process id="leaveRequest" name="请假申请" isExecutable="true">
+    <startEvent id="start" name="开始"/>
+    <sequenceFlow id="f0" sourceRef="start" targetRef="apply"/>
+
+    <userTask id="apply" name="提交申请" flowable:assignee="${applicantId}"/>
+    <sequenceFlow id="f1" sourceRef="apply" targetRef="approve"/>
+
+    <userTask id="approve" name="部门审批"/>
+    <sequenceFlow id="f2" sourceRef="approve" targetRef="gw"/>
+
+    <exclusiveGateway id="gw" name="审批结果"/>
+    <sequenceFlow id="f3" sourceRef="gw" targetRef="end" name="通过">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${myResult == true}]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f4" sourceRef="gw" targetRef="end" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${myResult == false}]]></conditionExpression>
+    </sequenceFlow>
+
+    <endEvent id="end" name="结束"/>
+  </process>
+
+  <bpmndi:BPMNDiagram id="diagram_leaveRequest">
+    <bpmndi:BPMNPlane id="plane_leaveRequest" bpmnElement="leaveRequest">
+      <bpmndi:BPMNShape id="Shape_start" bpmnElement="start">
+        <dc:Bounds x="80" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_apply" bpmnElement="apply">
+        <dc:Bounds x="170" y="160" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_approve" bpmnElement="approve">
+        <dc:Bounds x="330" y="160" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_gw" bpmnElement="gw">
+        <dc:Bounds x="490" y="180" width="40" height="40"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_end" bpmnElement="end">
+        <dc:Bounds x="590" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Edge_f0" bpmnElement="f0">
+        <di:waypoint x="116" y="200"/>
+        <di:waypoint x="170" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f1" bpmnElement="f1">
+        <di:waypoint x="270" y="200"/>
+        <di:waypoint x="330" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f2" bpmnElement="f2">
+        <di:waypoint x="430" y="200"/>
+        <di:waypoint x="490" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f3" bpmnElement="f3">
+        <di:waypoint x="530" y="200"/>
+        <di:waypoint x="590" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f4" bpmnElement="f4">
+        <di:waypoint x="510" y="220"/>
+        <di:waypoint x="510" y="260"/>
+        <di:waypoint x="608" y="260"/>
+        <di:waypoint x="608" y="218"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

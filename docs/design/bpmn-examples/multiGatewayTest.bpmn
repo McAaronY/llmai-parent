@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             targetNamespace="http://flowable.org/bpmn">
+  <process id="multiGatewayTest" name="多节点网关测试" isExecutable="true">
+    <startEvent id="start" name="开始"/>
+    <sequenceFlow id="f0" sourceRef="start" targetRef="apply"/>
+
+    <userTask id="apply" name="提交申请" flowable:assignee="${applicantId}"/>
+    <sequenceFlow id="f1" sourceRef="apply" targetRef="mgrApprove"/>
+
+    <userTask id="mgrApprove" name="主管审批"/>
+    <sequenceFlow id="f2" sourceRef="mgrApprove" targetRef="gw1"/>
+
+    <exclusiveGateway id="gw1" name="主管审批结果"/>
+    <sequenceFlow id="f3" sourceRef="gw1" targetRef="hrApprove" name="通过">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${res1 == true}]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f4" sourceRef="gw1" targetRef="endRejected" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${res1 == false}]]></conditionExpression>
+    </sequenceFlow>
+
+    <userTask id="hrApprove" name="人事审批"/>
+    <sequenceFlow id="f5" sourceRef="hrApprove" targetRef="gw2"/>
+
+    <exclusiveGateway id="gw2" name="人事审批结果"/>
+    <sequenceFlow id="f6" sourceRef="gw2" targetRef="endApproved" name="通过">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${res2 == true}]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f7" sourceRef="gw2" targetRef="endRejected" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${res2 == false}]]></conditionExpression>
+    </sequenceFlow>
+
+    <endEvent id="endApproved" name="审批通过结束"/>
+    <endEvent id="endRejected" name="审批驳回结束"/>
+  </process>
+
+  <bpmndi:BPMNDiagram id="diagram_multiGatewayTest">
+    <bpmndi:BPMNPlane id="plane_multiGatewayTest" bpmnElement="multiGatewayTest">
+      <bpmndi:BPMNShape id="Shape_start" bpmnElement="start">
+        <dc:Bounds x="70" y="192" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_apply" bpmnElement="apply">
+        <dc:Bounds x="160" y="170" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_mgrApprove" bpmnElement="mgrApprove">
+        <dc:Bounds x="320" y="170" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_gw1" bpmnElement="gw1">
+        <dc:Bounds x="480" y="190" width="40" height="40"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_hrApprove" bpmnElement="hrApprove">
+        <dc:Bounds x="580" y="170" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_gw2" bpmnElement="gw2">
+        <dc:Bounds x="740" y="190" width="40" height="40"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_endApproved" bpmnElement="endApproved">
+        <dc:Bounds x="850" y="120" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_endRejected" bpmnElement="endRejected">
+        <dc:Bounds x="850" y="290" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Edge_f0" bpmnElement="f0">
+        <di:waypoint x="106" y="210"/>
+        <di:waypoint x="160" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f1" bpmnElement="f1">
+        <di:waypoint x="260" y="210"/>
+        <di:waypoint x="320" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f2" bpmnElement="f2">
+        <di:waypoint x="420" y="210"/>
+        <di:waypoint x="480" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f3" bpmnElement="f3">
+        <di:waypoint x="520" y="210"/>
+        <di:waypoint x="580" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f4" bpmnElement="f4">
+        <di:waypoint x="500" y="230"/>
+        <di:waypoint x="500" y="308"/>
+        <di:waypoint x="850" y="308"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f5" bpmnElement="f5">
+        <di:waypoint x="680" y="210"/>
+        <di:waypoint x="740" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f6" bpmnElement="f6">
+        <di:waypoint x="780" y="210"/>
+        <di:waypoint x="850" y="138"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_f7" bpmnElement="f7">
+        <di:waypoint x="760" y="230"/>
+        <di:waypoint x="760" y="308"/>
+        <di:waypoint x="850" y="308"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

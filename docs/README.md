@@ -15,6 +15,7 @@
 | [`../AGENTS.md`](../AGENTS.md) | 开发规范 | **强制阅读**，不属于 docs，但优先级高于本目录任何文档 |
 | [`migration/`](./migration/) | 迁移来源的需求规格 | 描述"要做成什么"，而非"已经做成什么" |
 | [`design/`](./design/) | 设计与方案 | 解释"为什么这样设计"，含备选方案与否决理由 |
+| [`design/bpmn-examples/`](./design/bpmn-examples/) | 可直接部署的 BPMN 样例 | 要一张**能显示连线、能跑通**的流程文件时来这拿 |
 | [`modules/`](./modules/) | 按 Maven 模块划分的实现说明 | 一个模块一份，讲清该类/该包的职责边界 |
 | [`frontend/`](./frontend/) | 给前端的契约与需求 | 读者是前端工程师；后端看它是为了不改坏契约 |
 | [`mcp/`](./mcp/) | MCP 接入专题 | 与外部工具服务（fuyao 等）对接相关 |
@@ -41,9 +42,10 @@
 6. **是不是给前端的接口契约/开发需求？** → `frontend/`
 7. **是不是讲表结构、索引、Redis key、TTL？** → `database/`
 8. **是不是讲打包、部署、回滚、环境变量？** → `deploy/`
-9. **是不是讲某个 Maven 模块内部怎么实现？** → `modules/`
-10. **是不是跨模块的架构设计/技术选型推演？** → `design/`
-11. 以上都不是 → 说明分类体系缺了一类，**先在本文件补规则**，再建目录
+9. **是不是可直接导入的流程文件（.bpmn 样例/模板）？** → `design/bpmn-examples/`
+10. **是不是讲某个 Maven 模块内部怎么实现？** → `modules/`
+11. **是不是跨模块的架构设计/技术选型推演？** → `design/`
+12. 以上都不是 → 说明分类体系缺了一类，**先在本文件补规则**，再建目录
 
 **不要**因为"这个文件不知道放哪"就丢进根目录。根目录是入口，不是停车场。
 
@@ -73,6 +75,8 @@
 | `agent-design-from-learn-claude-code.md` | 基于 learn-claude-code 的 Agent 开发流程整理，本项目 Agent 设计的蓝图（36.6 KB，权重最高） |
 | `AGENT_RUNTIME_DESIGN.md` | Agent 运行模型：`ToolOutcome`（错误/不可重试）+ 批内终止收尾，参考 pi agent-core |
 | `LLM_Memory.md` | 记忆系统：滑动窗口 + 语义记忆、累计需求、存储抽象、查询接口 |
+| `PROCESS_BUSINESS_BINDING.md` | 流程与业务绑定：流程 key ↔ 业务类型、单据ID变量、动态办理人、节点级变量名 |
+| `bpmn-examples/` | 可直接部署的 BPMN 样例（含完整 BPMNEdge 连线坐标），见其 `README.md` |
 
 ### `modules/` — 模块实现（6 份）
 
