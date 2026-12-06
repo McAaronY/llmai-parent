@@ -18,6 +18,7 @@
 | `ProcessEventListener` | 任务创建按范围指派；范围无人→管理员兜底+事务提交后自动通过 |
 | 优先级 | 范围规格 > assigneeVariable > BPMN 静态 > 管理员兜底 |
 | 优先级去重 | 角色 > 部门 > 人（并集，同一人取最高档） |
+| 兜底开关 | `llmai.flowable.fallback-auto-approve`，默认 false 只转管理员等人工；测试环境 compose 参数打开 |
 
 **本轮修复的缺陷（3 个）**：
 
@@ -74,6 +75,11 @@
 - 部署 `leaveRequest`（网关用 `${myResult == true}` 自定义变量名）→ 配节点（`approverId`/`myResult`/`myApprover`）→ 建绑定 `oa_leave`；
 - 建单 → 发起 → apply 任务 assignee=2 → 完成 → **审批任务自动指派 assignee=3（部门负责人，动态变量生效）**；
 - 审批通过 → 请假单回写 `approved` → 进度接口返回完整轨迹（含审批意见「同意，做好交接」、办理人姓名 test）。
+
+**安全加固（2026-12-06 18:30）**：兜底自动通过改为配置开关控制，默认关闭。
+- 默认 false：范围无人 → 转交管理员 + ERROR 日志 + **挂起等人工审批**（容器实测 finished=False）；
+- 测试 true：管理员自动通过（容器实测 finished=True，走 endApproved）；
+- 理由：自动通过会让配置错误的节点静默放行，审批记录显示已完成但无人审核，审计难发现。
 
 **待办**：用户验收确认后关闭任务。
 

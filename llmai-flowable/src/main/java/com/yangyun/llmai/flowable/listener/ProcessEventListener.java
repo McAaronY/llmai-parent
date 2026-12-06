@@ -70,6 +70,9 @@ public class ProcessEventListener implements FlowableEventListener {
   /** 兜底自动通过的任务描述标记，便于前端与排查识别。 */
   private static final String DESCRIPTION_AUTO_APPROVED = "范围内无办理人，已由系统管理员自动通过";
 
+  /** 仅转交管理员、等待人工处理的任务描述标记。 */
+  private static final String DESCRIPTION_WAITING_ADMIN = "范围内无办理人，已转交系统管理员人工审批";
+
   /** 节点配置缓存 TTL。 */
   private static final long CONFIG_CACHE_TTL_MILLIS = 60_000L;
 
@@ -78,6 +81,13 @@ public class ProcessEventListener implements FlowableEventListener {
 
   /** 节点办理人范围解析（可选：未启用流程配置时为 null）。 */
   private final ObjectProvider<NodeAssigneeService> nodeAssigneeServiceProvider;
+
+  /**
+   * 范围内无人可办时是否自动审核通过。
+   *
+   * <p>默认 false：只把任务派给系统管理员等待人工处理，不会静默放行。 打开后配置错误的节点会直接过审，仅适合测试环境试跑新流程。
+   */
+  private final boolean fallbackAutoApprove;
 
   /** 引擎构建完成后由 FlowableConfig 回填（避免与 processEngine 构建循环依赖）。 */
   private volatile RepositoryService repositoryService;
@@ -94,10 +104,12 @@ public class ProcessEventListener implements FlowableEventListener {
   public ProcessEventListener(
       JdbcTemplate jdbcTemplate,
       ObjectMapper objectMapper,
-      ObjectProvider<NodeAssigneeService> nodeAssigneeServiceProvider) {
+      ObjectProvider<NodeAssigneeService> nodeAssigneeServiceProvider,
+      boolean fallbackAutoApprove) {
     this.jdbcTemplate = jdbcTemplate;
     this.objectMapper = objectMapper;
     this.nodeAssigneeServiceProvider = nodeAssigneeServiceProvider;
+    this.fallbackAutoApprove = fallbackAutoApprove;
   }
 
   /** 引擎构建完成后回填 RepositoryService 与 ProcessEngine。 */
@@ -230,6 +242,16 @@ public class ProcessEventListener implements FlowableEventListener {
       return;
     }
     task.setAssignee(adminId);
+    if (!fallbackAutoApprove) {
+      // 默认策略：只派给管理员，等人工审批。配置错误不能静默放行审批
+      task.setDescription(DESCRIPTION_WAITING_ADMIN);
+      log.error(
+          "节点范围内无人可办，已转交管理员人工处理（未开启自动通过）: taskId={} activityId={} admin={}",
+          task.getId(),
+          task.getTaskDefinitionKey(),
+          adminId);
+      return;
+    }
     task.setDescription(DESCRIPTION_AUTO_APPROVED);
     // 变量名跟随节点配置：BPMN 网关条件读的是该节点约定的名字，写错名会导致网关取不到值
     String resultVariable =

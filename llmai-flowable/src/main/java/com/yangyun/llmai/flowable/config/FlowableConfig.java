@@ -13,6 +13,7 @@ import org.flowable.engine.ProcessEngineConfiguration;
 import org.flowable.spring.SpringProcessEngineConfiguration;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -58,12 +59,21 @@ public class FlowableConfig {
   private ObjectProvider<org.flowable.common.engine.api.delegate.event.FlowableEventListener>
       extraEventListeners;
 
+  /**
+   * 范围内无人可办时是否自动审核通过。
+   *
+   * <p>默认 false 只能人工处理；打开后配置错误的节点会直接过审，属于测试便利开关， 生产环境务必保持关闭，否则审批流会静默放行。
+   */
+  @Value("${llmai.flowable.fallback-auto-approve:false}")
+  private boolean fallbackAutoApprove;
+
   @Bean
   @Lazy
   public ProcessEventListener processEventListener(
       org.springframework.beans.factory.ObjectProvider<NodeAssigneeService>
           nodeAssigneeServiceProvider) {
-    return new ProcessEventListener(jdbcTemplate, objectMapper, nodeAssigneeServiceProvider);
+    return new ProcessEventListener(
+        jdbcTemplate, objectMapper, nodeAssigneeServiceProvider, fallbackAutoApprove);
   }
 
   @Bean

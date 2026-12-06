@@ -287,3 +287,18 @@ GET /api/flowable/process-instances/{instanceId}/progress
 | Q6 绑定唯一性约束 | **一条流程 key 只绑一个业务** | 2026-12-06 |
 | TS1 轨迹是否带审批意见 | **带** | 2026-12-06 |
 | TS2 是否返回办理人姓名 | **T-a：返回 ID + 姓名，flowable 定义解析器接口由 app 层实现** | 2026-12-06 |
+
+---
+
+## 附：办理人范围的兜底开关
+
+节点配了审批人范围但运行时解析不出任何人时，任务会转交系统管理员，具体行为由配置控制：
+
+| 配置 | 行为 | 适用 |
+|------|------|------|
+| `llmai.flowable.fallback-auto-approve=false`（默认） | 转交管理员，等待人工审批，打 ERROR 日志 | 生产 |
+| `llmai.flowable.fallback-auto-approve=true` | 管理员身份自动审核通过 | 仅测试 |
+
+选择默认关闭的理由：自动通过会让配置错误的审批节点静默放行，
+审批记录显示已完成但实际无人审核，事后审计难以发现。测试环境可通过
+`deploy/docker-compose.test.yml` 的命令行参数单独打开。

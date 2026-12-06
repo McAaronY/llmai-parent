@@ -358,3 +358,8 @@ springdoc:
 llmai:
   flowable:
     enabled: false
+    # 审批节点配置的范围解析不出任何人时（如部门被清空、角色无人）的处理策略：
+    #   false（默认，生产必须保持）：任务转交系统管理员，等待人工审批，并打 ERROR 日志
+    #   true（仅测试环境）：直接以管理员身份自动审核通过 —— 会让配置错误的节点静默过审，
+    #                       切勿在生产打开，否则审批流形同虚设
+    fallback-auto-approve: false
