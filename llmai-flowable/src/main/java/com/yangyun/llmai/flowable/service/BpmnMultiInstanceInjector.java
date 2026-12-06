@@ -59,6 +59,10 @@ public class BpmnMultiInstanceInjector {
 
   private final FlowableNodeConfigMapper nodeConfigMapper;
 
+  /** 办理人范围解析（可选：未启用时为空）。 */
+  private final org.springframework.beans.factory.ObjectProvider<NodeAssigneeService>
+      nodeAssigneeServiceProvider;
+
   /**
    * 注入会签配置并返回新的 BPMN XML。
    *
@@ -109,20 +113,40 @@ public class BpmnMultiInstanceInjector {
   public void initMultiInstanceVariables(
       String processKey, java.util.Map<String, Object> variables) {
     for (FlowableNodeConfigEntity config : multiInstanceConfigs(processKey)) {
-      String assignees = config.getMultiInstanceAssignees();
-      if (assignees == null || assignees.isBlank()) {
-        assignees = config.getUsers();
-      }
-      if (assignees == null || assignees.isBlank()) {
+      List<String> assigneeIds = resolveAssigneeIds(processKey, config);
+      if (assigneeIds.isEmpty()) {
         throw new BusinessException(400, "会签节点未配置会签人: " + config.getActivityId());
       }
-      variables.put(
-          VAR_MI_ASSIGNEES_PREFIX + config.getActivityId(),
-          java.util.Arrays.stream(assignees.split(","))
-              .map(String::trim)
-              .filter(s -> !s.isEmpty())
-              .toList());
+      variables.put(VAR_MI_ASSIGNEES_PREFIX + config.getActivityId(), assigneeIds);
     }
+  }
+
+  /**
+   * 解析会签人 ID 列表。
+   *
+   * <p>优先级：countersign* 范围（为空回退 candidate* 范围）→ multiInstanceAssignees → users。
+   * 前两者是「部门/角色」范围，需要展开成具体人；后两者是历史的手填 ID 列表，保留兼容。
+   */
+  private List<String> resolveAssigneeIds(String processKey, FlowableNodeConfigEntity config) {
+    NodeAssigneeService service = nodeAssigneeServiceProvider.getIfAvailable();
+    if (service != null) {
+      List<String> fromRange = service.countersignAssigneeIds(processKey, config.getActivityId());
+      if (!fromRange.isEmpty()) {
+        log.info("会签人按范围解析: activityId={} 人数={}", config.getActivityId(), fromRange.size());
+        return fromRange;
+      }
+    }
+    String assignees = config.getMultiInstanceAssignees();
+    if (assignees == null || assignees.isBlank()) {
+      assignees = config.getUsers();
+    }
+    if (assignees == null || assignees.isBlank()) {
+      return List.of();
+    }
+    return java.util.Arrays.stream(assignees.split(","))
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .toList();
   }
 
   /** 取该流程下所有会签节点配置（multiInstanceType 非 none）。 */

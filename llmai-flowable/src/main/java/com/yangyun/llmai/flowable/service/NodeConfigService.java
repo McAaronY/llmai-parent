@@ -72,6 +72,25 @@ public class NodeConfigService {
   }
 
   /**
+   * 是否配置了会签人范围。
+   *
+   * <p>会签人优先取 countersign* 范围；为空时回退到 candidate*（审批人范围）， 因为会签人本质也是流程参与者，配置端通常只配一套名单。
+   */
+  private boolean hasCountersignRange(FlowableDtos.NodeConfigRequest req) {
+    return notBlank(req.getCountersignDepartments())
+        || notBlank(req.getCountersignRoles())
+        || notBlank(req.getCountersignUsers())
+        || notBlank(req.getCandidateDepartments())
+        || notBlank(req.getCandidateRoles())
+        || notBlank(req.getCandidateUsers());
+  }
+
+  /** 非空白判断。 */
+  private boolean notBlank(String value) {
+    return trimToNull(value) != null;
+  }
+
+  /**
    * 办理人范围写入。
    *
    * <p>部门/用户按数字 ID 列表归一，角色按编码列表归一；三类都为空表示该节点不限定范围。
@@ -129,9 +148,9 @@ public class NodeConfigService {
       return;
     }
     String assignees = normalizeList(req.getMultiInstanceAssignees());
-    String users = normalizeList(req.getUsers());
-    if (assignees == null && users == null) {
-      throw new BusinessException(400, "会签节点必须配置会签人（multiInstanceAssignees 或 users）");
+    if (assignees == null && !hasCountersignRange(req)) {
+      throw new BusinessException(
+          400, "会签节点必须配置会签人（countersign* 范围、candidate* 范围或 multiInstanceAssignees）");
     }
     String completion = trimToNull(req.getMultiInstanceCompletion());
     String normalizedCompletion =

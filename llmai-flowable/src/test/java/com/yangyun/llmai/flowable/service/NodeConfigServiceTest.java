@@ -123,6 +123,42 @@ class NodeConfigServiceTest {
   }
 
   @Test
+  void countersignAcceptsRangeWithoutLegacyAssignees() {
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
+    FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
+    req.setMultiInstanceType("parallel");
+    req.setCandidateDepartments("5");
+
+    FlowableDtos.NodeConfigResponse resp = service.saveConfig(DEF_KEY, ACT_ID, req);
+
+    assertThat(resp.getMultiInstanceType()).isEqualTo("parallel");
+    assertThat(resp.getCandidateDepartments()).isEqualTo("5");
+  }
+
+  @Test
+  void countersignPrioritizesCountersignRange() {
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
+    FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
+    req.setMultiInstanceType("parallel");
+    req.setCountersignUsers("1,2");
+
+    FlowableDtos.NodeConfigResponse resp = service.saveConfig(DEF_KEY, ACT_ID, req);
+
+    assertThat(resp.getCountersignUsers()).isEqualTo("1,2");
+  }
+
+  @Test
+  void countersignRejectsWhenNoAssigneeAtAll() {
+    when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
+    FlowableDtos.NodeConfigRequest req = new FlowableDtos.NodeConfigRequest();
+    req.setMultiInstanceType("parallel");
+
+    assertThatThrownBy(() -> service.saveConfig(DEF_KEY, ACT_ID, req))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("会签节点必须配置会签人");
+  }
+
+  @Test
   void getConfigReturnsNullWhenAbsent() {
     when(nodeConfigMapper.selectByNodeKey(DEF_KEY, ACT_ID)).thenReturn(null);
     assertThat(service.getConfig(DEF_KEY, ACT_ID)).isNull();

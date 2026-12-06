@@ -76,6 +76,14 @@
 - 建单 → 发起 → apply 任务 assignee=2 → 完成 → **审批任务自动指派 assignee=3（部门负责人，动态变量生效）**；
 - 审批通过 → 请假单回写 `approved` → 进度接口返回完整轨迹（含审批意见「同意，做好交接」、办理人姓名 test）。
 
+**会签人范围修复（2026-12-06 19:20）**：实测发现会签人范围字段写了但没接上——
+`BpmnMultiInstanceInjector` 只认 `multiInstanceAssignees`/`users`，配 `countersign*`/`candidate*` 会 400 或静默不生效。
+- 保存校验放开：会签节点允许只配 `countersign*` 或 `candidate*` 范围；
+- 注入逻辑改走 `NodeAssigneeService.countersignAssigneeIds`（countersign* → candidate* → 旧字段）；
+- 容器实测：技术部（2 人）范围 → 并行会签生成 2 个任务（assignee=2、3）；
+- 补 3 个单测覆盖会签范围校验；`llmai-flowable` 105 全通过。
+- 注意：会签配置需在**部署前**保存，多实例结构在部署时写入 BPMN XML。
+
 **安全加固（2026-12-06 18:30）**：兜底自动通过改为配置开关控制，默认关闭。
 - 默认 false：范围无人 → 转交管理员 + ERROR 日志 + **挂起等人工审批**（容器实测 finished=False）；
 - 测试 true：管理员自动通过（容器实测 finished=True，走 endApproved）；

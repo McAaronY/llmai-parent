@@ -56,7 +56,12 @@ class BpmnMultiInstanceInjectorTest {
 
   @BeforeEach
   void setUp() {
-    injector = new BpmnMultiInstanceInjector(nodeConfigMapper);
+    // 未注入范围解析器：走 multiInstanceAssignees / users 的历史路径
+    injector =
+        new BpmnMultiInstanceInjector(
+            nodeConfigMapper,
+            new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+                .getBeanProvider(NodeAssigneeService.class));
   }
 
   @Test
