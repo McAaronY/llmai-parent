@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             targetNamespace="http://flowable.org/bpmn">
+  <process id="complexApproval" name="复杂多级审批测试" isExecutable="true">
+    <startEvent id="start" name="开始"/>
+    <sequenceFlow id="f0" sourceRef="start" targetRef="apply"/>
+    <userTask id="apply" name="发起申请"/>
+    <sequenceFlow id="f1" sourceRef="apply" targetRef="mgr"/>
+
+    <userTask id="mgr" name="主管会签">
+      <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${mgrAssignees}" flowable:elementVariable="mgrUser">
+        <completionCondition xsi:type="tFormalExpression">${nrOfCompletedInstances == nrOfInstances}</completionCondition>
+      </multiInstanceLoopCharacteristics>
+    </userTask>
+    <sequenceFlow id="f2" sourceRef="mgr" targetRef="gwMgr"/>
+
+    <exclusiveGateway id="gwMgr" name="主管结果网关"/>
+    <sequenceFlow id="f3" sourceRef="gwMgr" targetRef="fork" name="通过">
+      <conditionExpression xsi:type="tFormalExpression">${approved == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f4" sourceRef="gwMgr" targetRef="endMgrReject" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression">${approved == false}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="endMgrReject" name="主管驳回结束"/>
+
+    <parallelGateway id="fork" name="并行分叉"/>
+    <sequenceFlow id="f5" sourceRef="fork" targetRef="hr"/>
+    <sequenceFlow id="f6" sourceRef="fork" targetRef="fin"/>
+    <sequenceFlow id="f7" sourceRef="fork" targetRef="handover"/>
+
+    <userTask id="hr" name="人事审批"/>
+    <sequenceFlow id="f8" sourceRef="hr" targetRef="gwHr"/>
+    <exclusiveGateway id="gwHr" name="人事结果网关"/>
+    <sequenceFlow id="f9" sourceRef="gwHr" targetRef="join" name="通过">
+      <conditionExpression xsi:type="tFormalExpression">${hrApproved == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f10" sourceRef="gwHr" targetRef="endTermHr" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression">${hrApproved == false}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="endTermHr" name="人事驳回终止"><terminateEventDefinition/></endEvent>
+
+    <userTask id="fin" name="财务审批"/>
+    <sequenceFlow id="f11" sourceRef="fin" targetRef="gwFin"/>
+    <exclusiveGateway id="gwFin" name="财务结果网关"/>
+    <sequenceFlow id="f12" sourceRef="gwFin" targetRef="join" name="通过">
+      <conditionExpression xsi:type="tFormalExpression">${finApproved == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f13" sourceRef="gwFin" targetRef="endTermFin" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression">${finApproved == false}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="endTermFin" name="财务驳回终止"><terminateEventDefinition/></endEvent>
+
+    <userTask id="handover" name="交接会签">
+      <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${handoverAssignees}" flowable:elementVariable="handoverUser">
+        <completionCondition xsi:type="tFormalExpression">${nrOfCompletedInstances == nrOfInstances}</completionCondition>
+      </multiInstanceLoopCharacteristics>
+    </userTask>
+    <sequenceFlow id="f14" sourceRef="handover" targetRef="wait"/>
+    <receiveTask id="wait" name="等待交接信号"/>
+    <sequenceFlow id="f15" sourceRef="wait" targetRef="adhoc"/>
+    <adHocSubProcess id="adhoc" name="交接子流程" ordering="Parallel">
+      <userTask id="adhocA" name="交接单确认"/>
+      <userTask id="adhocB" name="资产归还确认"/>
+      <completionCondition xsi:type="tFormalExpression">${false}</completionCondition>
+    </adHocSubProcess>
+    <sequenceFlow id="f16" sourceRef="adhoc" targetRef="gwHandover"/>
+    <exclusiveGateway id="gwHandover" name="交接结果网关"/>
+    <sequenceFlow id="f17" sourceRef="gwHandover" targetRef="join" name="通过">
+      <conditionExpression xsi:type="tFormalExpression">${handoverApproved == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f18" sourceRef="gwHandover" targetRef="endTermHandover" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression">${handoverApproved == false}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="endTermHandover" name="交接驳回终止"><terminateEventDefinition/></endEvent>
+
+    <parallelGateway id="join" name="并行汇聚"/>
+    <sequenceFlow id="f19" sourceRef="join" targetRef="gwFinal"/>
+    <exclusiveGateway id="gwFinal" name="汇总网关"/>
+    <sequenceFlow id="f20" sourceRef="gwFinal" targetRef="endApproved" name="通过">
+      <conditionExpression xsi:type="tFormalExpression">${allPassed == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f21" sourceRef="gwFinal" targetRef="endFinalReject" name="驳回">
+      <conditionExpression xsi:type="tFormalExpression">${allPassed == false}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="endApproved" name="通过结束"/>
+    <endEvent id="endFinalReject" name="汇总驳回结束"/>
+  </process>
+  <bpmndi:BPMNDiagram id="D"><bpmndi:BPMNPlane id="P" bpmnElement="complexApproval">
+    <bpmndi:BPMNShape id="S_start" bpmnElement="start"><dc:Bounds x="40" y="300" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_apply" bpmnElement="apply"><dc:Bounds x="120" y="280" width="100" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_mgr" bpmnElement="mgr"><dc:Bounds x="270" y="280" width="100" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_gwMgr" bpmnElement="gwMgr"><dc:Bounds x="420" y="290" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_fork" bpmnElement="fork"><dc:Bounds x="510" y="290" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_hr" bpmnElement="hr"><dc:Bounds x="610" y="80" width="100" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_gwHr" bpmnElement="gwHr"><dc:Bounds x="760" y="90" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_fin" bpmnElement="fin"><dc:Bounds x="610" y="280" width="100" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_gwFin" bpmnElement="gwFin"><dc:Bounds x="760" y="290" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_handover" bpmnElement="handover"><dc:Bounds x="610" y="460" width="100" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_wait" bpmnElement="wait"><dc:Bounds x="760" y="468" width="100" height="44"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_adhoc" bpmnElement="adhoc" isExpanded="true"><dc:Bounds x="910" y="430" width="220" height="150"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_adhocA" bpmnElement="adhocA"><dc:Bounds x="930" y="470" width="90" height="70"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_adhocB" bpmnElement="adhocB"><dc:Bounds x="1020" y="470" width="90" height="70"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_gwHandover" bpmnElement="gwHandover"><dc:Bounds x="1180" y="470" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_join" bpmnElement="join"><dc:Bounds x="1280" y="290" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_gwFinal" bpmnElement="gwFinal"><dc:Bounds x="1380" y="290" width="40" height="40"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endApproved" bpmnElement="endApproved"><dc:Bounds x="1480" y="292" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endFinalReject" bpmnElement="endFinalReject"><dc:Bounds x="1380" y="470" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endMgrReject" bpmnElement="endMgrReject"><dc:Bounds x="420" y="470" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endTermHr" bpmnElement="endTermHr"><dc:Bounds x="800" y="80" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endTermFin" bpmnElement="endTermFin"><dc:Bounds x="800" y="280" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="S_endTermHandover" bpmnElement="endTermHandover"><dc:Bounds x="1180" y="600" width="36" height="36"/></bpmndi:BPMNShape>
+
+    <bpmndi:BPMNEdge id="E_f0" bpmnElement="f0"><di:waypoint x="76" y="318"/><di:waypoint x="120" y="318"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f1" bpmnElement="f1"><di:waypoint x="220" y="318"/><di:waypoint x="270" y="318"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f2" bpmnElement="f2"><di:waypoint x="370" y="318"/><di:waypoint x="420" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f3" bpmnElement="f3"><di:waypoint x="460" y="310"/><di:waypoint x="510" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f4" bpmnElement="f4"><di:waypoint x="440" y="330"/><di:waypoint x="438" y="470"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f5" bpmnElement="f5"><di:waypoint x="550" y="290"/><di:waypoint x="550" y="120"/><di:waypoint x="610" y="120"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f6" bpmnElement="f6"><di:waypoint x="550" y="310"/><di:waypoint x="610" y="318"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f7" bpmnElement="f7"><di:waypoint x="550" y="330"/><di:waypoint x="550" y="500"/><di:waypoint x="610" y="500"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f8" bpmnElement="f8"><di:waypoint x="710" y="120"/><di:waypoint x="760" y="110"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f9" bpmnElement="f9"><di:waypoint x="800" y="110"/><di:waypoint x="1280" y="300"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f10" bpmnElement="f10"><di:waypoint x="780" y="130"/><di:waypoint x="800" y="98"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f11" bpmnElement="f11"><di:waypoint x="710" y="318"/><di:waypoint x="760" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f12" bpmnElement="f12"><di:waypoint x="800" y="310"/><di:waypoint x="1280" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f13" bpmnElement="f13"><di:waypoint x="780" y="330"/><di:waypoint x="800" y="298"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f14" bpmnElement="f14"><di:waypoint x="710" y="500"/><di:waypoint x="760" y="490"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f15" bpmnElement="f15"><di:waypoint x="860" y="490"/><di:waypoint x="910" y="490"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f16" bpmnElement="f16"><di:waypoint x="1130" y="490"/><di:waypoint x="1180" y="490"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f17" bpmnElement="f17"><di:waypoint x="1220" y="490"/><di:waypoint x="1280" y="320"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f18" bpmnElement="f18"><di:waypoint x="1200" y="510"/><di:waypoint x="1198" y="600"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f19" bpmnElement="f19"><di:waypoint x="1320" y="310"/><di:waypoint x="1380" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f20" bpmnElement="f20"><di:waypoint x="1420" y="310"/><di:waypoint x="1480" y="310"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="E_f21" bpmnElement="f21"><di:waypoint x="1400" y="330"/><di:waypoint x="1398" y="470"/></bpmndi:BPMNEdge>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</definitions>

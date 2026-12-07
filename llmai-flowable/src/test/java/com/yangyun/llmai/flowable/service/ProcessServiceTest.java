@@ -104,7 +104,8 @@ class ProcessServiceTest {
             nodeEventMapper,
             multiInstanceInjector,
             new BpmnNameWriter(),
-            new BpmnProcessValidator());
+            new BpmnProcessValidator(),
+            org.mockito.Mockito.mock(ObjectProvider.class));
     when(processEngine.getRepositoryService()).thenReturn(repositoryService);
     when(processEngine.getRuntimeService()).thenReturn(runtimeService);
     when(processEngine.getTaskService()).thenReturn(taskService);

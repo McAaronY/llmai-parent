@@ -167,6 +167,10 @@ public class FlowableDtos {
     private String name;
     private String description;
     private String assignee;
+
+    /** 负责人姓名（由用户名解析器得到，未配置解析器时为 null）。 */
+    private String assigneeName;
+
     private Date createTime;
     private String processInstanceId;
     private String processDefinitionId;

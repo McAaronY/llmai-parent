@@ -34,6 +34,7 @@ import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.identitylink.api.IdentityLink;
 import org.flowable.identitylink.api.IdentityLinkType;
 import org.flowable.task.api.Task;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -107,6 +108,9 @@ public class ProcessService {
 
   /** 部署前 BPMN 校验器（结构 + 并行汇聚语义）。 */
   private final BpmnProcessValidator bpmnProcessValidator;
+
+  /** 办理人姓名解析器（app 层实现；未实现时只返回用户 ID）。 */
+  private final ObjectProvider<ProcessUserNameResolver> userNameResolverProvider;
 
   // ============================================================
   //  部署
@@ -550,6 +554,12 @@ public class ProcessService {
     return reason != null && reason.contains("terminate") ? "已终止" : "已完成";
   }
 
+  private String resolveUserName(String userId) {
+    if (userId == null || userId.isBlank()) return null;
+    ProcessUserNameResolver resolver = userNameResolverProvider.getIfAvailable();
+    return resolver == null ? null : resolver.resolveName(userId);
+  }
+
   /** 字符串参数是否有效（非 null 且非空白）。 */
   private static boolean isPresent(String value) {
     return value != null && !value.isBlank();
@@ -562,6 +572,7 @@ public class ProcessService {
     r.setName(task.getName());
     r.setDescription(task.getDescription());
     r.setAssignee(task.getAssignee());
+    r.setAssigneeName(resolveUserName(task.getAssignee()));
     r.setCreateTime(task.getCreateTime());
     r.setProcessInstanceId(task.getProcessInstanceId());
     r.setProcessDefinitionId(task.getProcessDefinitionId());
