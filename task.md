@@ -563,3 +563,18 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 
 **环境备注**：测试镜像 llmai-app:test 因 Dockerfile.test 的 `FROM llmai-app:test` 自引用累积到 10.3GB，docker build 卡住；
 本次通过 docker cp 替换容器内 jar + docker restart 完成验证。后续需修复该 Dockerfile 用干净基础镜像。
+
+## 2026-12-07：清空流程数据 + 接收任务/网关/子流程重新测试
+
+**需求**：用户要求清空所有流程相关数据，针对接收任务(receiveTask)、网关、子流程重新端到端测试。
+
+**进度**：已完成
+- [x] 清空 llmai_flowable_test 中 33 张 ACT_*/flowable_* 表（保留 ACT_GE_PROPERTY 引擎元数据）
+- [x] 构造流程 `gatewayAdhocTest`：开始→发起申请→排他网关(通过/驳回)→receiveTask→特设子流程(A/B)→通过结束；驳回→驳回结束
+- [x] 通过分支实例 87505 全流程 200：网关通过、receiveTask 触发(waitSignal)、子流程约束拦截(未完成时 complete 返回400)、执行活动A/B、完成子流程、finished=true 末节点「通过结束」
+- [x] 驳回分支实例 87537：网关驳回走到「驳回结束」finished=true；结束后触发 receiveTask 返回 404
+- [x] 前端界面验证：流程实例 tab 只显示清库后的 2 条实例；通过实例流程图整条通过路径绿色高亮、驳回路径不高亮；截图存前端 docs/screenshots/
+
+**发现/记录**：
+1. adHocSubProcess 的 completionCondition 必须是子元素且位于 userTask 之后（放属性/schema 报错 500）——建模约束，非平台 bug。
+2. 前端流程图高亮对「驳回实例只绿驳回路径、通过实例只绿通过路径」表现正确，网关分支区分清晰。
