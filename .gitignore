@@ -47,3 +47,9 @@ app/logs/
 .env.local
 # 本地测试版配置（.env 的派生拷贝，含真实密钥，禁止提交；见 deploy/docker-compose.test.yml）
 local.env
+
+###
+.playwright-cli/
+.tasks/
+.team/
+ai_image_files/
