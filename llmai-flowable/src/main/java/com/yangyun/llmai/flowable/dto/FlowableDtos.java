@@ -115,6 +115,32 @@ public class FlowableDtos {
 
     /** 实例模式：当前活动节点 ID 列表（前端高亮用）。 */
     private java.util.List<String> activeActivityIds;
+
+    /** 实例模式：已走过的历史节点 ID（去重，前端着色用；含已结束流程的完整路径）。 */
+    private java.util.List<String> completedActivityIds;
+  }
+
+  /** 流程实例列表项（含已结束实例，供「流程实例」页展示）。 */
+  @Data
+  public static class ProcessInstanceListItem {
+    private String id;
+    private String processDefinitionKey;
+    private String processDefinitionName;
+    private Integer processDefinitionVersion;
+    private String businessKey;
+    private String startUserId;
+    private Date startTime;
+    private Date endTime;
+
+    /** 状态：进行中 / 已完成 / 已终止。 */
+    private String status;
+  }
+
+  /** 流程实例分页列表。 */
+  @Data
+  public static class ProcessInstanceListResponse {
+    private long total;
+    private java.util.List<ProcessInstanceListItem> items;
   }
 
   /** 流程实例状态。 */

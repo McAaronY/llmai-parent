@@ -142,6 +142,18 @@ public class FlowableController {
     return Resp.ok(flowableService.startProcess(processKey));
   }
 
+  /** 流程实例分页列表（含已结束实例，供「流程实例」页展示）。 */
+  @GetMapping("/process-instances")
+  @Operation(summary = "流程实例列表（含已结束）")
+  public Result<FlowableDtos.ProcessInstanceListResponse> listProcessInstances(
+      @RequestParam(value = "processDefinitionKey", required = false) String processDefinitionKey,
+      @RequestParam(value = "businessKey", required = false) String businessKey,
+      @RequestParam(value = "page", defaultValue = "1") int page,
+      @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+    return Resp.ok(
+        processService.listProcessInstances(processDefinitionKey, businessKey, page, pageSize));
+  }
+
   /** 流程实例状态。 */
   @GetMapping("/process-instances/{instanceId}")
   @Operation(summary = "流程实例状态")

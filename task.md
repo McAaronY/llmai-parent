@@ -546,3 +546,20 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 卡死结构部署返回 400 + 明确错误；合法简单流程部署+审批走到结束节点；任务接口返回流程名称。
 
 **遗留**：本次构造的测试流程/实例/节点配置（resignComplex、resignationTest、simpleEnd、joinTest 等）仍在测试库，待清理。
+
+## 2026-12-07：流程实例列表 + 流程图历史高亮
+
+**需求**：任务管理只显示待办，已结束流程在界面完全看不到；用户要求能看到已走完的流程及其流程图路径。
+
+**进度**：已完成
+- [x] 后端新增 `GET /api/flowable/process-instances`（历史表分页，流程名称等字段，状态：进行中/已完成/已终止）
+- [x] 后端 `DiagramResponse` 增加 `completedActivityIds`（已走过的历史节点，供流程图着色）
+- [x] 前端新增「流程实例」tab（流程名称/业务Key/发起人/时间/状态 + 流程图/进度按钮）
+- [x] 前端流程图对走过的节点标绿色（当前节点仍橙色），已结束流程也能看到完整路径
+- [x] 浏览器实测：界面能看到已完成的「简单结束测试」，流程图整条路径绿色高亮，截图已存前端 docs/screenshots/
+
+**验证**：llmai-flowable 125 个单测全通过；容器实测接口返回 15 条实例（含多条已完成）；
+前端 pnpm build 通过；Playwright 实测截图确认。
+
+**环境备注**：测试镜像 llmai-app:test 因 Dockerfile.test 的 `FROM llmai-app:test` 自引用累积到 10.3GB，docker build 卡住；
+本次通过 docker cp 替换容器内 jar + docker restart 完成验证。后续需修复该 Dockerfile 用干净基础镜像。

@@ -304,6 +304,7 @@ public class ProcessService {
     FlowableDtos.DiagramResponse r = new FlowableDtos.DiagramResponse();
     r.setXml(readModelXml(definition));
     r.setActiveActivityIds(activeActivityIds(instanceId));
+    r.setCompletedActivityIds(completedActivityIds(instanceId, r.getActiveActivityIds()));
     return r;
   }
 
@@ -410,6 +411,21 @@ public class ProcessService {
     return r;
   }
 
+  /** 已走过的历史节点 ID（去重，排除当前激活节点；含连线与网关，用于展示完整路径）， 供流程图着色展示流程路径；已结束流程同样能拿到完整路径。 */
+  private List<String> completedActivityIds(String instanceId, List<String> activeIds) {
+    return processEngine
+        .getHistoryService()
+        .createHistoricActivityInstanceQuery()
+        .processInstanceId(instanceId)
+        .finished()
+        .list()
+        .stream()
+        .map(org.flowable.engine.history.HistoricActivityInstance::getActivityId)
+        .filter(id -> !activeIds.contains(id))
+        .distinct()
+        .toList();
+  }
+
   private List<String> activeActivityIds(String instanceId) {
     return processEngine
         .getRuntimeService()
@@ -478,6 +494,60 @@ public class ProcessService {
       }
     }
     return tasks.stream().map(task -> toTaskResponse(task, definitionNames)).toList();
+  }
+
+  /**
+   * 流程实例分页列表（含已结束实例）。
+   *
+   * <p>白名单过滤：流程 key、业务 Key 精确匹配；按开始时间倒序。
+   */
+  public FlowableDtos.ProcessInstanceListResponse listProcessInstances(
+      String processDefinitionKey, String businessKey, int page, int pageSize) {
+    int safePage = Math.max(page, 1);
+    int safePageSize = Math.min(Math.max(pageSize, 1), 100);
+    var query = processEngine.getHistoryService().createHistoricProcessInstanceQuery();
+    if (isPresent(processDefinitionKey)) {
+      query = query.processDefinitionKey(processDefinitionKey.trim());
+    }
+    if (isPresent(businessKey)) {
+      query = query.processInstanceBusinessKey(businessKey.trim());
+    }
+    long total = query.count();
+    List<HistoricProcessInstance> instances =
+        query
+            .orderByProcessInstanceStartTime()
+            .desc()
+            .listPage((safePage - 1) * safePageSize, safePageSize);
+    List<FlowableDtos.ProcessInstanceListItem> items =
+        instances.stream().map(this::toInstanceListItem).toList();
+    FlowableDtos.ProcessInstanceListResponse response =
+        new FlowableDtos.ProcessInstanceListResponse();
+    response.setTotal(total);
+    response.setItems(items);
+    return response;
+  }
+
+  private FlowableDtos.ProcessInstanceListItem toInstanceListItem(
+      HistoricProcessInstance historic) {
+    FlowableDtos.ProcessInstanceListItem item = new FlowableDtos.ProcessInstanceListItem();
+    item.setId(historic.getId());
+    item.setProcessDefinitionKey(historic.getProcessDefinitionKey());
+    item.setProcessDefinitionName(historic.getProcessDefinitionName());
+    item.setProcessDefinitionVersion(historic.getProcessDefinitionVersion());
+    item.setBusinessKey(historic.getBusinessKey());
+    item.setStartUserId(historic.getStartUserId());
+    item.setStartTime(historic.getStartTime());
+    item.setEndTime(historic.getEndTime());
+    item.setStatus(resolveStatus(historic));
+    return item;
+  }
+
+  private static String resolveStatus(HistoricProcessInstance historic) {
+    if (historic.getEndTime() == null) {
+      return "进行中";
+    }
+    String reason = historic.getDeleteReason();
+    return reason != null && reason.contains("terminate") ? "已终止" : "已完成";
   }
 
   /** 字符串参数是否有效（非 null 且非空白）。 */

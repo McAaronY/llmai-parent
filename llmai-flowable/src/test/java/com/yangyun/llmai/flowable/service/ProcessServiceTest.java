@@ -1151,4 +1151,51 @@ class ProcessServiceTest {
     token.setAuthenticated(true);
     SecurityContextHolder.getContext().setAuthentication(token);
   }
+
+  @Test
+  void listProcessInstancesMapsFieldsAndClampsPageSize() {
+    org.flowable.engine.history.HistoricProcessInstanceQuery query =
+        mock(org.flowable.engine.history.HistoricProcessInstanceQuery.class);
+    when(historyService.createHistoricProcessInstanceQuery()).thenReturn(query);
+    when(query.count()).thenReturn(1L);
+    when(query.orderByProcessInstanceStartTime()).thenReturn(query);
+    when(query.desc()).thenReturn(query);
+    when(query.processDefinitionKey(anyString())).thenReturn(query);
+    org.flowable.engine.history.HistoricProcessInstance historic =
+        mock(org.flowable.engine.history.HistoricProcessInstance.class);
+    when(historic.getId()).thenReturn("i-1");
+    when(historic.getProcessDefinitionName()).thenReturn("离职审批");
+    when(historic.getProcessDefinitionKey()).thenReturn("resign");
+    when(historic.getProcessDefinitionVersion()).thenReturn(2);
+    when(historic.getBusinessKey()).thenReturn("RES-1");
+    when(historic.getEndTime()).thenReturn(new java.util.Date());
+    when(query.listPage(0, 100)).thenReturn(List.of(historic));
+
+    var response = service.listProcessInstances("resign", null, 0, 1000);
+
+    assertThat(response.getTotal()).isEqualTo(1);
+    assertThat(response.getItems()).hasSize(1);
+    var item = response.getItems().get(0);
+    assertThat(item.getProcessDefinitionName()).isEqualTo("离职审批");
+    assertThat(item.getStatus()).isEqualTo("已完成");
+    verify(query).processDefinitionKey("resign");
+    verify(query).listPage(0, 100);
+  }
+
+  @Test
+  void listProcessInstancesMarksRunningInstance() {
+    org.flowable.engine.history.HistoricProcessInstanceQuery query =
+        mock(org.flowable.engine.history.HistoricProcessInstanceQuery.class);
+    when(historyService.createHistoricProcessInstanceQuery()).thenReturn(query);
+    when(query.count()).thenReturn(1L);
+    when(query.orderByProcessInstanceStartTime()).thenReturn(query);
+    when(query.desc()).thenReturn(query);
+    org.flowable.engine.history.HistoricProcessInstance historic =
+        mock(org.flowable.engine.history.HistoricProcessInstance.class);
+    when(query.listPage(0, 20)).thenReturn(List.of(historic));
+
+    var response = service.listProcessInstances(null, null, 1, 20);
+
+    assertThat(response.getItems().get(0).getStatus()).isEqualTo("进行中");
+  }
 }
