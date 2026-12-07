@@ -103,7 +103,8 @@ class ProcessServiceTest {
             nodeConfigMapper,
             nodeEventMapper,
             multiInstanceInjector,
-            new BpmnNameWriter());
+            new BpmnNameWriter(),
+            new BpmnProcessValidator());
     when(processEngine.getRepositoryService()).thenReturn(repositoryService);
     when(processEngine.getRuntimeService()).thenReturn(runtimeService);
     when(processEngine.getTaskService()).thenReturn(taskService);

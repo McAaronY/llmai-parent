@@ -519,3 +519,30 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 
 **收尾**：测试用的临时 Qdrant 容器（llmai-qdrant-test）、8092 端口进程、/tmp 日志与上传样例均已清理；
 `rag_knowledge_bases`/`rag_documents` 测试数据已物理清理；交付容器 `llmai-test-app` 保持运行（新镜像）。
+
+
+## 2026-12-07：多级审批流程全面测试（离职多级审核）
+
+**需求**：参照 my-world 的 flowable-example.md，构造一张不含会签的多级审批流程图，
+做后端全面集成测试（发起→多级审批→网关分支→驳回回流→结束）。图逻辑整理为清晰等价结构。
+
+**进度**：已完成（测试阶段发现并修复 2 个问题）
+
+- [x] 简单流程基线验证：`simpleEnd` 实例 80587/SE-2 均走到结束节点（finished=true，末节点「结束」），平台本身可正常结束
+- [x] 简单多级 `resignationTest`：通过分支 80005 走通；人事驳回 80032 回流到主管
+- [x] 复杂流程 `resignComplex`：主管会签(2人) + 并行3分支(人事/财务/交接会签3人) + 多排他网关 + 汇聚；全通过实例 80317 finished=true
+- [x] 主管会签驳回实例 80428：走到「审批驳回结束」，finished=true
+
+**测试发现的问题（已处理）**：
+1. 并行汇聚卡死：`resignComplex` 中三条分支的排他网关各有 2 条出口指向同一个并行汇聚 join，
+   Flowable 无法汇聚，流程静默卡死（无任务、finished=false）。对照实验（无排他网关的并行汇聚）正常。
+   → 根因是 BPMN 建模问题。已在后端新增 `BpmnProcessValidator`，部署时拦截此类结构并返回明确中文错误。
+2. 配置一致性：网关条件引用的结果变量名必须与节点 result_variable 一致；`handoverApproved` 未配置曾导致
+   `Unknown property used in expression` 500。→ 属配置问题，已记录到文档。
+3. 任务列表看不出所属流程图：`GET /tasks` 的 TaskResponse 只有 processDefinitionId（key:版本:部署ID）。
+   → TaskResponse 增加 `processDefinitionName`，前端任务表格新增「所属流程」列显示流程名称。
+
+**验证**：llmai-flowable 123 个单测全通过（含新增 BpmnProcessValidatorTest 2 例）；镜像重建后容器实测：
+卡死结构部署返回 400 + 明确错误；合法简单流程部署+审批走到结束节点；任务接口返回流程名称。
+
+**遗留**：本次构造的测试流程/实例/节点配置（resignComplex、resignationTest、simpleEnd、joinTest 等）仍在测试库，待清理。

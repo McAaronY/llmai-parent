@@ -11,10 +11,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.bpmn.model.FlowNode;
@@ -102,6 +105,9 @@ public class ProcessService {
   private final BpmnMultiInstanceInjector multiInstanceInjector;
   private final BpmnNameWriter nameWriter;
 
+  /** 部署前 BPMN 校验器（结构 + 并行汇聚语义）。 */
+  private final BpmnProcessValidator bpmnProcessValidator;
+
   // ============================================================
   //  部署
   // ============================================================
@@ -141,6 +147,12 @@ public class ProcessService {
       if (effectiveKey == null) {
         throw new BusinessException(400, "BPMN XML 中未找到流程定义");
       }
+    }
+    // 部署前校验：结构错误与会导致运行时卡死的语义错误（如并行汇聚多入口）直接拒绝，
+    // 避免部署出一个永远走不到结束节点的流程。
+    List<String> validationErrors = bpmnProcessValidator.validate(xml);
+    if (!validationErrors.isEmpty()) {
+      throw new BusinessException(400, "BPMN 校验未通过: " + String.join("；", validationErrors));
     }
     // 会签由 BPMN 自身的 multiInstanceLoopCharacteristics 定义，部署时原样使用前端传来的 XML；
     // 仅对验收无范围或无 assignee 的会签节点做拦截/补全（返回补全后的 XML）
@@ -449,7 +461,23 @@ public class ProcessService {
     if (isPresent(processDefinitionKey)) {
       query = query.processDefinitionKey(processDefinitionKey.trim());
     }
-    return query.list().stream().map(this::toTaskResponse).toList();
+    List<Task> tasks = query.list();
+    // 批量查流程定义名称，避免逐条查库（N+1）
+    Map<String, String> definitionNames = new HashMap<>();
+    Set<String> definitionIds =
+        tasks.stream()
+            .map(Task::getProcessDefinitionId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    if (!definitionIds.isEmpty()) {
+      for (ProcessDefinition definition :
+          processEngine.getRepositoryService().createProcessDefinitionQuery().list()) {
+        if (definitionIds.contains(definition.getId())) {
+          definitionNames.put(definition.getId(), definition.getName());
+        }
+      }
+    }
+    return tasks.stream().map(task -> toTaskResponse(task, definitionNames)).toList();
   }
 
   /** 字符串参数是否有效（非 null 且非空白）。 */
@@ -458,7 +486,7 @@ public class ProcessService {
   }
 
   /** Task 实体 → 前端 DTO（避开引擎实体在命令上下文外序列化懒加载属性的 NPE）。 */
-  private FlowableDtos.TaskResponse toTaskResponse(Task task) {
+  private FlowableDtos.TaskResponse toTaskResponse(Task task, Map<String, String> definitionNames) {
     FlowableDtos.TaskResponse r = new FlowableDtos.TaskResponse();
     r.setId(task.getId());
     r.setName(task.getName());
@@ -467,6 +495,11 @@ public class ProcessService {
     r.setCreateTime(task.getCreateTime());
     r.setProcessInstanceId(task.getProcessInstanceId());
     r.setProcessDefinitionId(task.getProcessDefinitionId());
+    String name = definitionNames.get(task.getProcessDefinitionId());
+    // 定义名为空时回退到 id 里的流程 key（格式 key:version:deploymentId）
+    String definitionId = task.getProcessDefinitionId();
+    String fallbackKey = definitionId == null ? null : definitionId.split(":")[0];
+    r.setProcessDefinitionName(name == null || name.isBlank() ? fallbackKey : name);
     return r;
   }
 

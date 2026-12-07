@@ -144,6 +144,9 @@ public class FlowableDtos {
     private Date createTime;
     private String processInstanceId;
     private String processDefinitionId;
+
+    /** 流程定义名称（用户可读，如「离职多级审批测试」）。 */
+    private String processDefinitionName;
   }
 
   /** 任务详情（含节点配置与流程变量）。 */
