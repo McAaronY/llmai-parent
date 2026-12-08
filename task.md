@@ -653,3 +653,10 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [ ] 第三步（待评估）：swagger-ui 内置 DOMPurify 3.1.6（springdoc 2.8.4 → 更新版？）
 - [ ] 待确认：spring-security 7.1.0 的 CVE-2026-59270（描述受影响范围 5.x，疑似 CPE 误匹配）
 - [x] NVD 本地 Docker 方案：已调研（插件支持 nvdApiEndpoint/nvdDatafeedUrl 指向本地容器），记录不实施
+
+### 漏洞修复第二轮结果（2026-12-08）
+- [x] swagger-ui/DOMPurify：尝试 springdoc 2.8.4→2.8.16/2.9.0 均**不兼容 Spring Boot 4.1.3**（NoClassDefFoundError: WebMvcProperties，Boot 4 改了自动配置包路径）；已回退 2.8.4，系统恢复（AppApplicationTests 通过）。保留 app/flowable pom 改用 `${springdoc.version}` 的统一版本管理小改进（值不变）
+- [x] DOMPurify 残留判定：CVE-2026-144292/116803 需 DOMPurify 3.5.0/3.4.17；swagger-ui 5.18.2 内置 3.1.6。但 **application-prod.yml 已关闭 springdoc api-docs 与 swagger-ui（enabled: false）**，生产不可触达，仅 dev 理论风险 → 不强升，记录为残留
+- [x] Kotlin 残留判定：CVE-2026-53914 是 Kotlin **构建缓存元数据**反序列化（编译器构建期），实际 jar 是 okhttp 传递的 kotlin-stdlib 运行时库不含该逻辑；Boot 4.1.3 BOM 仍锁 2.3.21，强升 2.4.20 破坏 BOM 一致性 → 判定误报，不升级
+- [ ] 最终验证：全量单测（预期 2 个预存 AgentConfigBootstrapTest 断言失败）+ 容器启动
+- [x] 最终验证：全量单测 931（2 个预存 AgentConfigBootstrapTest 断言失败，与升级无关）；mvn package 成功；Docker 容器 Started AppApplication(145s) + HikariPool 启动正常；容器已停止
