@@ -6,8 +6,14 @@
 # ===== MySQL 数据源（compose 端口映射 3307 -> 3306）=====
 # createDatabaseIfNotExist：首次启动自动建库 llmai_serverhub，无需手动 CREATE DATABASE
 spring:
+  # dev 环境只加载测试库配置 local.env；它在 profile 文件中，优先级高于 application.yml
+  # 里的 .env（线上 TiDB 凭据），避免 IDEA 直接启动时误连生产库。
+  config:
+    import: "optional:file:local.env[.properties]"
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DB}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=true&sslMode=VERIFY_IDENTITY&enabledTLSProtocols=TLSv1.2,TLSv1.3
+    # 优先用 SPRING_DATASOURCE_URL（local.env 里为本地测试库配的 useSSL=false）；
+    # 未设置时才回退到拼接地址（远程环境用）。
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DB}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&useSSL=false}
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver

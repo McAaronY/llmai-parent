@@ -357,7 +357,7 @@ springdoc:
 # 注意：flowable.process.enabled 是无效配置（引擎已无 boot starter，无代码读取它），已删除。
 llmai:
   flowable:
-    enabled: false
+    enabled: true
     # 审批节点配置的范围解析不出任何人时（如部门被清空、角色无人）的处理策略：
     #   false（默认，生产必须保持）：任务转交系统管理员，等待人工审批，并打 ERROR 日志
     #   true（仅测试环境）：直接以管理员身份自动审核通过 —— 会让配置错误的节点静默过审，
