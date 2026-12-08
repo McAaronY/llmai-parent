@@ -61,8 +61,10 @@ ToolOutcome.terminal(text)  // 失败且明确不该再试（域名不存在、�
 | 其它 | 「这一轮没能完成回答（异常类名）。麻烦把问题再说具体一点…」 |
 
 配套：`llm.http.*` 把 `OkHttpLlmHttpClient` 里写死的 15/120/30 秒超时改成配置；
-`LlmChatClient.requestWithFallback()` 在请求失败时按 `llm.fallback-models` 切备用模型重试一次
-（`ModelRouter.nextFallback` 此前是死代码，没有任何调用点）。
+`LlmChatClient.requestWithFallback()` 在请求失败时按重试序列兜底：先用 `llm.fallback-models`
+首选（如 openrouter/free）重试，再回切请求前的原模型，次数由 `llm.retry-max-attempts`
+控制（默认 2）。原模型不在 fallback 列表时也能重试——这是旧实现 `nextFallback` 返回 null
+导致「主模型超时完全不重试」的根因。
 
 ### 2.4 输出预算与"答案写在思考里"
 

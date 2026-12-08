@@ -606,3 +606,16 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 前端任务表格负责人列显示姓名（无姓名回退 ID）
 - [x] 知会抄送接收人改成多选下拉（复用 /assignee-options 用户选项，显示用户名）；字典文案同步改为「接收人（可多选）」
 - [x] 浏览器实测：负责人列显示 t_clerk/test 等姓名、知会抄送下拉列出真实用户名；截图存前端 docs/screenshots/
+
+## 2026-12-08：修复 Agent 请求超时完全不重试
+
+**需求**：日志 `子 Agent blogAgent 执行失败`（logs/app.log:2578）显示 `SocketTimeoutException: timeout` 后直接失败。用户要求超时要重试：请求前记录当前模型到重试列表 → 先用 `openrouter/free` 重试 → 失败后回切请求前模型 → 最多两次（可配置）。
+
+**进度**：已完成
+- [x] 根因：`DefaultModelRouter.nextFallback` 要求当前模型在 `fallback-models` 列表中才返回下一个；主模型 `MiniCPM-V-4.7-35B-A3B` 不在列表里（只有 openrouter/free）→ 返回 null → `requestWithFallback` 直接抛，完全不重试
+- [x] `LlmChatClient.requestWithFallback` 改为重试序列编排：`buildRetryConfigs(original, fallbacks, maxAttempts)` 生成 [备用首选, 原模型回切]，逐个重试，全失败抛最后一个异常；`callModel` 抽出公共请求
+- [x] 配置 `llm.retry-max-attempts`（默认 2，顶层 AgentConfigProperties）；application.yml 显式写出
+- [x] 新增 LlmChatClientRetryTest 6 例（备用+回切顺序/原模型不在列表仍重试/无备用仅回切/次数 1/0/备用同名去重）；llmai-agent 全量 323 测试通过
+- [x] 文档更新：AGENT_RUNTIME_DESIGN、llmai-agent 模块文档、排障文档 F8（补充根因与修法）
+- [x] 容器实测：`mvn package` → 覆盖 llmai-test-app 容器 jar → 重启 → Started AppApplication（69s），无配置绑定错误；health 接口 401 说明安全拦截正常
+- [ ] 未做真实超时端到端复现：触发需真实大模型 300s 超时或改容器内 baseUrl（会污染验证环境且规划阶段也依赖模型），由单测覆盖重试序列逻辑

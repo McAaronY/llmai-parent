@@ -882,9 +882,11 @@ public class LlmChatClient {
   private record ChatAttempt(ResolvedConfig config, ChatResponse response) {}
 
   /**
-   * 发一次模型请求；失败时按 {@code llm.fallback-models} 换备用模型再试一次。
+   * 发一次模型请求；失败时按重试序列兜底。
    *
-   * <p>以前备用模型配置形同虚设（{@code ModelRouter.nextFallback} 没有任何调用点）， 于是一次网络抖动就把「处理失败」直接甩到用户脸上。
+   * <p>重试序列：先 {@code llm.fallback-models} 首选（如 openrouter/free），再回切请求前记录的 原模型。次数由 {@code
+   * llm.retry-max-attempts} 控制（默认 2）。以前备用模型配置形同虚设： 主模型不在 fallback 列表里时 {@code nextFallback} 返回
+   * null，一次超时就把「处理失败」甩给用户。
    *
    * @param noTools true = 不带 tools 发请求（收尾用，模型不可能再要求调用工具）
    */
@@ -896,30 +898,86 @@ public class LlmChatClient {
       int round,
       boolean noTools)
       throws Exception {
+    Exception lastError = null;
     try {
-      ChatResponse resp =
-          noTools
-              ? requestExecutor.chat(config, messages)
-              : requestExecutor.chat(config, messages, tools);
+      ChatResponse resp = callModel(config, messages, tools, noTools);
       return new ChatAttempt(config, resp);
     } catch (Exception e) {
-      ResolvedConfig backup = modelRouter.nextFallback(config, e);
-      if (backup == null) {
-        throw e;
-      }
+      lastError = e;
+    }
+
+    // 请求前把原模型记入重试序列（回切用），备用模型失败后再用原模型请求一次。
+    List<ResolvedConfig> retries =
+        buildRetryConfigs(config, props.getFallbackModels(), props.getRetryMaxAttempts());
+    for (int i = 0; i < retries.size(); i++) {
+      ResolvedConfig retryConfig = retries.get(i);
       log.warn(
-          "⚠️ Agent[{}] 第 {} 轮 model={} 请求失败（{}），切备用模型 {} 重试一次",
+          "⚠️ Agent[{}] 第 {} 轮 model={} 请求失败（{}），第 {}/{} 次重试切 model={}",
           agent.getName(),
           round,
           config.model(),
-          briefError(e),
-          backup.model());
-      ChatResponse resp =
-          noTools
-              ? requestExecutor.chat(backup, messages)
-              : requestExecutor.chat(backup, messages, tools);
-      return new ChatAttempt(backup, resp);
+          briefError(lastError),
+          i + 1,
+          retries.size(),
+          retryConfig.model());
+      try {
+        ChatResponse resp = callModel(retryConfig, messages, tools, noTools);
+        return new ChatAttempt(retryConfig, resp);
+      } catch (Exception e) {
+        lastError = e;
+      }
     }
+    throw lastError;
+  }
+
+  /** 发一次模型请求（带或不带工具）。 */
+  private ChatResponse callModel(
+      ResolvedConfig config,
+      List<ChatMessage> messages,
+      List<Map<String, Object>> tools,
+      boolean noTools)
+      throws Exception {
+    return noTools
+        ? requestExecutor.chat(config, messages)
+        : requestExecutor.chat(config, messages, tools);
+  }
+
+  /**
+   * 构造重试模型序列（不含原模型本身的首请求）：备用模型首选 + 回切原模型。 次数受 {@code llm.retry-max-attempts}
+   * 限制；备用模型为空或与原模型相同时只回切原模型。
+   */
+  static List<ResolvedConfig> buildRetryConfigs(
+      ResolvedConfig original, List<String> fallbacks, int retryMaxAttempts) {
+    int maxAttempts = Math.max(0, retryMaxAttempts);
+    List<ResolvedConfig> retries = new ArrayList<>(maxAttempts);
+    if (fallbacks != null) {
+      for (String model : fallbacks) {
+        if (model != null && !model.isBlank() && !model.equals(original.model())) {
+          retries.add(copyWithModel(original, model));
+          break;
+        }
+      }
+    }
+    // 回切原模型：排在备用模型之后，保证「备用失败 → 原模型再试一次」。
+    if (retries.size() < maxAttempts && !retries.contains(original)) {
+      retries.add(original);
+    }
+    if (retries.size() > maxAttempts) {
+      return new ArrayList<>(retries.subList(0, maxAttempts));
+    }
+    return retries;
+  }
+
+  /** 复用原请求的连接与参数，仅替换模型名（备用模型经同一网关暴露）。 */
+  private static ResolvedConfig copyWithModel(ResolvedConfig config, String model) {
+    return new ResolvedConfig(
+        config.baseUrl(),
+        config.apiKey(),
+        model,
+        config.temperature(),
+        config.maxTokens(),
+        config.memoryEnabled(),
+        config.contextWindow());
   }
 
   /**

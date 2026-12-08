@@ -125,8 +125,12 @@ content-type: text/html; charset=utf-8｜用时 603ms
 `OkHttpLlmHttpClient` 的 `readTimeout=120s` 写死；超时后既不重试、也不切 `llm.fallback-models`，
 `dispatch()` 直接返回 `"处理失败：" + e.getMessage()` → 用户看到 `处理失败：timeout`（`model=null`）。
 
-**修法 F8**：LLM 请求失败/超时时按 `llm.fallback-models` 换模型重试一次（`ModelRouter.nextFallback` 已有，只是这条路径没用）；
-最终兜底走 `LlmChatClient.degradeToAnswer()` 那种可读文案，不再把异常 message 直出；`readTimeout` 提到配置项。
+**修法 F8**：LLM 请求失败/超时时按重试序列兜底（2026-12-08 补全）：先用 `llm.fallback-models`
+首选重试，再回切请求前的原模型，次数由 `llm.retry-max-attempts` 控制（默认 2）。
+旧实现只调用 `ModelRouter.nextFallback`，而它要求当前模型在 fallback 列表中才有下一个——
+主模型（如 MiniCPM-V-4.7-35B-A3B）不在列表时返回 null，导致现场 `SocketTimeoutException: timeout`
+直接冒泡成「子 Agent 执行失败」，完全不重试；现已改为 `LlmChatClient.buildRetryConfigs` 编排，
+主模型超时也能兜底。最终兜底走 `LlmChatClient.degradeToAnswer()` 那种可读文案；`readTimeout` 提到配置项。
 
 ### 2.5 根因 E：每问必过一次大模型路由（31% 的调用量）
 

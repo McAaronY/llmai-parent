@@ -89,7 +89,9 @@ llm:
   # 最后用户只看到一句「处理失败：timeout」。现在可按供应商实际快慢调，
   # 配合 llm.fallback-models（备用模型）做失败重试。
   fallback-models:
-    - openrouter/free           # radeon-global 超时或挂掉时，自动切 OpenRouter 免费通道兜底
+    - openrouter/free           # 主模型超时或挂掉时，自动切 OpenRouter 免费通道兜底
+  # 请求失败后的最大重试次数（不含首请求）：先切备用模型，再回切原模型。默认 2。
+  retry-max-attempts: 2
   http:
     connect-timeout-seconds: 15
     read-timeout-seconds: 300

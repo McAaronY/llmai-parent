@@ -20,6 +20,9 @@ public class AgentConfigProperties {
   private long memoryTtlSeconds = 604800L;
   private List<String> fallbackModels = new ArrayList<>();
 
+  /** 请求失败后的最大重试次数（不含首请求）。依次尝试备用模型、回切原模型。 */
+  private int retryMaxAttempts = 2;
+
   /** LLM HTTP 客户端实现类型：jdk / okhttp（可撤换，见 docs/modules/llmai-agent.md） */
   private String httpClientType = "jdk";
 
@@ -636,6 +639,14 @@ public class AgentConfigProperties {
 
   public void setFallbackModels(List<String> fallbackModels) {
     this.fallbackModels = fallbackModels;
+  }
+
+  public int getRetryMaxAttempts() {
+    return retryMaxAttempts;
+  }
+
+  public void setRetryMaxAttempts(int retryMaxAttempts) {
+    this.retryMaxAttempts = retryMaxAttempts;
   }
 
   public String getHttpClientType() {

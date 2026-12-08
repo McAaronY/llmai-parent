@@ -73,7 +73,7 @@
   4. ModelText 统一处理模型回复：content 空时退回 reasoning_content、剥控制 token、
      括号平衡抠 JSON（旧 indexOf/lastIndexOf 会把两个数组和中间的控制 token 一起圈进来）
   5. 任何异常都给用户人话（readableFailure），不再出现「处理失败：timeout」/「处理失败：null」；
-     请求失败先按 llm.fallback-models 切备用模型重试一次；超时改 llm.http.* 可配
+     请求失败按重试序列兜底：先 llm.fallback-models 首选，再回切原模型，次数由 llm.retry-max-attempts 控制（默认 2）；超时 llm.http.* 可配
   6. 路由：清单带 [工具: …]、toolHint 校验、默认只执行首条 route、路由历史降级为"仅指代消解"
 13. 上下文增强扩展点 ContextAugmenter（2026-12，对接向量 RAG，见 docs/modules/llmai-rag.md）
   1. ai/context/ContextAugmenter：在 system 消息「人设 → 技能目录」之后追加一段临时上下文，
