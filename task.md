@@ -619,3 +619,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 文档更新：AGENT_RUNTIME_DESIGN、llmai-agent 模块文档、排障文档 F8（补充根因与修法）
 - [x] 容器实测：`mvn package` → 覆盖 llmai-test-app 容器 jar → 重启 → Started AppApplication（69s），无配置绑定错误；health 接口 401 说明安全拦截正常
 - [ ] 未做真实超时端到端复现：触发需真实大模型 300s 超时或改容器内 baseUrl（会污染验证环境且规划阶段也依赖模型），由单测覆盖重试序列逻辑
+
+## 2026-12-08：排查 IDEA 大量依赖漏洞标记 + 增加 OWASP 漏洞检查插件
+
+**需求**：用户截图显示 IDEA 对 SecurityConfig.java 引入的依赖标出大量 H/M 漏洞（spring-core 7.0.8 / jackson 2.21.4 / netty 4.2.15 等），并给出 CVE-2026-47842 链接（JetBrains + Mend 数据源），要求增加一个漏洞检查依赖做权威核对。
+
+**进度**：进行中
+- [x] 调研：项目使用 Spring Boot 4.1.0 BOM，被标红版本全部是 BOM 指定的最新版（spring-framework 7.0.8、jackson-bom 3.1.4 等），项目无 OWASP 插件；判断 IDEA 内置漏洞库（Mend 源）数据滞后/误报可能性大
+- [x] 根 pom 的 pluginManagement 增加 org.owasp:dependency-check-maven:12.2.2，配置 failBuildOnCVSS=9 / HTML 报告 / skipTestScope；**不绑定生命周期**，手动执行 `mvn -pl app org.owasp:dependency-check-maven:check`，避免每次构建下载漏洞库
+- [x] `mvn -N validate` 通过（pom 有效）
+- [ ] 首次权威扫描进行中：NVD 库 44 万条记录下载中，完成后核对真实漏洞并对比 IDEA 标记（结果待补）

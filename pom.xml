@@ -246,6 +246,23 @@
     <build>
         <pluginManagement>
             <plugins>
+                <!--
+                  OWASP 依赖漏洞检查（手动执行，不绑定生命周期，避免每次构建下载/更新漏洞库）：
+                    mvn -N org.owasp:dependency-check-maven:check
+                  首次运行会下载 NVD 数据（较大）；配置 NVD_API_KEY 环境变量可显著提速。
+                  failBuildOnCVSS=9 表示仅 9.0+ 严重漏洞才让构建失败，其余只出报告。
+                -->
+                <plugin>
+                    <groupId>org.owasp</groupId>
+                    <artifactId>dependency-check-maven</artifactId>
+                    <version>12.2.2</version>
+                    <configuration>
+                        <failBuildOnCVSS>9</failBuildOnCVSS>
+                        <format>HTML</format>
+                        <outputDirectory>${project.build.directory}/dependency-check-report</outputDirectory>
+                        <skipTestScope>true</skipTestScope>
+                    </configuration>
+                </plugin>
                 <!-- 统一配置 maven-compiler-plugin：所有子模块继承 -->
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>

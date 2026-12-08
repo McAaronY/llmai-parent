@@ -49,6 +49,7 @@ llmai-parent/
 | [docs/frontend/BLOG_AGENT_REQUIREMENT.md](./docs/frontend/BLOG_AGENT_REQUIREMENT.md) | **🆕 博客写作 Agent 前端开发需求**（渲染、续写、标题/摘要/标签提取） |
 | [docs/modules/llmai-bot.md](./docs/modules/llmai-bot.md) | llmai-bot 模块设计 |
 | [docs/deploy/DEPLOY.md](./docs/deploy/DEPLOY.md) | 部署指南 |
+| [docs/deploy/DEPENDENCY_VULNERABILITY_CHECK.md](./docs/deploy/DEPENDENCY_VULNERABILITY_CHECK.md) | **🆕 依赖漏洞检查**：OWASP Dependency-Check 用法与 IDEA 漏洞标记核对 |
 | [docs/troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md](./docs/troubleshooting/TROUBLESHOOTING_BUILD_ERRORS.md) | 编译错误排查 |
 | [docs/mcp/MCP_ARCHITECTURE.md](./docs/mcp/MCP_ARCHITECTURE.md) | **🆕 MCP 架构图与数据流向** |
 | [docs/mcp/README_MCP.md](./docs/mcp/README_MCP.md) | **🆕 MCP 接入指南**（3 分钟上手 + 配置 + 调优 + FAQ）|
