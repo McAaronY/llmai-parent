@@ -629,3 +629,16 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 根 pom 的 pluginManagement 增加 org.owasp:dependency-check-maven:12.2.2，配置 failBuildOnCVSS=9 / HTML 报告 / skipTestScope；**不绑定生命周期**，手动执行 `mvn -pl app org.owasp:dependency-check-maven:check`，避免每次构建下载漏洞库
 - [x] `mvn -N validate` 通过（pom 有效）
 - [ ] 首次权威扫描进行中：NVD 库 44 万条记录下载中，完成后核对真实漏洞并对比 IDEA 标记（结果待补）
+
+### 权威扫描结果（2026-12-08 完成）
+- [x] 首次 NVD 全量下载约 50 分钟（44 万条，落盘 ~/.m2/repository/org/owasp/dependency-check-data/11.0/ 约 1~2GB），扫描完成
+- [x] **结论：IDEA 标红不是纯误报**，确有一批 2026 年新 CVE 命中当前依赖（Spring Boot 4.1.0 BOM 旧版）：
+  - spring-core 7.0.8：CVE-2026-47890(7.0.0-7.0.8 受影响) 等 6 个 9.1~9.8
+  - tomcat-embed-core 11.0.22：CVE-2026-53434/65182/65905 等 8 个 9.1~9.8
+  - netty-transport 4.2.15：CVE-2026-56817/56820/75595（修复版 4.2.17+）
+  - kotlin-stdlib 2.3.21：CVE-2026-53914（修复版 2.4.20，影响构建缓存反序列化）
+  - spring-security 7.1.0：CVE-2026-59270（描述里的受影响范围是 5.x，疑似 CPE 误匹配，待确认）
+  - swagger-ui 5.18.2 内置 DOMPurify 3.1.6：CVE-2026-144292/116803(10.0)
+- [x] **升级路径**：Spring Boot 已发 4.1.3，其 BOM 管理版本正好覆盖修复——spring-framework 7.0.11 / tomcat 11.0.27 / netty 4.2.20（kotlin 2.3.21 未跟进）。
+  **待用户决定**：是否将 `<spring.boot.version>` 4.1.0 → 4.1.3（需全量回归 + Docker 容器验证）。
+  不单独覆盖传递依赖版本，避免破坏 BOM 一致性。
