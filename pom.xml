@@ -13,7 +13,7 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <spring.boot.version>4.1.0</spring.boot.version>
+        <spring.boot.version>4.1.3</spring.boot.version>
         <maven.compiler.parameters>true</maven.compiler.parameters>
         <springdoc.version>2.8.4</springdoc.version>
         <!-- JWT：jjwt（llmai-common 的 JwtService 使用） -->

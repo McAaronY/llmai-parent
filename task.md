@@ -642,3 +642,14 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] **升级路径**：Spring Boot 已发 4.1.3，其 BOM 管理版本正好覆盖修复——spring-framework 7.0.11 / tomcat 11.0.27 / netty 4.2.20（kotlin 2.3.21 未跟进）。
   **待用户决定**：是否将 `<spring.boot.version>` 4.1.0 → 4.1.3（需全量回归 + Docker 容器验证）。
   不单独覆盖传递依赖版本，避免破坏 BOM 一致性。
+
+## 2026-12-08：修复可修复的依赖漏洞（用户决定）
+
+**需求**：用户确认——①NVD 本地 Docker 镜像方案先记录不实施（日常用本地缓存 + 建议配 NVD_API_KEY）；②优先修复扫出来可修复的漏洞。
+
+**进度**：进行中
+- [x] 第一步（本次）：Spring Boot 4.1.0 → 4.1.3（BOM 连带修复 Spring Framework 7.0.11 / Tomcat 11.0.27 / Netty 4.2.20）。验证：用阿里云镜像加速编译/打包成功；全量单测 931 个中 2 个失败为预存的 AgentConfigBootstrapTest 配置断言不一致（与升级无关）；Docker 容器 Started AppApplication(56.7s) + HikariPool 启动 + MinIO 桶就绪 + 接口 401 正常；重新扫描确认 Spring/Tomcat/Netty 高危 CVE 全部消失，仅剩 Kotlin 与 swagger-ui
+- [ ] 第二步（待评估）：Kotlin 2.3.21 → 2.4.20（Boot 4.1.3 BOM 未跟进，需单独覆盖 version，风险较高）
+- [ ] 第三步（待评估）：swagger-ui 内置 DOMPurify 3.1.6（springdoc 2.8.4 → 更新版？）
+- [ ] 待确认：spring-security 7.1.0 的 CVE-2026-59270（描述受影响范围 5.x，疑似 CPE 误匹配）
+- [x] NVD 本地 Docker 方案：已调研（插件支持 nvdApiEndpoint/nvdDatafeedUrl 指向本地容器），记录不实施
