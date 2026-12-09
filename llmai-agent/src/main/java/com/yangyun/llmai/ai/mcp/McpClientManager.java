@@ -185,9 +185,127 @@ public class McpClientManager {
     return Collections.unmodifiableSet(clients.keySet());
   }
 
-  /** 指定 server 已注册的工具名列表（含前缀） */
+  /** 指定 server 已注册的工具名列表（含 serverName__ 前缀） */
   public Set<String> toolsOf(String serverName) {
     return Collections.unmodifiableSet(serverTools.getOrDefault(serverName, Set.of()));
+  }
+
+  /** 指定 server 远端真实工具名集合（不含 {@code serverName__} 前缀）， 供管理端「函数调试」做白名单校验，防止调用未在该 server 上声明的工具。 */
+  public Set<String> remoteToolNamesOf(String serverName) {
+    Set<String> remote = new LinkedHashSet<>();
+    for (String fullName : serverTools.getOrDefault(serverName, Set.of())) {
+      String mapped = fullToRemoteName.get(fullName);
+      remote.add(mapped != null ? mapped : fullName);
+    }
+    return Collections.unmodifiableSet(remote);
+  }
+
+  /**
+   * 直接调用指定 server 的 MCP 工具（管理端「函数调试」用）。
+   *
+   * <p>与 Agent 侧的 {@link #invokeRemote} 相比，本方法：
+   *
+   * <ul>
+   *   <li>不做工具注册表查询，因此不受 ToolFactory 生命周期影响；
+   *   <li>工具名必须是 MCP 协议里的远端名（不带 serverName 前缀）；
+   *   <li>超时取该 server 配置里的 {@code requestTimeoutMs}（建连时已按此值配置 MCP 客户端），
+   *       调用结束后再按配置耗时做一次超时判定，保证返回给调用方的语义一致。
+   * </ul>
+   *
+   * @param serverName MCP server 名
+   * @param toolName 远端真实工具名
+   * @param arguments 工具入参（JSON 对象反序列化后的 Map），可为 null 表示无参
+   * @return 结构化结果（文本内容 + isError 标记），调用失败/超时抛 {@link McpToolCallException}
+   */
+  public McpToolCallResult callTool(
+      String serverName, String toolName, Map<String, Object> arguments) {
+    long timeoutMs = effectiveRequestTimeoutMs(serverName);
+    McpSyncClient client = clients.get(serverName);
+    if (client == null) {
+      throw new McpToolCallException(
+          McpToolCallException.Reason.NOT_CONNECTED, "MCP server 未连接: " + serverName, null);
+    }
+    if (!remoteToolNamesOf(serverName).contains(toolName)) {
+      throw new McpToolCallException(
+          McpToolCallException.Reason.TOOL_NOT_FOUND,
+          "工具不存在于 server [" + serverName + "]: " + toolName,
+          null);
+    }
+
+    long startNanos = System.nanoTime();
+    String outcome = "success";
+    try {
+      McpSchema.CallToolRequest request =
+          new McpSchema.CallToolRequest(toolName, arguments == null ? Map.of() : arguments);
+      McpSchema.CallToolResult result = client.callTool(request);
+      long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+      if (elapsedMs >= timeoutMs) {
+        throw new McpToolCallException(
+            McpToolCallException.Reason.TIMEOUT, "调用超时（已超过 " + timeoutMs + "ms 配置阈值）", null);
+      }
+      return new McpToolCallResult(joinContent(result), Boolean.TRUE.equals(result.isError()));
+    } catch (Exception e) {
+      outcome = isTimeout(e) ? "timeout" : "failure";
+      log.warn(
+          "⚠ MCP 调试调用失败 server={} tool={} 耗时={}ms 原因={}",
+          serverName,
+          toolName,
+          (System.nanoTime() - startNanos) / 1_000_000L,
+          McpSseErrors.rootCauseMessages(e));
+      throw new McpToolCallException(
+          isTimeout(e) ? McpToolCallException.Reason.TIMEOUT : McpToolCallException.Reason.FAILURE,
+          e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(),
+          e);
+    } finally {
+      recordInvokeMetric(serverName, toolName, outcome, System.nanoTime() - startNanos);
+    }
+  }
+
+  /** 把 MCP 返回的 content 列表拼成纯文本（图片只标注类型，避免把 base64 打进日志/响应）。 */
+  private String joinContent(McpSchema.CallToolResult result) {
+    if (result == null || result.content() == null || result.content().isEmpty()) {
+      return Boolean.TRUE.equals(result == null ? null : result.isError())
+          ? "工具返回为空（error）"
+          : "工具执行完成，无文本内容";
+    }
+    StringBuilder sb = new StringBuilder();
+    result
+        .content()
+        .forEach(
+            c -> {
+              if (c instanceof McpSchema.TextContent tc) {
+                sb.append(tc.text());
+              } else if (c instanceof McpSchema.ImageContent ic) {
+                sb.append("[图片 data=").append(ic.data()).append("]\n");
+              } else {
+                sb.append(c.toString());
+              }
+            });
+    return sb.toString();
+  }
+
+  /** 取该 server 生效的调用超时（毫秒）；未配置或非法时回退到全局 readTimeoutMs。 */
+  private long effectiveRequestTimeoutMs(String serverName) {
+    McpProperties.McpServerConfig cfg = properties.getMcpServers().get(serverName);
+    if (cfg != null && cfg.getRequestTimeoutMs() > 0) {
+      return cfg.getRequestTimeoutMs();
+    }
+    return Math.max(properties.getReadTimeoutMs(), 1000L);
+  }
+
+  /** 判断异常链是否为调用超时（SDK 超时异常 message 含 timeout/超时）。 */
+  private static boolean isTimeout(Throwable e) {
+    for (Throwable t = e; t != null && t != t.getCause(); t = t.getCause()) {
+      String msg = t.getMessage();
+      if (msg == null) {
+        continue;
+      }
+      String lower = msg.toLowerCase(Locale.ROOT);
+      if (lower.contains("timeout") || lower.contains("timed out") || msg.contains("超时")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // ==================== 私有方法 ====================

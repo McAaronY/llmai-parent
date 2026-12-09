@@ -1,5 +1,19 @@
 # 任务记录
 
+## 2026-12-09（MCP 系统管理：前端页面 + 后端配置/调试接口，团队任务）
+
+**需求**：
+1. 前端菜单已加 MCP 入口（/admin/mcp），但页面 UI 与逻辑未实现；
+2. 后端已有 McpAdminController（servers 状态/热重载/断开），但缺「配置 MCP」CRUD 接口与「MCP 函数调试」接口。
+**进度**：已结束（待用户确认）
+- [x] 后端：配置 CRUD（POST/DELETE /api/admin/mcp/servers）+ 工具调试（POST /servers/{name}/tools/call）+ 配置持久化 config/mcp-servers.json（原子写/600 权限/apiKey 脱敏）+ 单测 38 例
+- [x] 前端：/admin/mcp 路由 + admin-mcp 视图（列表/表单/删除确认/工具调试/行内操作）+ 中英字典 + 单测 9 例
+- [x] 主 agent 复核：
+  - 后端 MCP 单测 38 例全过、app 全模块编译通过
+  - 前端 tsc 通过、admin-mcp 测试 9/9、全量 98 文件 972 测试全过、pnpm build 成功
+  - 修复 worker 遗留：测试文件漏定义 jsonResponse、非列表分支响应体未转三段式、调试 try/catch 与 console.log、缓存旧 DOM 按钮、3 个 zz-dbg*.test.tsx 垃圾文件；还原他人反复改动的 AppApplication.java/LlmChatClient.java
+- 备注：原有 reload/disconnect/reloadAll 仍用 Result<Map>（既有代码风格，未夹带重构）
+
 ## 2026-12-09（浏览器 Agent 后端中转接口，团队任务 #1）
 
 **需求**：按 `docs/design/BROWSER_AGENT_DESIGN.md` 第四、六章实现 `/api/browser-agent` 三个接口（complete/tools/tools/execute）、ToolDefinition 的 browserCallable 白名单、三段式响应与单测。

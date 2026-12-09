@@ -1,11 +1,14 @@
 package com.yangyun.app.controller;
 
+import com.yangyun.app.module.mcp.McpAdminService;
+import com.yangyun.app.module.mcp.McpServerDtos;
 import com.yangyun.llmai.ai.mcp.McpClientManager;
 import com.yangyun.llmai.ai.mcp.McpProperties;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,8 +23,11 @@ import org.springframework.web.bind.annotation.*;
  * <h3>接口清单</h3>
  *
  * <ul>
- *   <li>{@code GET /api/admin/mcp/servers} —— 列出所有配置的 MCP server 与当前状态
+ *   <li>{@code GET /api/admin/mcp/servers} —— 列出所有配置的 MCP server 与当前状态（apiKey 脱敏）
+ *   <li>{@code POST /api/admin/mcp/servers} —— 新增/更新 server 配置（落盘 config/mcp-servers.json 并生效）
+ *   <li>{@code DELETE /api/admin/mcp/servers/{name}} —— 删除 server 配置（已连接则先断开）
  *   <li>{@code GET /api/admin/mcp/servers/{name}/tools} —— 列出指定 server 注册的工具
+ *   <li>{@code POST /api/admin/mcp/servers/{name}/tools/call} —— 调试调用指定工具（白名单校验）
  *   <li>{@code POST /api/admin/mcp/servers/{name}/reload} —— 重连指定 server
  *   <li>{@code POST /api/admin/mcp/servers/{name}/disconnect} —— 断开指定 server
  *   <li>{@code POST /api/admin/mcp/reload-all} —— 重连所有 server
@@ -43,31 +49,32 @@ public class McpAdminController {
 
   private final McpClientManager mcpClientManager;
   private final McpProperties mcpProperties;
+  private final McpAdminService mcpAdminService;
 
   @GetMapping("/servers")
-  @Operation(summary = "列出所有 MCP server")
-  public Result<List<Map<String, Object>>> listServers() {
-    Set<String> active = mcpClientManager.activeServers();
-    List<Map<String, Object>> rows = new ArrayList<>();
-    mcpProperties
-        .getMcpServers()
-        .forEach(
-            (name, cfg) -> {
-              Map<String, Object> row = new LinkedHashMap<>();
-              row.put("name", name);
-              row.put("enabled", cfg.isEnabled());
-              row.put(
-                  "transportType",
-                  cfg.isStdio() ? McpProperties.TRANSPORT_STDIO : McpProperties.TRANSPORT_HTTP);
-              row.put("url", cfg.getUrl());
-              row.put("command", cfg.getCommand());
-              row.put("connected", active.contains(name));
-              row.put("toolCount", mcpClientManager.toolsOf(name).size());
-              row.put("allowedAgents", cfg.getAllowedAgents());
-              row.put("tools", new ArrayList<>(mcpClientManager.toolsOf(name)));
-              rows.add(row);
-            });
-    return Resp.ok(rows);
+  @Operation(summary = "列出所有 MCP server（apiKey 脱敏）")
+  public Result<List<McpServerDtos.McpServerView>> listServers() {
+    return mcpAdminService.listServers();
+  }
+
+  @PostMapping("/servers")
+  @Operation(summary = "新增或更新 MCP server 配置")
+  public Result<McpServerDtos.McpServerView> saveServer(
+      @Valid @RequestBody McpServerDtos.McpServerSaveRequest request) {
+    return mcpAdminService.save(request);
+  }
+
+  @DeleteMapping("/servers/{name}")
+  @Operation(summary = "删除 MCP server 配置（已连接先断开）")
+  public Result<Map<String, Object>> deleteServer(@PathVariable String name) {
+    return mcpAdminService.delete(name);
+  }
+
+  @PostMapping("/servers/{name}/tools/call")
+  @Operation(summary = "调试调用指定 MCP 工具（仅允许该 server 已注册的工具）")
+  public Result<McpServerDtos.McpToolCallResponse> callTool(
+      @PathVariable String name, @Valid @RequestBody McpServerDtos.McpToolCallRequest request) {
+    return mcpAdminService.callTool(name, request);
   }
 
   @GetMapping("/servers/{name}/tools")
