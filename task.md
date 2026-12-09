@@ -713,3 +713,12 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 静态验证：XML 解析通过
 - 未验证：容器启动后三文件实际落盘（用户此前叫停过打包容器，本次未擅自启动）
 - 进度：已结束（待用户确认；若需求是三文件互斥即 app.log 不含 WARN/ERROR，需改方案）
+
+## 2026-12-09：消除启动期"重复注册"WARN 误报
+
+**需求**：三条 `Agent xxx 已存在，执行覆盖注册` WARN 经定位为启动期合法的功能增强重建（AgentBootstrap 绑工具、RagAgentToolBinder 绑 knowledgeSearch），纯内存操作、耗时可忽略（日志间隔 1~3ms）。用户选择方案 2：降低日志级别。
+**进度**：已结束（待用户确认）
+- [x] 定位来源：AgentBootstrap.java:220（systemAgent/chatAgent 自动绑工具）、RagAgentToolBinder.java:58（financeAgent 绑 knowledgeSearch）
+- [x] 分析：重建=几个小对象分配 + ConcurrentHashMap 一次写，无 IO/DB/网络；幂等闸门保证只发生一次
+- [x] 修复：AgentRegistry.registerOrReplace 覆盖日志 WARN → INFO，文案改清晰（覆盖是预期行为）
+- 验证：用户明确此类日志级别改动无需重启验证；无测试断言该日志文案（已 grep 确认）

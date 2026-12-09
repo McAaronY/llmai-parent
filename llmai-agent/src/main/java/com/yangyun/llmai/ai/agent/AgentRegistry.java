@@ -34,11 +34,14 @@ public class AgentRegistry {
     log.info("✅ 注册 Agent: {}", agent);
   }
 
-  /** 注册或覆盖（HTTP 重建场景） */
+  /**
+   * 注册或覆盖。覆盖是预期行为：启动期给 Agent 补绑工具/知识库后重建（AgentBootstrap、RagAgentToolBinder）， 以及运行期 HTTP 重建都会走到这里；与
+   * {@link #register(Agent)} 的重名抛异常相区别。
+   */
   public Agent registerOrReplace(Agent agent) {
     Agent old = agents.put(agent.getName(), agent);
     if (old != null) {
-      log.warn("⚠️ Agent {} 已存在，执行覆盖注册", agent.getName());
+      log.info("🔄 Agent {} 已存在，按预期重建覆盖", agent.getName());
     } else {
       log.info("✅ 注册 Agent: {}", agent);
     }
