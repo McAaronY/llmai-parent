@@ -7,7 +7,6 @@ import org.springframework.context.annotation.Import;
 
 /** 显式导入所有 AI Agent 模块的自动配置。 */
 @SpringBootApplication(scanBasePackages = "com.yangyun")
-@MapperScan(basePackages = {"com.yangyun.llmai.common.db.mapper"})
 @Import({
   com.yangyun.llmai.ai.permission.PermissionAutoConfiguration.class,
   com.yangyun.llmai.ai.hook.HookAutoConfiguration.class,
