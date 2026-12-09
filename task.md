@@ -678,3 +678,20 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 配置分层纠正：主配置 application.yml 删除 blogAgent 块（环境差异配置不该放公共配置）；dev 的 blogAgent 改为完整定义（system-prompt + httpGet/图片工具，去掉已删除的 4 个写作工具）
 - [x] 验证：YAML 三文件 ruby 解析通过；llmai-agent 324 测试全过（0 失败/0 错误/12 跳过）；app 编译通过
 - [x] 还原他人改动的 AppApplication.java（未混入提交）
+
+## 2026-12-09：修复 Spring 启动 BeanPostProcessorChecker 警告
+
+**需求**：用户反馈启动时约 6 条 `Bean 'xxx' is not eligible for getting processed by all BeanPostProcessors` WARN（agentCoreConfig/jacksonConfig/objectMapper/ToolCacheProperties/AgentConfigProperties/toolFactory），追问原因。
+**进度**：进行中
+- [x] 根因：BeanPostProcessor `AgentToolAnnotationProcessor`（@Component）用构造器注入 ToolFactory + ObjectMapper；Spring 必须先创建 BPP 再创建普通 bean，导致 BPP 的依赖链被提前初始化，未经过完整 BPP 处理。所有 6 条 WARN 都指向它
+- [ ] 修复：构造器参数加 @Lazy（项目已有 TodoAutoConfiguration(@Lazy ToolFactory) 先例），打破提前实例化链
+- [ ] 验证：编译 + Docker 启动确认 WARN 消失
+
+## 2026-12-09：AGENTS.md 补充 Spring 容器启动常见错误规范
+
+**需求**：把 Spring 启动期常见错误（循环依赖、BeanPostProcessor 提前初始化等）的验证规则写入 AGENTS.md。
+**进度**：已结束（待用户确认）
+- [x] 新增「Spring 容器与启动规范」章节，覆盖：循环依赖、BeanPostProcessor 提前初始化、@PostConstruct 顺序、Bean 名称冲突、@Configuration 自调用、组件扫描、事务/AOP 失效
+- 不写配置绑定/全局配置相关内容（用户明确不需要）
+- [x] 速查清单补充对应勾选项
+- 验证：章节编号 一~八 连续；markdown 结构正常（纯文本 diff，无需编译）

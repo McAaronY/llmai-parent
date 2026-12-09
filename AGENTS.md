@@ -338,7 +338,64 @@ public Result<UserDto> create(@Valid @RequestBody UserCreateReq req) {
 
 ---
 
-## 七、速查清单（提交前自检）
+## 七、Spring 容器与启动规范（强制）
+
+> 本章针对本项目（Spring Boot）启动期最常见、最难排查的容器错误。**每次涉及 Spring Bean 定义、依赖注入、配置类、AOP 的改动，交付前必须逐条自查,并在启动日志中确认无相关告警。**
+
+### 7.1 循环依赖（Circular Dependency）
+
+典型报错：`The dependencies of some of the beans in the application context form a cycle`、`BeanCurrentlyInCreationException`。
+
+1. **禁止用“互相构造器注入”形成环**：A 构造器注入 B、B 构造器注入 A 一律不允许。
+2. 出现循环依赖时**先改设计**,不要靠 `@Lazy` 临时打补丁掩盖：`@Lazy` 只可用于 BeanPostProcessor 依赖、回调型依赖等明确合理的延迟场景（见 7.2）。
+3. 常见解法：抽取第三方 Bean 持有公共逻辑、用事件（`ApplicationEventPublisher`）解耦双向调用、把其中一方改为接口 + 回调。
+4. `@Async` / `@Transactional` 代理类参与循环依赖时更容易出错,优先从设计上拆开。
+5. 启动日志出现循环依赖相关 `WARN`/`ERROR` 不得交付,必须修复后重启验证。
+
+### 7.2 BeanPostProcessor 提前初始化（BeanPostProcessorChecker 告警）
+
+典型报错：`Bean 'xxx' is not eligible for getting processed by all BeanPostProcessors ... Is this bean getting eagerly injected/applied to a currently created BeanPostProcessor [yyy]?`
+
+1. **BeanPostProcessor（BPP）不能用构造器直接注入业务 Bean**。容器必须先创建 BPP 再创建普通 Bean,直接注入会让依赖（及整条依赖链）被提前实例化、跳过后置处理,造成 AOP 代理、`@Async`、`@Transactional` 等失效。
+2. BPP 依赖其它 Bean 时必须使用**延迟注入**：构造器参数加 `@Lazy`,或改为 `ObjectProvider<T>` / `BeanFactoryAware` 按需获取。
+   - 本项目参考写法：`TodoAutoConfiguration(@Lazy ToolFactory toolFactory)`、`AgentToolAnnotationProcessor(@Lazy ToolFactory, @Lazy ObjectMapper)`。
+3. BPP 本身若无需被代理,可用 `ROLE_INFRASTRUCTURE` 标记（实现 `PriorityOrdered` 或使用 `@Role(BeanDefinition.ROLE_INFRASTRUCTURE)`）。
+4. 每次新增/修改 BPP 后**必须看启动日志**：出现 `BeanPostProcessorChecker` 告警视为未通过,按上述方式修复。
+
+### 7.3 Bean 初始化顺序（@PostConstruct / ApplicationRunner）
+
+1. **禁止在 `@PostConstruct` 里做“依赖其它 Bean 已初始化完毕”的假设**：Bean 创建顺序不保证,被依赖的 Bean 可能尚未完成增强。
+2. 需要“所有 Bean 都就绪后”执行的逻辑,用 `ContextRefreshedEvent` 监听或 `ApplicationRunner` / `CommandLineRunner`,不要用 `@PostConstruct`。
+   - 本项目参考：`AgentBootstrap` 把工具自动绑定放在 `onContextRefreshed(ContextRefreshedEvent)`,而非 `@PostConstruct`。
+3. 静态字段持有 Spring Bean、静态块里取 Bean 一律禁止。
+4. 初始化逻辑必须幂等：容器可能重启或刷新上下文,重复执行不能产生重复数据/重复注册。
+
+### 7.4 Bean 名称冲突与组件扫描
+
+1. 同一个接口/类**不要注册两个同名 Bean**：`ConflictingBeanDefinitionException`、`BeanDefinitionOverrideException` 一律视为错误,不得靠开启覆盖开关（`spring.main.allow-bean-definition-overriding=true`）掩盖。
+2. `@MapperScan` / `@ComponentScan` 的扫描范围必须精确,禁止为图省事扫描整个父包导致重复注册或误扫其它模块（本项目曾因 `@MapperScan` 误扫 app.module 出错）。
+3. 通过注解（如 `@Component`）和 `@Bean` 方法双重注册同一实例时,只保留一种方式。
+
+### 7.5 AOP 代理失效（@Transactional / @Async / 切面）
+
+1. **禁止同类内部方法自调用**触发 `@Transactional` / `@Async` / 自定义切面（代理绕不过去,注解不生效）；需要时拆到另一个 Bean,或通过 `AopContext.currentProxy()`（需显式开启暴露代理）。
+2. 被代理的方法必须是 `public`,且所在类不能被 `final` 修饰、方法不能被 `final`/`static` 修饰。
+3. `@Transactional` 只标注在 Service 层公开方法上,遵循第五章事务规范；`private` 方法上的 `@Transactional` 无效且禁止使用。
+4. 因 7.2 的提前初始化导致代理未生成的 Bean,事务/异步同样失效——修 BPP 问题即修此类问题。
+5. 涉及事务/异步的改动,必须写测试验证注解确实生效（事务回滚、异步线程切换）,不能只看“没报错”。
+
+### 7.6 启动验证要求
+
+1. 任何涉及 Spring Bean/依赖注入/配置类/AOP 的改动,**必须在容器启动日志中确认**：
+   - 无 `BeanPostProcessorChecker` 告警；
+   - 无循环依赖报错；
+   - 无 `BeanCreationException` / `NoSuchBeanDefinitionException` / `UnsatisfiedDependencyException`；
+   - 出现 `Started XxxApplication` 且耗时正常。
+2. 上述任一条件不满足,不得告知用户“完成”。
+
+---
+
+## 八、速查清单（提交前自检）
 
 - [ ] 需求已拆分为功能点文档
 - [ ] 代码符合项目架构，无特殊技巧
@@ -365,6 +422,12 @@ public Result<UserDto> create(@Valid @RequestBody UserCreateReq req) {
 - [ ] 分页、集合、文件均有数量/大小上限
 - [ ] 校验规则有对应测试用例且全部通过
 - [ ] 测试端口已关闭，接口均返回 200
+- [ ] 无循环依赖（构造器互相注入）；未用 `@Lazy` 掩盖设计问题
+- [ ] 新增/修改的 BeanPostProcessor 依赖已用 `@Lazy` 延迟注入，启动日志无 `BeanPostProcessorChecker` 告警
+- [ ] 需全部 Bean 就绪后执行的逻辑放在 `ContextRefreshedEvent`/`ApplicationRunner`,不在 `@PostConstruct`
+- [ ] 无 Bean 名称冲突、未靠 bean-definition-overriding 掩盖；`@MapperScan`/`@ComponentScan` 范围精确
+- [ ] `@Transactional`/`@Async` 无同类自调用，代理类/方法非 final、方法为 public
+- [ ] Spring 相关改动已在启动日志确认：`Started XxxApplication` 且无容器告警/异常
 - [ ] **测试已在 Docker 镜像中验证通过**（`mvn package` → `docker build` → 容器启动验证）
 - [ ] 构建/部署命令已拆分为单步执行，未用 `&&` 串成长命令（避免终端卡死与失败点不可定位）
 - [ ] 工作区无备份/临时/编译产物/调试日志文件
