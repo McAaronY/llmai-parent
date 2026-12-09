@@ -384,14 +384,21 @@ public Result<UserDto> create(@Valid @RequestBody UserCreateReq req) {
 4. 因 7.2 的提前初始化导致代理未生成的 Bean,事务/异步同样失效——修 BPP 问题即修此类问题。
 5. 涉及事务/异步的改动,必须写测试验证注解确实生效（事务回滚、异步线程切换）,不能只看“没报错”。
 
-### 7.6 启动验证要求
+### 7.6 启动禁止出现严重 WARN / ERROR（强制）
 
-1. 任何涉及 Spring Bean/依赖注入/配置类/AOP 的改动,**必须在容器启动日志中确认**：
-   - 无 `BeanPostProcessorChecker` 告警；
-   - 无循环依赖报错；
-   - 无 `BeanCreationException` / `NoSuchBeanDefinitionException` / `UnsatisfiedDependencyException`；
-   - 出现 `Started XxxApplication` 且耗时正常。
-2. 上述任一条件不满足,不得告知用户“完成”。
+**项目启动日志中不允许出现严重 WARN 或 ERROR。** 任何涉及 Spring Bean/依赖注入/配置类/AOP 的改动,必须在容器启动日志中逐项确认。
+
+1. **以下属于严重项,出现任意一个即视为启动验证失败,必须修复后重启确认**：
+   - `BeanPostProcessorChecker` 告警（BPP 提前初始化,见 7.2）；
+   - 循环依赖相关 `WARN`/`ERROR`（见 7.1）；
+   - Bean 创建/注入异常：`BeanCreationException` / `NoSuchBeanDefinitionException` / `UnsatisfiedDependencyException` / `BeanDefinitionOverrideException`；
+   - **重复注册告警**：如 `Agent xxx 已存在，执行覆盖注册`、`ConflictingBeanDefinitionException`——同一 Bean/名称被注册两次,必须查清来源只保留一处（见 7.4）；
+   - **MyBatis/组件扫描失败**：`Skipping MapperFactoryBean ...`、`No MyBatis mapper was found in ...`——扫描包配置错误或重复扫描（见 7.4）；
+   - **AOP 代理异常告警**：`CglibAopProxy - Public final method ...`——说明有 final 方法所在类被意外代理（见 7.5）,检查它为何被代理,不要放任；
+   - 任何 `ERROR` 级别日志。
+2. **可接受的良性提示**（无需处理,但需在交付说明中列出以自证已逐条核对）：配置不全导致的功能降级提示（如 GitHub 仓库功能未配置）、第三方库 classpath 回退提示（如 netty DNS provider fallback）、可选目录不存在的提示（如 skills 目录）。若某条良性提示**由本次改动引入**,则仍须修复。
+3. 验证方式：按第八章要求构建镜像并在容器中启动,抓取完整启动日志逐条核对上述清单；确认出现 `Started XxxApplication` 且耗时正常。
+4. 上述任一条不满足,不得告知用户“完成”。
 
 ---
 
@@ -427,6 +434,8 @@ public Result<UserDto> create(@Valid @RequestBody UserCreateReq req) {
 - [ ] 需全部 Bean 就绪后执行的逻辑放在 `ContextRefreshedEvent`/`ApplicationRunner`,不在 `@PostConstruct`
 - [ ] 无 Bean 名称冲突、未靠 bean-definition-overriding 掩盖；`@MapperScan`/`@ComponentScan` 范围精确
 - [ ] `@Transactional`/`@Async` 无同类自调用，代理类/方法非 final、方法为 public
+- [ ] 启动日志**零严重 WARN/ERROR**：无 BPP 告警、无循环依赖、无 Bean 创建/注入异常、无重复注册、无 Mapper/组件扫描失败、无 CglibAopProxy 告警
+- [ ] 启动日志中的良性提示已逐条核对并在交付说明中列出，无本次改动引入的告警
 - [ ] Spring 相关改动已在启动日志确认：`Started XxxApplication` 且无容器告警/异常
 - [ ] **测试已在 Docker 镜像中验证通过**（`mvn package` → `docker build` → 容器启动验证）
 - [ ] 构建/部署命令已拆分为单步执行，未用 `&&` 串成长命令（避免终端卡死与失败点不可定位）
