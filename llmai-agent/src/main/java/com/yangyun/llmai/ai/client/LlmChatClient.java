@@ -908,7 +908,11 @@ public class LlmChatClient {
 
     // 请求前把原模型记入重试序列（回切用），备用模型失败后再用原模型请求一次。
     List<ResolvedConfig> retries =
-        buildRetryConfigs(config, props.getFallbackModels(), props.getRetryMaxAttempts());
+        buildRetryConfigs(
+            config,
+            props.getFallbackModels(),
+            props.getRetryMaxAttempts(),
+            resolveFallbackConfig(config));
     for (int i = 0; i < retries.size(); i++) {
       ResolvedConfig retryConfig = retries.get(i);
       log.warn(
@@ -942,15 +946,42 @@ public class LlmChatClient {
         : requestExecutor.chat(config, messages, tools);
   }
 
+  /** 根据 llm.fallback.* 构造跨供应商备用配置；未配置 model 时返回 null（退回同网关换名）。 */
+  private ResolvedConfig resolveFallbackConfig(ResolvedConfig original) {
+    AgentConfigProperties.Fallback fb = props.getFallback();
+    if (fb == null || fb.getModel() == null || fb.getModel().isBlank()) {
+      return null;
+    }
+    String baseUrl = notBlank(fb.getBaseUrl()) ? fb.getBaseUrl() : original.baseUrl();
+    String apiKey = notBlank(fb.getApiKey()) ? fb.getApiKey() : original.apiKey();
+    return new ResolvedConfig(
+        baseUrl,
+        apiKey,
+        fb.getModel(),
+        original.temperature(),
+        original.maxTokens(),
+        original.memoryEnabled(),
+        original.contextWindow());
+  }
+
+  private static boolean notBlank(String value) {
+    return value != null && !value.isBlank();
+  }
+
   /**
-   * 构造重试模型序列（不含原模型本身的首请求）：备用模型首选 + 回切原模型。 次数受 {@code llm.retry-max-attempts}
-   * 限制；备用模型为空或与原模型相同时只回切原模型。
+   * 构造重试模型序列（不含原模型本身的首请求）：备用模型 + 回切原模型。 次数受 {@code llm.retry-max-attempts} 限制；优先用跨供应商 fallback
+   * 配置，否则退回同网关换模型名。
    */
   static List<ResolvedConfig> buildRetryConfigs(
-      ResolvedConfig original, List<String> fallbacks, int retryMaxAttempts) {
+      ResolvedConfig original,
+      List<String> fallbacks,
+      int retryMaxAttempts,
+      ResolvedConfig fallbackConfig) {
     int maxAttempts = Math.max(0, retryMaxAttempts);
     List<ResolvedConfig> retries = new ArrayList<>(maxAttempts);
-    if (fallbacks != null) {
+    if (fallbackConfig != null && !fallbackConfig.model().equals(original.model())) {
+      retries.add(fallbackConfig);
+    } else if (fallbackConfig == null && fallbacks != null) {
       for (String model : fallbacks) {
         if (model != null && !model.isBlank() && !model.equals(original.model())) {
           retries.add(copyWithModel(original, model));
@@ -968,7 +999,10 @@ public class LlmChatClient {
     return retries;
   }
 
-  /** 复用原请求的连接与参数，仅替换模型名（备用模型经同一网关暴露）。 */
+  /**
+   * 复用原请求的连接与参数，仅替换模型名（同网关换名回退，供 llm.fallback.model 未配置时使用）。
+   * 约束：fallback-models 配的模型必须在此 baseUrl 上真实可用；跨供应商回退走 resolveFallbackConfig。
+   */
   private static ResolvedConfig copyWithModel(ResolvedConfig config, String model) {
     return new ResolvedConfig(
         config.baseUrl(),

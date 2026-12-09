@@ -23,6 +23,40 @@ public class AgentConfigProperties {
   /** 请求失败后的最大重试次数（不含首请求）。依次尝试备用模型、回切原模型。 */
   private int retryMaxAttempts = 2;
 
+  /** 备用重试模型（可跨供应商）：llm.fallback.*，凭据从 .env 读取。 */
+  private Fallback fallback = new Fallback();
+
+  /** 跨供应商备用模型配置。model 为空时退回同网关换模型名的旧行为。 */
+  public static class Fallback {
+    private String baseUrl = "";
+    private String apiKey = "";
+    private String model = "";
+
+    public String getBaseUrl() {
+      return baseUrl;
+    }
+
+    public void setBaseUrl(String baseUrl) {
+      this.baseUrl = baseUrl;
+    }
+
+    public String getApiKey() {
+      return apiKey;
+    }
+
+    public void setApiKey(String apiKey) {
+      this.apiKey = apiKey;
+    }
+
+    public String getModel() {
+      return model;
+    }
+
+    public void setModel(String model) {
+      this.model = model;
+    }
+  }
+
   /** LLM HTTP 客户端实现类型：jdk / okhttp（可撤换，见 docs/modules/llmai-agent.md） */
   private String httpClientType = "jdk";
 
@@ -647,6 +681,14 @@ public class AgentConfigProperties {
 
   public void setRetryMaxAttempts(int retryMaxAttempts) {
     this.retryMaxAttempts = retryMaxAttempts;
+  }
+
+  public Fallback getFallback() {
+    return fallback;
+  }
+
+  public void setFallback(Fallback fallback) {
+    this.fallback = fallback;
   }
 
   public String getHttpClientType() {

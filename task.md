@@ -660,3 +660,21 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] Kotlin 残留判定：CVE-2026-53914 是 Kotlin **构建缓存元数据**反序列化（编译器构建期），实际 jar 是 okhttp 传递的 kotlin-stdlib 运行时库不含该逻辑；Boot 4.1.3 BOM 仍锁 2.3.21，强升 2.4.20 破坏 BOM 一致性 → 判定误报，不升级
 - [ ] 最终验证：全量单测（预期 2 个预存 AgentConfigBootstrapTest 断言失败）+ 容器启动
 - [x] 最终验证：全量单测 931（2 个预存 AgentConfigBootstrapTest 断言失败，与升级无关）；mvn package 成功；Docker 容器 Started AppApplication(145s) + HikariPool 启动正常；容器已停止
+
+## 2026-12-09：修复 agent 超时重试仍失败（备用模型配置错误）
+
+**需求**：日志 `子 Agent blogAgent 执行失败`（logs/app.log:2650）显示重试机制生效但仍失败，用户追问原因。
+
+**进度**：进行中
+- [x] 根因：重试本身正常工作（日志有 1/2、2/2 次重试），但 `fallback-models: openrouter/free` 是无效配置——当前网关 `developer.amd.com.cn/radeon` 的模型列表（/models，共 16 个）里根本没有 openrouter/free 或任何 free 模型，切备用必然 404；回切主模型又 60s 超时（dev read-timeout=60s）。重试只是把失败从 1 次变 3 次
+- [x] 实测网关可用模型：DeepSeek-V4-Flash（HTTP 200 / 1.7s / 支持 tools）；选定为 fallback
+- [ ] 修复：application.yml fallback-models: openrouter/free → DeepSeek-V4-Flash；修正 LlmChatClient.copyWithModel 注释（fallback 必须同网关可用）
+- [ ] 验证：单测 + 编译 + Docker 容器启动
+
+**进展（2026-12-09）**：
+- [x] 跨供应商 fallback 实现：AgentConfigProperties.Fallback(llm.fallback.*) + LlmChatClient.resolveFallbackConfig/buildRetryConfigs 第4参；第一次重试用独立 baseUrl/apiKey/model，第二次回切原模型
+- [x] .env / local.env 配 LLM_FALLBACK_*（ModelScope / deepseek-ai/DeepSeek-V4.1-Flash-1017，gitignore 不入库）；application.yml 加占位符
+- [x] BlogTools 冗余问题：删除 BlogTools.java（4 个提示词模板工具 writeBlog/polishText/generateTitle/generateSummary 返回的 prompt 与 system-prompt 重复且冲突）；IntentRouter 路由提示词规则 6 改为"写作类 → blogAgent"
+- [x] 配置分层纠正：主配置 application.yml 删除 blogAgent 块（环境差异配置不该放公共配置）；dev 的 blogAgent 改为完整定义（system-prompt + httpGet/图片工具，去掉已删除的 4 个写作工具）
+- [x] 验证：YAML 三文件 ruby 解析通过；llmai-agent 324 测试全过（0 失败/0 错误/12 跳过）；app 编译通过
+- [x] 还原他人改动的 AppApplication.java（未混入提交）
