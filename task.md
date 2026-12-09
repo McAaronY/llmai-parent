@@ -777,3 +777,10 @@ RAG 不可用时检索返回空、聊天链路不受影响。
   3. 工具清单 source 直接取 ToolExecutor 枚举（只有 BACKEND/FRONTEND）且未排除 FRONTEND 工具 → 改为契约值 FUNCTION/KNOWLEDGE_BASE，并过滤 executor=FRONTEND
   4. 缺单条 content 长度上限与 arguments 必填参数（schema.required）校验 → 补齐（32K 上限、缺参返回 400 且不调用工具）
 - 单测：BrowserAgentControllerTest 由 5 例增至 11 例，全部通过
+
+### 2026-12-09 浏览器 Agent 阶段一~三实施完成（teams 协作）
+- 后端提交 4e0dcbe（三接口+browserCallable 白名单+5 单测）、d061b06（502/504 错误码、隔离线程池超时 120s/60s、source 契约修正、参数校验、补至 11 单测）
+- 前端提交 d540ad0（agent-store 单例+模块隔离/组件共享、agent-runtime 工具循环、browser-agent-api、全局面板挂 layout、MES 工单注册/注销、17 单测）
+- 验证（主 agent 复核）：后端 BrowserAgentControllerTest 11/11 通过；前端 agent-browser 2 文件 17/17 通过；两端工作区干净（前端仅剩他人 admin-redis-keys.tsx 改动，未碰）
+- teams 配置：backend/frontend 均用 amd/Qwen4-35B-A3B（用户指定；Hy4-flash 两次陷入读代码循环零产出，已弃用）；leader 无法运行时改模型
+- 遗留：univer/flowable/oa 模块工具未接入；历史记忆/语义 JSON→合法 BPMN XML 工具属后续阶段
