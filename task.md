@@ -784,3 +784,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - 验证（主 agent 复核）：后端 BrowserAgentControllerTest 11/11 通过；前端 agent-browser 2 文件 17/17 通过；两端工作区干净（前端仅剩他人 admin-redis-keys.tsx 改动，未碰）
 - teams 配置：backend/frontend 均用 amd/Qwen4-35B-A3B（用户指定；Hy4-flash 两次陷入读代码循环零产出，已弃用）；leader 无法运行时改模型
 - 遗留：univer/flowable/oa 模块工具未接入；历史记忆/语义 JSON→合法 BPMN XML 工具属后续阶段
+
+## 2026-12-10：浏览器 Agent 阶段四——接入 univer / flowable / oa 三模块
+
+**需求**：延续浏览器 Agent 任务，把剩余三个模块接入（MES 已完成垂直切片）。
+**进度**：进行中
+- [x] 调研三模块注入点：OA 有 useLeaveForm 的 fill action；univer 有 UniverView + UniverContext 实例；flowable 有 BpmnViewerRef.reload
+- [x] 实现三模块接入：oa_fill_leave（dispatch fill + ISO 时间转换 + 请假类型白名单）、univer_set_range（组件能力 setRangeValues，单实例）、flowable_load_bpmn（viewerRef.reload + 回填 key/name）；均挂载注册/卸载注销
+- [x] 验证：tsc 通过；vitest 全量 94 文件 961 测试通过；pnpm build 成功
+- 进度：已结束（待用户确认）
+- 遗留：三模块工具在 store 已有 17 例覆盖下靠 tsc + 全量测试保障，未新增组件渲染级单测（univer/bpmn-js 依赖 DOM API，渲染测试成本高）
