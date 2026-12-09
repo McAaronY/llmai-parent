@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Map;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.ReflectionUtils;
@@ -23,7 +24,12 @@ public class AgentToolAnnotationProcessor implements BeanPostProcessor {
   private final ToolFactory toolFactory;
   private final ObjectMapper objectMapper;
 
-  public AgentToolAnnotationProcessor(ToolFactory toolFactory, ObjectMapper objectMapper) {
+  /**
+   * 依赖加 @Lazy：BeanPostProcessor 必须先于普通 Bean 创建，若构造器直接注入会造成 ToolFactory/ObjectMapper
+   * 及其依赖链提前实例化、跳过后置处理（启动期 BeanPostProcessorChecker 警告）。延迟到首次扫描回调时再解析。
+   */
+  public AgentToolAnnotationProcessor(
+      @Lazy ToolFactory toolFactory, @Lazy ObjectMapper objectMapper) {
     this.toolFactory = toolFactory;
     this.objectMapper = objectMapper;
   }
