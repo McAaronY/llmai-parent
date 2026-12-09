@@ -30,6 +30,7 @@ import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -114,7 +115,7 @@ public class BrowserAgentController {
   public Result<CompleteResponse> complete(@RequestBody CompleteRequest req) {
     validateMessages(req.messages());
     ResolvedConfig config = resolveConfig(req);
-    List<Map<String, Object>> tools = req.tools() == null ? List.of() : req.tools();
+    List<Map<String, Object>> tools = normalizeTools(req.tools());
     try {
       ChatResponse response =
           withTimeout(CALL_TIMEOUT, () -> requestExecutor.chat(config, req.messages(), tools));
@@ -287,6 +288,39 @@ public class BrowserAgentController {
     } catch (Exception e) {
       throw new IllegalStateException("知识库结果序列化失败", e);
     }
+  }
+
+  /**
+   * 把前端扁平工具 DTO 规范化为 OpenAI function calling 格式。 前端 /tools 返回 {name, description, inputSchema,
+   * source}，模型要求 {type:"function", function:{name, description, parameters}}。已是标准格式的原样保留。
+   */
+  private List<Map<String, Object>> normalizeTools(List<Map<String, Object>> rawTools) {
+    if (rawTools == null || rawTools.isEmpty()) return List.of();
+    List<Map<String, Object>> normalized = new ArrayList<>(rawTools.size());
+    for (Map<String, Object> tool : rawTools) {
+      if (tool == null) continue;
+      // 已是标准格式（带 type/function）的不再包装
+      if ("function".equals(tool.get("type")) && tool.get("function") instanceof Map) {
+        normalized.add(tool);
+        continue;
+      }
+      Object name = tool.get("name");
+      if (!(name instanceof String) || ((String) name).isBlank()) {
+        continue; // 非法工具定义直接丢弃，避免整批 400
+      }
+      Object schema = tool.get("inputSchema");
+      if (!(schema instanceof Map)) schema = Map.of();
+      Map<String, Object> function = new LinkedHashMap<>();
+      function.put("name", name);
+      Object description = tool.get("description");
+      if (description instanceof String) function.put("description", description);
+      function.put("parameters", schema);
+      Map<String, Object> wrapped = new LinkedHashMap<>();
+      wrapped.put("type", "function");
+      wrapped.put("function", function);
+      normalized.add(wrapped);
+    }
+    return normalized;
   }
 
   /** 校验 messages 的基本结构，格式错误快速失败。 */

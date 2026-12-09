@@ -794,3 +794,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 验证：tsc 通过；vitest 全量 94 文件 961 测试通过；pnpm build 成功
 - 进度：已结束（待用户确认）
 - 遗留：三模块工具在 store 已有 17 例覆盖下靠 tsc + 全量测试保障，未新增组件渲染级单测（univer/bpmn-js 依赖 DOM API，渲染测试成本高）
+
+## 2026-12-09：修复浏览器 Agent complete 工具格式导致模型 400
+
+**现象**：浏览器实测点"新增工单"→ 发指令 → 后端 error.log 报 `LLM request failed code:400`，网关错误 `invalid_literal expected "function" path=["tools",0,"type"]`。
+**根因**：/complete 把前端扁平工具 DTO（`{name, description, inputSchema, source}`）原样透传给模型；OpenAI function calling 协议要求 `{"type":"function","function":{"name","description","parameters"}}`。
+**进度**：已结束（待用户重启后端后重测）
+- [x] 修复：BrowserAgentController 加 normalizeTools，把扁平格式转标准格式（兼容已是标准格式的）；补单测
+- [x] 验证：BrowserAgentControllerTest 12/12 通过
+- 待用户重启 IDEA 后端后在浏览器重测"新增工单"指令
+- 附带：error.log 按预期只收录 ERROR，拆分方案工作正常

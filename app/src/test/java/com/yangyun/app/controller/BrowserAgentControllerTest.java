@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /** 浏览器 Agent 中转接口单测。 */
 class BrowserAgentControllerTest {
@@ -215,5 +216,31 @@ class BrowserAgentControllerTest {
     assertThat(items)
         .extracting(ToolMetaItem::source)
         .containsExactly("FUNCTION", "KNOWLEDGE_BASE");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void 扁平工具定义被规范化为OpenAI标准格式() throws Exception {
+    when(executor.chat(any(), any(), any()))
+        .thenReturn(
+            new ChatResponse(
+                List.of(new ChatResponse.Choice(0, new ChatMessage("assistant", "ok"), "stop")),
+                null));
+
+    Map<String, Object> schema =
+        Map.of("type", "object", "properties", Map.of("x", Map.of("type", "string")));
+    Map<String, Object> flatTool =
+        Map.of("name", "mes_fill", "description", "填表", "inputSchema", schema, "source", "LOCAL");
+    controller.complete(
+        new CompleteRequest(List.of(new ChatMessage("user", "hi")), List.of(flatTool), null, null));
+
+    ArgumentCaptor<List<Map<String, Object>>> captor = ArgumentCaptor.forClass(List.class);
+    verify(executor).chat(any(), any(), captor.capture());
+    Map<String, Object> sent = captor.getValue().get(0);
+    assertThat(sent).containsEntry("type", "function");
+    assertThat((Map<String, Object>) sent.get("function"))
+        .containsEntry("name", "mes_fill")
+        .containsEntry("description", "填表")
+        .containsEntry("parameters", schema);
   }
 }
