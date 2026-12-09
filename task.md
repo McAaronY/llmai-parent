@@ -804,3 +804,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 验证：BrowserAgentControllerTest 12/12 通过
 - 待用户重启 IDEA 后端后在浏览器重测"新增工单"指令
 - 附带：error.log 按预期只收录 ERROR，拆分方案工作正常
+
+## 2026-12-09：清理前端工具"同步到后端"死逻辑（方案 A）
+
+**需求**：新架构工具在前端 agent-store 注册即可；旧的"前端 functionCall 注册进后端函数工厂 + POST /api/tools/sync"逻辑不需要（后端实际无此端点，按钮 404）。旧 /agent 对话页保留，故 tool-registry/builtin-tools 保留。
+**进度**：已结束（待用户确认）
+- [x] 删除管理工具页"同步前端工具到后端"按钮、handleSync、syncing/syncResult 状态、SyncResultDialog
+- [x] 删除 syncFrontendTools API、SyncToolsResponse/SyncResultDialogProps 类型、CreateToolRequest 类型、serializeAllTools 序列化方法（及其 export），清理相关 i18n 文案/注释/测试
+- [x] 保留 tool-registry/builtin-tools（旧 /agent 对话页仍用 FRONTEND 工具在浏览器执行）
+- [x] 验证：tsc 通过；vitest 94 文件 960 测试全过；pnpm build 成功
+- 备注：后端本来就没有 /api/tools/sync 端点，原按钮一直是 404 死逻辑
