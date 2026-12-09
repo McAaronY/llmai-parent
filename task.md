@@ -703,3 +703,13 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 收紧 7.6 启动验证要求：零严重 WARN/ERROR 为硬性门槛，列举当前日志中已知严重项（重复注册 Agent、Mapper 扫描失败、CglibAopProxy final 方法、BeanPostProcessorChecker 等）与可接受的良性提示
 - [x] 速查清单补充对应勾选项
 - 验证：章节结构 7.1~7.6 连续；纯文档改动无需编译；外部反复改动的 AppApplication.java 已还原未混入
+
+## 2026-12-09：日志按级别拆分 error / warn
+
+**需求**：把 error 日志和 warn、error 日志分开，便于排查启动告警。
+**进度**：进行中
+- [x] 调研：当前 logback-spring.xml 只有单一 FILE appender（app.log 全量混写），logs/ 已被 gitignore
+- [x] 新增 error.log（仅 ERROR）、warn.log（仅 WARN）两个 RollingFileAppender（LevelFilter 精确级别，避免重复写入）；app.log 保留全量兼容现有文档/脚本
+- [x] 静态验证：XML 解析通过
+- 未验证：容器启动后三文件实际落盘（用户此前叫停过打包容器，本次未擅自启动）
+- 进度：已结束（待用户确认；若需求是三文件互斥即 app.log 不含 WARN/ERROR，需改方案）

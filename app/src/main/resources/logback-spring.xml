@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   日志配置（对应 Go logrus + file-rotatelogs）：
-  双写控制台与 ./logs/app.log，按天切割，保留 7 天，时间格式 yyyy-MM-dd HH:mm:ss.SSS。
+  控制台 + 三个按级别分工的文件，均按天切割、保留 7 天，时间格式 yyyy-MM-dd HH:mm:ss.SSS：
+    logs/app.log  —— 全量（INFO/WARN/ERROR），兼容既有排查文档；
+    logs/warn.log —— 仅 WARN；
+    logs/error.log —— 仅 ERROR。
+  warn/error 用 LevelFilter 精确匹配级别，同一条日志只落对应文件，不与 app.log 之外的文件重复。
+
 
   注意：这里不做任何内容截断 —— 日志内容长度由 llm.log.max-payload-chars 控制
   （dev = 0 全量，含完整 prompt 与模型响应；prod = 2000），见 com.yangyun.llmai.ai.log.LogText。
@@ -36,9 +41,49 @@
         </encoder>
     </appender>
 
+    <!-- 仅 WARN：与 error.log 按级别精确分工，互不重复 -->
+    <appender name="WARN_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <filter class="ch.qos.logback.classic.filter.LevelFilter">
+            <level>WARN</level>
+            <onMatch>ACCEPT</onMatch>
+            <onMismatch>DENY</onMismatch>
+        </filter>
+        <file>${LOG_DIR}/warn.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/warn.%d{yyyy-MM-dd}.log</fileNamePattern>
+            <maxHistory>7</maxHistory>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 仅 ERROR -->
+    <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <filter class="ch.qos.logback.classic.filter.LevelFilter">
+            <level>ERROR</level>
+            <onMatch>ACCEPT</onMatch>
+            <onMismatch>DENY</onMismatch>
+        </filter>
+        <file>${LOG_DIR}/error.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/error.%d{yyyy-MM-dd}.log</fileNamePattern>
+            <maxHistory>7</maxHistory>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="FILE"/>
+        <appender-ref ref="WARN_FILE"/>
+        <appender-ref ref="ERROR_FILE"/>
     </root>
 
 </configuration>
