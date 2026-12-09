@@ -731,3 +731,29 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 **决策**：用户选择先不管（方案 C）。
 **后续可选修复**：去掉 ObjectMapper 的 @Lazy（可能让 BPP 告警回归）；或改 BeanFactoryAware 按需取依赖（最彻底，无代理副作用）。
 **进度**：已记录，不修改代码。
+
+## 2026-12-09：前端集成工具调用（浏览器 Agent）新任务
+
+**需求**：重构前端 Agent,后端只做中转（调模型 API、返回结果），不做角色定义、不在 loop 里等前端回调；前端负责 Agent 管理与工具执行；后端提供工具清单（后端 MCP/指定函数/知识库查询）给前端；前端 Agent 为全局能力,可在任意模块复用（流程图自动补 XML/表单初始值等）。
+**旧版问题**：`/api/ai/chat` → pendingToolCalls → 前端执行 → `/api/ai/chat/tools/callback` → 后端 `conversationService.resume()` 从 Redis 恢复会话继续推理（后端 loop 等前端，不合理）；浏览器工具调用版效果不理想。
+**进度**：思考方案中（用户要求先说思路，暂不写码）
+- [x] 调研旧机制：AiRouterController.chat/toolsCallback、AgentToolAnnotationProcessor FRONTEND 工具、前端 agent-tool-executor.executePendingTools（while 循环 callback）
+- [x] 输出初版方案供用户确认
+- [x] 结合前端 my-world + 后端 llmai-parent 做可行性分析（后端底层能力/前端工具生态/状态方案均核实）
+- 进度：可行性分析中
+
+### 多模块接入补充分析（univer/flowable/oa/mes）
+- 前端四模块均存在清晰注入点：univer 有 UniverContext + univer-api（setRangeValues/setCellValue/createWorkbookFromSnapshot 等）；mes 有 MesDrillDownContext + 三个表单 hook（use-work-order-form 等均已有 fill/field dispatch）；flowable 有 BpmnViewerRef.saveXML/importXML；oa 有 create/edit-*dialog 表单
+- 结论：可行性提高——自动填表/生成内容都能通过现成 API 注入，无需大改模块
+- 新增风险：工具 handler 的注册/注销生命周期（模块卸载后悬空引用）；四模块工具 schema 需统一规范
+
+### 全局 Agent（浏览器 Agent）设计决策汇总（用户已确认）
+1. 当前模块按 Next.js 路由自动推断，store 存 activeModule
+2. 业务能力按模块硬隔离：OA agent 只能调 OA 工具、MES 只能调 MES 工具（businessHandlers 按 module 分区，执行时只取 activeModule）
+3. 组件能力跨模块可用：univer 这类组件只要页面存在即可调用（componentHandlers 按实例注册，不按模块隔离）
+4. store 形态：模块级单例 + useSyncExternalStore（沿用 loading-store/theme 模式），不引入新状态库
+5. 业务表单保持组件内 useReducer 不动，模块挂载时把操作句柄（fill 等）注册进 store，卸载时注销
+6. 给模型的工具列表只发「当前模块业务工具 + 已挂载组件工具」
+7. 页面 univer 只允许单个实例（无需多实例路由，取唯一活跃实例即可）
+8. 后端只做中转：不做角色定义、不在 loop 等前端；前端持有对话状态与循环
+9. 旧 /api/ai/chat + callback 保留，渐进迁移
