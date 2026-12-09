@@ -18,13 +18,22 @@ public class ToolDefinition {
   /** 结果是否允许进 functionCall 缓存（有副作用的工具设 false） */
   private final boolean cacheable;
 
+  /** 是否允许浏览器 Agent 通过 /api/browser-agent 暴露与执行，默认 false */
+  private final boolean browserCallable;
+
   private ToolDefinition(
-      ToolMeta meta, ToolHandler handler, boolean sync, ToolExecutor executor, boolean cacheable) {
+      ToolMeta meta,
+      ToolHandler handler,
+      boolean sync,
+      ToolExecutor executor,
+      boolean cacheable,
+      boolean browserCallable) {
     this.meta = meta;
     this.handler = handler;
     this.sync = sync;
     this.executor = executor == null ? ToolExecutor.BACKEND : executor;
     this.cacheable = cacheable;
+    this.browserCallable = browserCallable;
   }
 
   public static Builder builder(String name, String description) {
@@ -52,6 +61,11 @@ public class ToolDefinition {
     return cacheable;
   }
 
+  /** 是否对浏览器 Agent 可见、可由浏览器 Agent 执行 */
+  public boolean isBrowserCallable() {
+    return browserCallable;
+  }
+
   public String name() {
     return meta.funcName();
   }
@@ -64,6 +78,7 @@ public class ToolDefinition {
     private boolean sync = false;
     private ToolExecutor executor = ToolExecutor.BACKEND;
     private boolean cacheable = true;
+    private boolean browserCallable = false;
     private ToolHandler handler;
 
     private Builder(String name, String description) {
@@ -125,6 +140,12 @@ public class ToolDefinition {
       return this;
     }
 
+    /** 是否允许浏览器 Agent 暴露与执行；默认 false，必须显式开启 */
+    public Builder browserCallable(boolean browserCallable) {
+      this.browserCallable = browserCallable;
+      return this;
+    }
+
     public ToolDefinition build() {
       if (handler == null && executor == ToolExecutor.BACKEND) {
         throw new IllegalStateException("工具 " + name + " 缺少 handler");
@@ -134,7 +155,8 @@ public class ToolDefinition {
           handler,
           sync,
           executor,
-          cacheable);
+          cacheable,
+          browserCallable);
     }
   }
 }

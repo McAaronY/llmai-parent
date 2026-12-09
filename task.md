@@ -757,3 +757,9 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 7. 页面 univer 只允许单个实例（无需多实例路由，取唯一活跃实例即可）
 8. 后端只做中转：不做角色定义、不在 loop 等前端；前端持有对话状态与循环
 9. 旧 /api/ai/chat + callback 保留，渐进迁移
+
+### 2026-12-09 teams 并行尝试记录（失败，改由主 agent 实现）
+- 用 teams 派 backend/frontend 两 worker 并行实现本设计，均使用 amd/Hy4-flash
+- 结果：两 worker 陷入读代码循环（backend 82 次工具调用/1.9M tokens、frontend 45 次/1.1M tokens），零文件产出；frontend 的 cwd 还停在后端仓库
+- 已 kill 两 worker 并 team_done；改由主 agent 自己按阶段实现
+- 教训：worker 能力/上下文不足以承接跨两个仓库的大任务，任务描述过长也会加剧；后续若再用 teams 需：拆小任务、指定 cwd、要求第一步就落文件
