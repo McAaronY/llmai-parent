@@ -3,7 +3,9 @@ package com.yangyun.app.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,9 +21,12 @@ import com.yangyun.llmai.ai.client.model.ChatMessage;
 import com.yangyun.llmai.ai.client.model.ChatResponse;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.tool.ToolDefinition;
+import com.yangyun.llmai.ai.tool.ToolExecutor;
 import com.yangyun.llmai.ai.tool.ToolFactory;
+import com.yangyun.llmai.ai.tool.ToolOutcome;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.rag.service.RagRetriever;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,14 +77,14 @@ class BrowserAgentControllerTest {
   }
 
   @Test
-  void 空messages返回400() {
+  void 空messages返回400() throws Exception {
     assertThatThrownBy(
             () -> controller.complete(new CompleteRequest(List.of(), List.of(), null, null)))
         .isInstanceOf(BusinessException.class);
   }
 
   @Test
-  void 非法role返回400() {
+  void 非法role返回400() throws Exception {
     assertThatThrownBy(
             () ->
                 controller.complete(
@@ -109,5 +114,106 @@ class BrowserAgentControllerTest {
     when(toolFactory.get("be_closed")).thenReturn(null);
     assertThatThrownBy(() -> controller.execute(new ExecuteToolRequest("be_closed", Map.of())))
         .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void 工具名与参数为空均返回400() {
+    assertThatThrownBy(() -> controller.execute(new ExecuteToolRequest(" ", Map.of())))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("工具名不能为空");
+
+    when(toolFactory.get("be_open"))
+        .thenReturn(ToolDefinition.builder("be_open", "开放工具").handler(args -> "ok").build());
+    // arguments 为 null 时走空参数，由工具自身校验；这里只验证不会被 NPE 穿透
+    assertThatThrownBy(() -> controller.execute(new ExecuteToolRequest("be_open", null)))
+        .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void 工具执行失败返回可读错误码502() {
+    ToolDefinition open =
+        ToolDefinition.builder("be_open", "开放工具")
+            .handler(args -> "ok")
+            .browserCallable(true)
+            .build();
+    when(toolFactory.get("be_open")).thenReturn(open);
+    when(toolFactory.invokeOutcome(eq("be_open"), any())).thenReturn(ToolOutcome.error("下游服务异常"));
+
+    assertThatThrownBy(() -> controller.execute(new ExecuteToolRequest("be_open", Map.of("a", 1))))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("工具执行失败");
+  }
+
+  @Test
+  void 开放工具缺少必填参数返回400() {
+    ToolDefinition open =
+        ToolDefinition.builder("be_open", "开放工具")
+            .schema(Map.of("type", "object", "required", List.of("city")))
+            .handler(args -> "ok")
+            .browserCallable(true)
+            .build();
+    when(toolFactory.get("be_open")).thenReturn(open);
+
+    // 缺少 schema 声明的必填参数 city，快速失败，不把非法参数送给工具
+    assertThatThrownBy(
+            () -> controller.execute(new ExecuteToolRequest("be_open", Map.of("other", "x"))))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("city");
+    verify(toolFactory, never()).invokeOutcome(any(), any());
+  }
+
+  @Test
+  void 消息超过200条返回400() throws Exception {
+    List<ChatMessage> messages = new ArrayList<>();
+    for (int i = 0; i < 201; i++) {
+      messages.add(new ChatMessage("user", "hi"));
+    }
+
+    assertThatThrownBy(
+            () -> controller.complete(new CompleteRequest(messages, List.of(), null, null)))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("messages 条数超过上限");
+  }
+
+  @Test
+  void 模型调用异常返回502且不泄露供应商信息() throws Exception {
+    when(executor.chat(any(), any(), any()))
+        .thenThrow(new RuntimeException("upstream key=sk-secret"));
+
+    assertThatThrownBy(
+            () ->
+                controller.complete(
+                    new CompleteRequest(
+                        List.of(new ChatMessage("user", "hi")), List.of(), null, null)))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            e -> {
+              BusinessException be = (BusinessException) e;
+              assertThat(be.getCode()).isEqualTo(502);
+              assertThat(be.getMessage()).doesNotContain("sk-secret");
+            });
+  }
+
+  @Test
+  void 前端执行器工具不出现在清单中() {
+    ToolDefinition frontend =
+        ToolDefinition.builder("fe_click", "浏览器点击")
+            .handler(args -> "ok")
+            .executor(ToolExecutor.FRONTEND)
+            .browserCallable(true)
+            .build();
+    ToolDefinition backend =
+        ToolDefinition.builder("be_open", "开放工具")
+            .handler(args -> "ok")
+            .browserCallable(true)
+            .build();
+    when(toolFactory.all()).thenReturn(List.of(frontend, backend));
+
+    List<ToolMetaItem> items = controller.tools().getData();
+
+    assertThat(items).extracting(ToolMetaItem::name).doesNotContain("fe_click");
+    assertThat(items)
+        .extracting(ToolMetaItem::source)
+        .containsExactly("FUNCTION", "KNOWLEDGE_BASE");
   }
 }

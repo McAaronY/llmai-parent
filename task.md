@@ -1,5 +1,10 @@
 # 任务记录
 
+## 2026-12-09（浏览器 Agent 后端中转接口，团队任务 #1）
+
+**需求**：按 `docs/design/BROWSER_AGENT_DESIGN.md` 第四、六章实现 `/api/browser-agent` 三个接口（complete/tools/tools/execute）、ToolDefinition 的 browserCallable 白名单、三段式响应与单测。
+**进度**：开始 → 进行中（后端 worker agent1 承接，先读设计第三/四/六章完成）
+
 ## 2026-12-07（会签多实例子任务被范围指派覆盖 —— 阻塞级缺陷修复）
 
 **时间**：2026-12-07 01:30 ~ 02:00
@@ -763,3 +768,12 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - 结果：两 worker 陷入读代码循环（backend 82 次工具调用/1.9M tokens、frontend 45 次/1.1M tokens），零文件产出；frontend 的 cwd 还停在后端仓库
 - 已 kill 两 worker 并 team_done；改由主 agent 自己按阶段实现
 - 教训：worker 能力/上下文不足以承接跨两个仓库的大任务，任务描述过长也会加剧；后续若再用 teams 需：拆小任务、指定 cwd、要求第一步就落文件
+
+### 2026-12-09 浏览器 Agent 后端收尾（backend2 worker）
+- 状态：已结束（单测通过，未做 Docker 集成验证，按任务约束跳过）
+- 核对设计文档第四章接口契约，发现并修补 4 处缺口：
+  1. complete 模型异常原为 IllegalStateException → 全局兜底 500「服务器内部错误」，改为 BusinessException 502/504 可读中文提示，且不泄露模型名/key
+  2. 缺超时保护（契约要求单工具超时）→ 引入隔离线程池 withTimeout，complete 120s、工具执行 60s
+  3. 工具清单 source 直接取 ToolExecutor 枚举（只有 BACKEND/FRONTEND）且未排除 FRONTEND 工具 → 改为契约值 FUNCTION/KNOWLEDGE_BASE，并过滤 executor=FRONTEND
+  4. 缺单条 content 长度上限与 arguments 必填参数（schema.required）校验 → 补齐（32K 上限、缺参返回 400 且不调用工具）
+- 单测：BrowserAgentControllerTest 由 5 例增至 11 例，全部通过
