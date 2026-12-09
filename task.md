@@ -799,7 +799,7 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 
 **现象**：浏览器实测点"新增工单"→ 发指令 → 后端 error.log 报 `LLM request failed code:400`，网关错误 `invalid_literal expected "function" path=["tools",0,"type"]`。
 **根因**：/complete 把前端扁平工具 DTO（`{name, description, inputSchema, source}`）原样透传给模型；OpenAI function calling 协议要求 `{"type":"function","function":{"name","description","parameters"}}`。
-**进度**：已结束（待用户重启后端后重测）
+**进度**：已结束（用户确认功能基本测试通过，残留问题后续处理）
 - [x] 修复：BrowserAgentController 加 normalizeTools，把扁平格式转标准格式（兼容已是标准格式的）；补单测
 - [x] 验证：BrowserAgentControllerTest 12/12 通过
 - 待用户重启 IDEA 后端后在浏览器重测"新增工单"指令
@@ -808,7 +808,7 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 ## 2026-12-09：清理前端工具"同步到后端"死逻辑（方案 A）
 
 **需求**：新架构工具在前端 agent-store 注册即可；旧的"前端 functionCall 注册进后端函数工厂 + POST /api/tools/sync"逻辑不需要（后端实际无此端点，按钮 404）。旧 /agent 对话页保留，故 tool-registry/builtin-tools 保留。
-**进度**：已结束（待用户确认）
+**进度**：已结束
 - [x] 删除管理工具页"同步前端工具到后端"按钮、handleSync、syncing/syncResult 状态、SyncResultDialog
 - [x] 删除 syncFrontendTools API、SyncToolsResponse/SyncResultDialogProps 类型、CreateToolRequest 类型、serializeAllTools 序列化方法（及其 export），清理相关 i18n 文案/注释/测试
 - [x] 保留 tool-registry/builtin-tools（旧 /agent 对话页仍用 FRONTEND 工具在浏览器执行）
