@@ -722,3 +722,12 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 分析：重建=几个小对象分配 + ConcurrentHashMap 一次写，无 IO/DB/网络；幂等闸门保证只发生一次
 - [x] 修复：AgentRegistry.registerOrReplace 覆盖日志 WARN → INFO，文案改清晰（覆盖是预期行为）
 - 验证：用户明确此类日志级别改动无需重启验证；无测试断言该日志文案（已 grep 确认）
+
+## 2026-12-09：CGLIB ObjectMapper final 方法 WARN（已知问题，暂不处理）
+
+**现象**：启动日志 `CglibAopProxy - Public final method [ObjectMapper.readValue/addMixInAnnotations] cannot get proxied via CGLIB`（13:53 起出现）。
+**根因**：上一轮为消除 BPP 提前初始化告警，给 `AgentToolAnnotationProcessor` 构造器的 ObjectMapper 加了 `@Lazy`；Spring 对具体类 @Lazy 注入用 CGLIB 生成代理，final 方法无法被代理，故告警。时间线佐证：加 @Lazy 前（07:54~13:30 启动）无此 WARN，之后（13:53~14:15）每次都有。
+**影响**：功能正常——final 方法调用仍转发给真实 ObjectMapper，此处也不需要代理增强。
+**决策**：用户选择先不管（方案 C）。
+**后续可选修复**：去掉 ObjectMapper 的 @Lazy（可能让 BPP 告警回归）；或改 BeanFactoryAware 按需取依赖（最彻底，无代理副作用）。
+**进度**：已记录，不修改代码。
