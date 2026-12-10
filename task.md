@@ -849,3 +849,45 @@ RAG 不可用时检索返回空、聊天链路不受影响。
   - 前端响应归一化 normalizeServer（snake_case → camelCase，兼容两种）
 - [x] 验证：前端 tsc 通过、MCP 测试 9/9、后端编译通过
 - 待办：后端需重新打包并重启才能生效（tool_schemas 字段 + 锁修复）
+
+---
+
+## 任务：修复 MCP 工具调试「工具不在集合内」误报（工具名前缀不匹配）
+
+**时间**：2026-12-10 13:20
+**需求**：函数调试调用工具时后端一直抛「工具不在 server 的工具集合内」
+**根因**：
+- 后端 `McpClientManager.remoteToolNamesOf` 白名单与 `callTool` 都用**远端真实名（裸名）**；
+- 但前端工具下拉/入参示例用的是 `server.tools`，即**带前缀的 fullName**（`serverName__remoteName`）；
+- 前端提交带前缀名 → 后端用裸名集合比对 → 永远不匹配 → 一直 throw。
+**方案（用户选 A：前端剥前缀，后端不改）**：
+- `callMcpTool` 提交前 `stripServerPrefix(name, toolName)`，若以 `serverName__` 开头则剥掉转裸名。
+**改动文件**（前端仓库）：
+- `src/features/admin-mcp/admin-mcp-api.ts`
+- `src/tests/admin-mcp-view.test.tsx`（httpServer.tools 改带前缀 fullName，验证剥前缀后提交裸名）
+**验证**：前端 tsc 通过；MCP 测试 9/9；全量 95 文件 969 测试通过；提交 `37fbde6`。
+**状态**：已结束（待用户确认）
+
+---
+
+## 任务：修复登录/注册页凭空出现纵向滚动条
+
+**时间**：2026-12-10 13:25
+**需求**：登录页右侧出现滚动条
+**实测根因**（浏览器实测：视口 720，文档高 764，溢出 44px）：
+- `[locale]/layout.tsx` 是 Fragment 未提供布局容器；root layout 的 body 为 `display:block`（默认值），**不是 flex 容器**；
+- 页面结构为「PageBackButton(44px) + div.flex-1.h-full」块级纵向堆叠；
+- `flex-1` 在块级父级下完全无效（写了但从未生效的意图），而 `h-full` 让容器死守 100% 视口高；
+- 于是 44 + 720 = 764 > 720，凭空多出 44px；html `overflow-y:auto` 使其表现为滚动条；
+- 已排除：右下角「智能助手」AgentLauncher 为 fixed 定位，不参与文档流，非成因。
+**方案（仅改这两个页面，不动全局 body）**：
+- 外层改 `flex min-h-screen flex-col`，居中容器 `h-full` → `min-h-0 flex-1`，让「返回条占固定高度、卡片在剩余空间居中」真正生效；
+- 不选「改 body 为 flex」：会影响全站 admin/OA/MES 控制台等依赖块级布局滚动的页面，回归风险大。
+**改动文件**（前端仓库）：
+- `src/app/[locale]/login/page.tsx`
+- `src/app/[locale]/register/page.tsx`（同类缺陷，一并修）
+**验证结果**（浏览器实测 + 单测）：
+- 登录页：docScrollH 720 == 视口 720，hasVScroll=false，溢出 0px，截图确认卡片居中且无滚动条；
+- 注册页：同样 0 溢出，居中容器高 676 = 720 - 44（正确占满剩余空间）；
+- 前端 tsc 通过；全量 95 文件 969 测试通过；提交 `fde05f0`。
+**状态**：已结束（待用户确认）
