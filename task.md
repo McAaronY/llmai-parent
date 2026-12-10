@@ -891,3 +891,30 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - 注册页：同样 0 溢出，居中容器高 676 = 720 - 44（正确占满剩余空间）；
 - 前端 tsc 通过；全量 95 文件 969 测试通过；提交 `fde05f0`。
 **状态**：已结束（待用户确认）
+
+---
+
+## 任务：修复 financeAgent 拿不到 MCP 工具（boundTools 通配符不生效）
+
+**时间**：2026-12-10 15:20
+**需求**：financeAgent 问「今天股市怎么样」「获取龙虎榜」原先正常，现在拿不到股票信息
+**诊断（日志 + 代码双向确认）**：
+- 11:59:57 `FinanceAgentBootstrap` 注册 financeAgent，绑定 **63 个具体工具名** → 可用；
+- 14:38:40 DNS 解析 `fuyao.aicubes.cn` 失败（`UnresolvedAddressException`），4 个 fuyao server 全部连不上；
+- 14:38:50 `FinanceAgentBootstrap` 跳过注册（0 工具）；
+- 14:38:55 `AgentBootstrap`（通用 yml 注册器）兜底注册 financeAgent，tools 取自 `application-dev.yml:297` 的**通配符** `fuyao-a-share__*` 等；
+- 而 `ToolFactory.getToolsForAgent` 是精确匹配 `boundTools.contains(def.name())`，通配符永远匹配不到任何工具；
+- 实测 LLM 请求的 tools 数组只有 `dayNews/generateEcharts/httpGet/load_skill` 等，**零个 fuyao 工具**，模型只能回答「无法获取实时行情」；
+- `git log -S` 证实 ToolFactory 历史上从未实现过通配符匹配，yml 第 436 行注释「已按前缀绑定」是意图但从未落地。
+**修复（方案 1，用户选定）**：
+- `ToolFactory.getToolsForAgent` 抽出 `matchesAnyBoundTool`，支持尾部 `*` 前缀匹配，语义与既有 `ToolCallCache.excluded`（exclude-tools，注释已写明「尾部 * 为前缀匹配」）保持一致，不自创 glob；
+- 工具全名格式为 `serverName__remoteName`，双下划线是分隔符，故 `fuyao-a-share__*` 不会误匹配 `fuyao-a-share-index__xxx`（后者前缀是 `fuyao-a-share-index__`）；
+- 向后兼容：无 `*` 的条目仍走全等匹配。
+**改动文件**：
+- `llmai-agent/.../tool/ToolFactory.java`（新增 matchesAnyBoundTool，getToolsForAgent 改用它）
+- `llmai-agent/.../tool/ToolFactoryTest.java`（新增 2 个用例：前缀匹配 + 前缀重叠不误匹配、通配与精确名混用且跳过空白条目）
+**验证结果**：
+- `ToolFactoryTest` 14/14 通过（原 12 + 新增 2 个通配符用例）；
+- `llmai-agent,app` 全量 231 测试：仅 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 1 个失败；
+- 已用 `git stash` 剥离本次改动复跑该测试，**同样失败**，确认为预存问题，与本次修复无关。
+**状态**：已结束（待用户确认）

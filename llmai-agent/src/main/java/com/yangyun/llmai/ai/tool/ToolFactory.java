@@ -144,7 +144,12 @@ public class ToolFactory {
 
   // ==================== 面向大模型 ====================
 
-  /** 获取某 Agent 可用的工具：allowedAgents 为空表示全局工具； 若 agent 声明了 boundTools（非空），则取交集。 */
+  /**
+   * 获取某 Agent 可用的工具：allowedAgents 为空表示全局工具； 若 agent 声明了 boundTools（非空），则取交集。
+   *
+   * <p>boundTools 支持尾部 {@code *} 的前缀匹配（如 {@code fuyao-a-share__*} 表示该 MCP server 下全部工具）， 与 {@link
+   * ToolCallCache#excluded(String)} 的 exclude-tools 语义保持一致。
+   */
   public List<ToolMeta> getToolsForAgent(String agentKey, Set<String> boundTools) {
     return toolPool.values().stream()
         .filter(
@@ -153,10 +158,40 @@ public class ToolFactory {
               if (allowed != null && !allowed.isEmpty() && !allowed.contains(agentKey)) {
                 return false;
               }
-              return boundTools == null || boundTools.isEmpty() || boundTools.contains(def.name());
+              return boundTools == null
+                  || boundTools.isEmpty()
+                  || matchesAnyBoundTool(boundTools, def.name());
             })
         .map(ToolDefinition::meta)
         .toList();
+  }
+
+  /**
+   * 单个工具名是否命中 boundTools 中任一条目。
+   *
+   * <p>匹配规则（与工具缓存的 exclude-tools 一致）：条目以 {@code *} 结尾时按前缀匹配，否则全等。 MCP 工具全名是 {@code
+   * serverName__remoteName}，因此 {@code fuyao-a-share__*} 不会误匹配 {@code
+   * fuyao-a-share-index__xxx}（后者前缀是 {@code fuyao-a-share-index__}）。
+   *
+   * @param boundTools Agent 声明的绑定项（可含尾部 * 通配）
+   * @param toolName 工具全名
+   * @return 是否命中
+   */
+  private static boolean matchesAnyBoundTool(Set<String> boundTools, String toolName) {
+    for (String pattern : boundTools) {
+      if (pattern == null || pattern.isBlank()) {
+        continue;
+      }
+      String trimmed = pattern.trim();
+      if (trimmed.endsWith("*")) {
+        if (toolName.startsWith(trimmed.substring(0, trimmed.length() - 1))) {
+          return true;
+        }
+      } else if (trimmed.equals(toolName)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** 转换为 OpenAI function calling 的 tools 结构 */

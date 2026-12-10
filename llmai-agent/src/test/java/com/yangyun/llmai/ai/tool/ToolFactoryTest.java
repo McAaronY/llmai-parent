@@ -156,6 +156,51 @@ class ToolFactoryTest {
   }
 
   @Test
+  @DisplayName("getToolsForAgent: boundTools 尾部 * 按前缀匹配（MCP serverName__* 绑定整台 server）")
+  void wildcardBoundToolsMatchByPrefix() {
+    factory.register(mcpTool("fuyao-a-share__get_stock_quote"));
+    factory.register(mcpTool("fuyao-a-share__get_a_share_prices"));
+    // 前缀重叠的另一台 server：不得被 fuyao-a-share__* 误匹配
+    factory.register(mcpTool("fuyao-a-share-index__get_index_quote"));
+
+    List<String> matched =
+        factory.getToolsForAgent("financeAgent", Set.of("fuyao-a-share__*")).stream()
+            .map(ToolMeta::funcName)
+            .sorted()
+            .toList();
+
+    assertThat(matched)
+        .containsExactly("fuyao-a-share__get_a_share_prices", "fuyao-a-share__get_stock_quote");
+  }
+
+  @Test
+  @DisplayName("getToolsForAgent: 通配与精确名混用、空条目不影响匹配结果")
+  void wildcardMixedWithExactNamesAndBlankEntries() {
+    factory.register(mcpTool("fuyao-fund__get_fund_info"));
+    factory.register(mcpTool("fe_Echarts"));
+    factory.register(mcpTool("knowledgeSearch"));
+
+    List<String> matched =
+        factory
+            .getToolsForAgent("financeAgent", Set.of("fuyao-fund__*", "knowledgeSearch", "  "))
+            .stream()
+            .map(ToolMeta::funcName)
+            .sorted()
+            .toList();
+
+    // 通配符命中 fuyao-fund、精确名命中 knowledgeSearch；fe_Echarts 未被绑定所以不出现
+    assertThat(matched).containsExactly("fuyao-fund__get_fund_info", "knowledgeSearch");
+  }
+
+  /** 构造一个 MCP 远端工具（allowedAgents 置空 = 全局可用，与 fuyao server 配置一致）。 */
+  private static ToolDefinition mcpTool(String fullName) {
+    return ToolDefinition.builder(fullName, "MCP 工具 " + fullName)
+        .schemaJson("{}")
+        .handler(json -> "ok")
+        .build();
+  }
+
+  @Test
   @DisplayName("convertToLlmTools: 转换为 OpenAI function 结构")
   void convertToLlmToolsStructure() throws Exception {
     new AgentToolAnnotationProcessor(factory, om)
