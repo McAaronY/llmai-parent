@@ -14,7 +14,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,7 +31,7 @@ import org.springframework.stereotype.Component;
  *   <li>权限：文件内含 apiKey 明文，因此文件权限强制 600（仅属主可读写），非 POSIX 文件系统自动跳过。
  * </ul>
  *
- * <p>并发：所有内存 Map 的写与文件落盘都在同一把 {@link ReentrantLock} 内完成，配置读写与 reload 不会看到半写状态。
+ * <p>并发：内存 Map 用 ConcurrentHashMap（读无锁）；写方法用 synchronized 串行化，保证落盘与内存更新一致。
  */
 @Component
 public class McpServerConfigStore {
@@ -50,10 +50,9 @@ public class McpServerConfigStore {
 
   private final ObjectMapper fileMapper;
   private final Path filePath;
-  private final ReentrantLock lock = new ReentrantLock();
 
-  /** name -> 配置（与文件内容一致）。 */
-  private final Map<String, McpProperties.McpServerConfig> servers = new LinkedHashMap<>();
+  /** name -> 配置（与文件内容一致）；读方法无锁，写方法 synchronized。 */
+  private final Map<String, McpProperties.McpServerConfig> servers = new ConcurrentHashMap<>();
 
   public McpServerConfigStore(
       ObjectMapper objectMapper,
@@ -87,13 +86,12 @@ public class McpServerConfigStore {
   }
 
   /** 读取配置文件；文件不存在返回空 Map，解析失败只告警不抛异常（保证应用可启动）。 */
-  public Map<String, McpProperties.McpServerConfig> load() {
-    lock.lock();
+  public synchronized Map<String, McpProperties.McpServerConfig> load() {
+    if (!Files.exists(filePath)) {
+      log.info("📄 MCP 配置文件不存在，仅使用 yml 配置: {}", filePath);
+      return Map.of();
+    }
     try {
-      if (!Files.exists(filePath)) {
-        log.info("📄 MCP 配置文件不存在，仅使用 yml 配置: {}", filePath);
-        return Map.of();
-      }
       String json = Files.readString(filePath);
       if (json.isBlank()) {
         log.info("📄 MCP 配置文件为空，仅使用 yml 配置: {}", filePath);
@@ -115,55 +113,36 @@ public class McpServerConfigStore {
   }
 
   /** 新增/更新一个 server 配置并落盘（写盘失败抛 IOException，由调用方转业务错误）。 */
-  public void put(String name, McpProperties.McpServerConfig config) throws IOException {
-    lock.lock();
-    try {
-      if (servers.size() >= MAX_SERVER_COUNT && !servers.containsKey(name)) {
-        throw new IllegalStateException("MCP server 配置数量已达上限 " + MAX_SERVER_COUNT);
-      }
-      servers.put(name, config);
-      persist();
-    } finally {
-      lock.unlock();
+  public synchronized void put(String name, McpProperties.McpServerConfig config)
+      throws IOException {
+    if (servers.size() >= MAX_SERVER_COUNT && !servers.containsKey(name)) {
+      throw new IllegalStateException("MCP server 配置数量已达上限 " + MAX_SERVER_COUNT);
     }
+    servers.put(name, config);
+    persist();
   }
 
   /** 删除一个 server 配置并落盘。 */
-  public void remove(String name) throws IOException {
-    lock.lock();
-    try {
-      if (servers.remove(name) != null) {
-        persist();
-      }
-    } finally {
-      lock.unlock();
+  public synchronized void remove(String name) throws IOException {
+    if (servers.remove(name) != null) {
+      persist();
     }
   }
 
   /** 当前文件中的 server 名集合（不可变快照）。 */
   public Set<String> names() {
-    lock.lock();
-    try {
-      return Set.copyOf(servers.keySet());
-    } finally {
-      lock.unlock();
-    }
+    return Set.copyOf(servers.keySet());
   }
 
   /** 取指定 server 的文件配置（不存在返回 null）。 */
   public McpProperties.McpServerConfig get(String name) {
-    lock.lock();
-    try {
-      return servers.get(name);
-    } finally {
-      lock.unlock();
-    }
+    return servers.get(name);
   }
 
   /**
    * 原子落盘：写临时文件 → 设 600 权限 → 原子移动覆盖目标文件。
    *
-   * <p>同一时刻只有一个线程能进入（lock 已持有），临时文件名带线程 ID 避免互相覆盖。
+   * <p>调用方为 synchronized 写方法，同一时刻只有一个线程进入；临时文件名带进程 ID 避免冲突。
    */
   private void persist() throws IOException {
     String json = fileMapper.writerWithDefaultPrettyPrinter().writeValueAsString(servers);
