@@ -109,6 +109,27 @@ llm:
     max-calls-per-tool: 3       # 单工具单次提问最多调用次数
     block-duplicate-calls: true
 
+  # ----- 实体标识校验（挡住大模型凭记忆编造的股票代码 / 基金代码等）-----
+  # 背景：模型在调用「需要精确实体标识」的工具时会自己编一个代码（曾把「天奇股份」写成 002004，
+  # 实际该代码属于华邦健康），工具照常返回另一主体的数据，结论看似完整却是错的。
+  # 机制：命中 match-tools 的工具，执行前先把实体值丢给 resolver-tool 核实；查不到就拒绝本次调用，
+  # 并把「先按名称查真实标识」的提示回喂给模型，让它自行纠正后重试。
+  # 注：只校验「实体是否存在」，不校验「是否与用户问的名称一致」；查证服务异常时一律放行，不阻塞正常业务。
+  entity-guard:
+    enabled: true
+    resolvers:
+      # fuyao 系列行情/财务/估值工具的实体标识统一用 fuyao-meta 的标的查证工具核实
+      - match-tools:
+          - fuyao-a-share__*
+          - fuyao-fund__*
+          - fuyao-a-share-index__*
+        entity-args:
+          - thscode
+          - thscodes
+          - code
+        resolver-tool: fuyao-meta__get_meta_tickers_search
+        resolver-arg: q
+
   # ----- HTTP functionCall（httpGet / httpRequest）边界 -----
   # 代码默认值已是安全侧，这里写出来是为了让运维一眼看到能控什么。
   # 详情与示例：docs/changelog/HTTP_TOOL_AND_BLOG_AGENT.md

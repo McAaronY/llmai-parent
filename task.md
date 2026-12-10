@@ -918,3 +918,46 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - `llmai-agent,app` 全量 231 测试：仅 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 1 个失败；
 - 已用 `git stash` 剥离本次改动复跑该测试，**同样失败**，确认为预存问题，与本次修复无关。
 **状态**：已结束（待用户确认）
+
+---
+
+## 任务：修复大模型编造实体标识导致查询结果张冠李戴（全局机制）
+
+**时间**：2026-12-10 16:30
+**问题现象**：用户问「查看天奇股份最近的股价波动」，结果拿错了股票数据
+**日志实证的完整链路**（app.log:6288 等）：
+- 用户原话只有「天奇股份」，未提任何代码；
+- **chatAgent（总调度）在规划时自行补了代码**：`{"intent":"查询天奇股份（002004）的近期股价波动情况","toolHint":"fuyao-a-share__get_a_share_prices_historical"}`；
+- `AiConversationService` 把 intent 原样透传给下游（:500 正常路径、:391 降级路径）；
+- financeAgent 据此调用 `{"thscode":"002004.SZ"}`，拿到的是**华邦健康**的数据（天奇股份实为 002009）；
+- 结论看似完整实则错误。
+**问题普遍性（实测确认，非单点）**：
+- `fuyao-a-share` 单个 server 就有 11/21 个工具带实体字段（thscode/thscodes）；
+- 只有 `fuyao-meta__get_meta_tickers_search` 提供查证能力，但它覆盖全部资产类别（a-share/index/fund-otc/fund-etf/fund-lof/reits/forex）；
+- 本地工具（queryWeather 的 city 等）同样存在编造风险。
+**方案（用户选 1+2）**：
+- 第 1 层｜工具层强制校验（代码级，模型绕不过）：
+  - 新增 `EntityGuardProperties`（`llm.entity-guard.*`，配置化：match-tools / entity-args / resolver-tool / resolver-arg）；
+  - 新增 `EntityValidator`：命中规则的工具执行前，把实体值丢给查证工具核实；查不到即拒绝；
+    支持逗号分隔与数组两种写法、查证结果 5 分钟内存缓存、查证工具自身不校验（防递归）、查证异常一律放行（不阻塞正常业务）；
+  - 新增 `EntityGuardRule implements PermissionRule`（priority=50，低于危险命令 1000 / 文件范围 500 / 敏感工具 100，安全底线不被短路）；
+  - `PermissionRule` 新增 `evaluateWithReason` 默认方法 + `PermissionVerdict` 记录，使拒绝理由能回喂模型（原来 DENY 只有固定文案，模型无法自我纠正）；
+  - `PermissionService` 新增 `checkVerdict`，旧 `check` 保留兼容；
+  - **顺带修复既有 NPE**：`LlmChatClient` 原先传 `permissionService.check(..., null)`，
+    而 `DangerousCommandRule:40`、`FileWriteScopeRule:38` 都直接 `args.getOrDefault(...)`，
+    调用 bash / 文件写入类工具时必然 NPE；现改为传入解析后的真实参数。
+- 第 2 层｜调度层防污染（源头）：
+  - `AiConversationService.buildChatAgentPlanPrompt` 增加「intent 只重述不加工」硬规则；
+  - `IntentRouter.SYSTEM_PROMPT_TEMPLATE` 分类规则同步增加该约束（兜底路由路径）。
+**改动文件**：
+- 新增：`config/EntityGuardProperties.java`、`permission/EntityValidator.java`、`permission/EntityGuardRule.java`、`permission/PermissionVerdict.java`
+- 修改：`permission/PermissionRule.java`、`permission/PermissionService.java`、`permission/PermissionAutoConfiguration.java`、`client/LlmChatClient.java`、`runtime/AiConversationService.java`、`agent/IntentRouter.java`、`app/src/main/resources/application.yml`
+- 新增测试：`permission/EntityValidatorTest`（8）、`permission/EntityGuardRuleTest`（5）
+**设计取舍**：只校验「实体是否存在」，不校验「是否与用户问的名称一致」——后者需把用户原始问题透传进工具层，改动面大得多；存在性校验已能拦住凭空编造。
+**验证结果**：
+- 编译通过；
+- 新增 `EntityValidatorTest` 8/8、`EntityGuardRuleTest` 5/5；
+- `IntentRouterTest` 17/17（两处测试同步维护：断言改为按规则内容而非编号；prompt 字数上限 1900→2000，因为新增了防污染硬约束，与历史上 1600→1900 的放宽做法一致）；
+- `llmai-agent,app` 全量 231 测试：仅 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 1 个失败，此前已用 git stash 剥离改动复跑确认是预存问题，与本次无关。
+**待验证**：需重启后端后实测「查看天奇股份股价波动」是否不再被调度层编造代码污染。
+**状态**：已结束（待用户确认）

@@ -26,6 +26,7 @@ import com.yangyun.llmai.ai.memory.SemanticMemory;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
 import com.yangyun.llmai.ai.permission.PermissionDecision;
 import com.yangyun.llmai.ai.permission.PermissionService;
+import com.yangyun.llmai.ai.permission.PermissionVerdict;
 import com.yangyun.llmai.ai.skill.SkillService;
 import com.yangyun.llmai.ai.todo.TodoItem;
 import com.yangyun.llmai.ai.todo.TodoManager;
@@ -1000,8 +1001,8 @@ public class LlmChatClient {
   }
 
   /**
-   * 复用原请求的连接与参数，仅替换模型名（同网关换名回退，供 llm.fallback.model 未配置时使用）。
-   * 约束：fallback-models 配的模型必须在此 baseUrl 上真实可用；跨供应商回退走 resolveFallbackConfig。
+   * 复用原请求的连接与参数，仅替换模型名（同网关换名回退，供 llm.fallback.model 未配置时使用）。 约束：fallback-models 配的模型必须在此 baseUrl
+   * 上真实可用；跨供应商回退走 resolveFallbackConfig。
    */
   private static ResolvedConfig copyWithModel(ResolvedConfig config, String model) {
     return new ResolvedConfig(
@@ -1232,13 +1233,22 @@ public class LlmChatClient {
       if (!duplicateCallBlocked() || frontend || executedCalls.add(signature)) {
         // P0 Harness: 权限检查 + PRE_TOOL_USE 钩子
         if (sessionId != null) {
-          PermissionDecision decision = permissionService.check(agent.getName(), toolName, null);
-          if (decision == PermissionDecision.DENY) {
-            results.add(ToolOutcome.terminal("🚫 权限拒绝: 工具 '" + toolName + "' 被权限策略拦截"));
+          // 传入真实参数：权限规则需要看参数才能判断（危险命令、写入路径、实体标识都依赖参数），
+          // 传 null 会让这些规则拿不到值甚至抛 NPE。
+          Map<String, Object> toolArgs = parseToolArgs(call.function().arguments());
+          PermissionVerdict verdict =
+              permissionService.checkVerdict(agent.getName(), toolName, toolArgs);
+          if (verdict.decision() == PermissionDecision.DENY) {
+            // 拒绝理由要回喂给模型，它才知道该怎么纠正（例如先去查证工具查真实实体标识）
+            String denyMessage =
+                verdict.reason() == null || verdict.reason().isBlank()
+                    ? "🚫 权限拒绝: 工具 '" + toolName + "' 被权限策略拦截"
+                    : "🚫 " + verdict.reason();
+            results.add(ToolOutcome.terminal(denyMessage));
             log.warn("🚫 Agent[{}] 工具 {} 被权限拒绝", agent.getName(), toolName);
             continue;
           }
-          if (decision == PermissionDecision.ASK_USER) {
+          if (verdict.decision() == PermissionDecision.ASK_USER) {
             results.add(ToolOutcome.terminal("⏸️ 需要用户确认: 工具 '" + toolName + "' 需要人工授权"));
             log.info("⏸️ Agent[{}] 工具 {} 需要用户确认", agent.getName(), toolName);
             continue;
@@ -1672,5 +1682,24 @@ public class LlmChatClient {
   /** Agent 声明的工具名列表 → Set（空列表表示不限制） */
   private static Set<String> namesOf(List<String> tools) {
     return tools == null || tools.isEmpty() ? Set.of() : new HashSet<>(tools);
+  }
+
+  /**
+   * 大模型返回的参数 JSON 字符串 → Map，供权限规则读参数。
+   *
+   * <p>解析失败返回空 Map 而不是抛异常：权限检查不能因为模型给了非法 JSON 就中断整轮工具调用， 让工具自身去报错并把错误信息交给模型重试更合适。
+   */
+  private Map<String, Object> parseToolArgs(String argumentsJson) {
+    if (argumentsJson == null || argumentsJson.isBlank()) {
+      return Map.of();
+    }
+    try {
+      return objectMapper.readValue(
+          argumentsJson,
+          new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+    } catch (Exception e) {
+      log.debug("工具参数解析失败，权限检查按空参数处理: {}", e.getMessage());
+      return Map.of();
+    }
   }
 }

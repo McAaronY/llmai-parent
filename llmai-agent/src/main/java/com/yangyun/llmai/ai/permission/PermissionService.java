@@ -45,22 +45,35 @@ public class PermissionService {
    * @return 权限决策
    */
   public PermissionDecision check(String agentName, String toolName, Map<String, Object> args) {
+    return checkVerdict(agentName, toolName, args).decision();
+  }
+
+  /**
+   * 带理由的权限检查：需要把拒绝原因回喂给大模型时用这个入口。
+   *
+   * @param agentName 调用 Agent 名称
+   * @param toolName 工具名称
+   * @param args 工具参数
+   * @return 含理由的决策
+   */
+  public PermissionVerdict checkVerdict(
+      String agentName, String toolName, Map<String, Object> args) {
     if (!enabled) {
-      return PermissionDecision.ALLOW;
+      return PermissionVerdict.of(PermissionDecision.ALLOW);
     }
     for (PermissionRule rule : rules) {
-      PermissionDecision decision = rule.evaluate(agentName, toolName, args);
-      if (decision != PermissionDecision.ALLOW) {
+      PermissionVerdict verdict = rule.evaluateWithReason(agentName, toolName, args);
+      if (verdict.decision() != PermissionDecision.ALLOW) {
         log.debug(
             "权限决策: agent={}, tool={}, rule={}, decision={}",
             agentName,
             toolName,
             rule.getName(),
-            decision);
-        return decision;
+            verdict.decision());
+        return verdict;
       }
     }
-    return PermissionDecision.ALLOW;
+    return PermissionVerdict.of(PermissionDecision.ALLOW);
   }
 
   /** 注册新规则（运行时动态添加） */
