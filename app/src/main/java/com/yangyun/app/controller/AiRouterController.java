@@ -30,6 +30,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -60,6 +61,16 @@ public class AiRouterController {
   private final AiConversationService conversationService;
   private final AgentRegistry agentRegistry;
   private final ToolFactory toolFactory;
+
+  /**
+   * MCP 客户端管理器：{@code GET /api/tools} 靠它剔除 MCP 远端工具。
+   *
+   * <p>用 {@link ObjectProvider} 延迟获取：MCP 能力可能未启用，直接构造器注入会把整条依赖链提前实例化。
+   */
+  private final org.springframework.beans.factory.ObjectProvider<
+          com.yangyun.llmai.ai.mcp.McpClientManager>
+      mcpClientManagerProvider;
+
   private final com.yangyun.llmai.ai.agent.IntentRouter intentRouter;
   private final com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
   private final PathGuard pathGuard;
@@ -481,15 +492,28 @@ public class AiRouterController {
     return Resp.ok(Map.of("registered", req.name(), "executor", exec.name()));
   }
 
+  /**
+   * 查看函数工厂中的全部工具。
+   *
+   * <p>已剔除 MCP 远端工具：它们已在「MCP 管理」页（{@code /admin/mcp}）独立管理与调试， 不应再出现在本列表里重复展示。
+   */
   @GetMapping("/api/tools")
-  @Operation(summary = "查看函数工厂中的全部工具")
+  @Operation(summary = "查看函数工厂中的全部工具（不含 MCP 远端工具）")
   public Result<List<String>> listTools() {
+    Set<String> mcpToolNames = mcpToolNames();
     List<String> data =
         toolFactory.all().stream()
+            .filter(def -> !mcpToolNames.contains(def.name()))
             .map(def -> def.name() + ": " + def.meta().description())
             .sorted()
             .toList();
     return Resp.ok(data);
+  }
+
+  /** 当前已注册的 MCP 工具全名集合；MCP 客户端不可用时为空集合（此时也不存在 MCP 工具）。 */
+  private Set<String> mcpToolNames() {
+    com.yangyun.llmai.ai.mcp.McpClientManager manager = mcpClientManagerProvider.getIfAvailable();
+    return manager == null ? Set.of() : manager.allRegisteredToolNames();
   }
 
   // ==================== 记忆管理 ====================

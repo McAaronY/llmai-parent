@@ -196,6 +196,20 @@ public class McpClientManager {
     return Collections.unmodifiableSet(serverTools.getOrDefault(serverName, Set.of()));
   }
 
+  /**
+   * 当前已注册到 {@link ToolFactory} 的全部 MCP 工具名（含 {@code serverName__} 前缀）。
+   *
+   * <p>「工具管理」页展示的是本地函数工厂里手写的工具；MCP 远端工具已在「MCP 管理」页独立管理， 因此该列表供 {@code GET /api/tools} 过滤掉 MCP
+   * 工具，避免同一批能力在两个页面重复出现。
+   *
+   * @return 所有 server 已注册 MCP 工具的全名集合；未连接任何 server 时为空集合
+   */
+  public Set<String> allRegisteredToolNames() {
+    Set<String> fullNames = new LinkedHashSet<>();
+    serverTools.values().forEach(fullNames::addAll);
+    return Collections.unmodifiableSet(fullNames);
+  }
+
   /** 指定 server 的工具 inputSchema（key 为远端真实工具名，不含前缀），供管理端生成入参示例。 */
   public Map<String, Map<String, Object>> toolSchemasOf(String serverName) {
     return Collections.unmodifiableMap(toolSchemas.getOrDefault(serverName, Map.of()));

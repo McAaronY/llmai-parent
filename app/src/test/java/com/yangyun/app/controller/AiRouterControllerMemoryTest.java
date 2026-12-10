@@ -63,6 +63,7 @@ class AiRouterControllerMemoryTest {
             conversationService,
             agentRegistry,
             mock(ToolFactory.class),
+            emptyMcpClientManagerProvider(),
             mock(IntentRouter.class),
             mock(FinanceAgentBootstrap.class),
             pathGuard,
@@ -70,6 +71,17 @@ class AiRouterControllerMemoryTest {
             chatHistoryService,
             mock(FileStorage.class),
             mock(FileRecordService.class));
+  }
+
+  /** MCP 客户端不可用的 ObjectProvider（模拟 MCP 能力未启用，listTools 不剔除任何工具）。 */
+  @SuppressWarnings("unchecked")
+  private static org.springframework.beans.factory.ObjectProvider<
+          com.yangyun.llmai.ai.mcp.McpClientManager>
+      emptyMcpClientManagerProvider() {
+    org.springframework.beans.factory.ObjectProvider<com.yangyun.llmai.ai.mcp.McpClientManager>
+        provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+    when(provider.getIfAvailable()).thenReturn(null);
+    return provider;
   }
 
   @Test
