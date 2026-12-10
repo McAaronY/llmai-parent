@@ -828,3 +828,11 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - [x] 保留 tool-registry/builtin-tools（旧 /agent 对话页仍用 FRONTEND 工具在浏览器执行）
 - [x] 验证：tsc 通过；vitest 94 文件 960 测试全过；pnpm build 成功
 - 备注：后端本来就没有 /api/tools/sync 端点，原按钮一直是 404 死逻辑
+
+## 2026-12-10：修复 MCP 配置存储锁泄漏（McpServerConfigStore）
+
+**现象**：`GET /api/admin/mcp/servers` 请求 30~90s 无响应；jstack 显示 5 个 http 线程全部卡在 `McpServerConfigStore.names()` 的 `lock.lock()`,且无持锁线程。
+**根因**：`McpServerConfigStore.load()` 用 `lock.lock()` + try/catch 但**漏了 finally { lock.unlock(); }**。由于 `config/mcp-servers.json` 不存在,`load()` 在 `if (!Files.exists(...)) return Map.of()` 提前返回,锁永久泄漏；启动日志"配置文件不存在，仅使用 yml 配置"即触发点。之后所有读请求卡在锁上。
+**修复**：按用户要求去掉 ReentrantLock —— 内存 Map 改 `ConcurrentHashMap`（读无锁）,写方法（load/put/remove）改 `synchronized` 串行化。
+**验证**：MCP 相关测试 32/32 通过（Store 8 + AdminService 13 + Dtos 11）；app 编译通过；重新打包 jar 成功。
+**提交**：113650e
