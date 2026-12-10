@@ -86,6 +86,10 @@ public class McpClientManager {
   /** 工具名 -> 远端真实工具名（去掉 serverName 前缀） */
   private final Map<String, String> fullToRemoteName = new ConcurrentHashMap<>();
 
+  /** serverName -> (远端工具名 -> inputSchema)，供管理端「函数调试」按 schema 生成入参示例。 */
+  private final Map<String, Map<String, Map<String, Object>>> toolSchemas =
+      new ConcurrentHashMap<>();
+
   /**
    * Spring 主构造器。
    *
@@ -136,6 +140,7 @@ public class McpClientManager {
     transports.clear();
     serverTools.clear();
     fullToRemoteName.clear();
+    toolSchemas.clear();
   }
 
   // ==================== 公开方法（供 Admin / 测试用） ====================
@@ -170,6 +175,7 @@ public class McpClientManager {
       }
     }
     Set<String> tools = serverTools.remove(serverName);
+    toolSchemas.remove(serverName);
     if (tools != null) {
       tools.forEach(
           name -> {
@@ -188,6 +194,11 @@ public class McpClientManager {
   /** 指定 server 已注册的工具名列表（含 serverName__ 前缀） */
   public Set<String> toolsOf(String serverName) {
     return Collections.unmodifiableSet(serverTools.getOrDefault(serverName, Set.of()));
+  }
+
+  /** 指定 server 的工具 inputSchema（key 为远端真实工具名，不含前缀），供管理端生成入参示例。 */
+  public Map<String, Map<String, Object>> toolSchemasOf(String serverName) {
+    return Collections.unmodifiableMap(toolSchemas.getOrDefault(serverName, Map.of()));
   }
 
   /** 指定 server 远端真实工具名集合（不含 {@code serverName__} 前缀）， 供管理端「函数调试」做白名单校验，防止调用未在该 server 上声明的工具。 */
@@ -361,12 +372,19 @@ public class McpClientManager {
       // 3. 拉远端工具列表，注册到 ToolFactory
       List<McpSchema.Tool> remoteTools = client.listTools().tools();
       Set<String> registered = new HashSet<>();
+      Map<String, Map<String, Object>> schemas = new LinkedHashMap<>();
       for (McpSchema.Tool remoteTool : remoteTools) {
         String fullName = serverName + "__" + remoteTool.name();
         registerRemoteTool(serverName, cfg, remoteTool, fullName);
         registered.add(fullName);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> schema =
+            objectMapper.convertValue(
+                remoteTool.inputSchema(), new TypeReference<Map<String, Object>>() {});
+        schemas.put(remoteTool.name(), schema);
       }
       serverTools.put(serverName, registered);
+      toolSchemas.put(serverName, schemas);
 
       long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
       // ===== 埋点：连接成功 =====

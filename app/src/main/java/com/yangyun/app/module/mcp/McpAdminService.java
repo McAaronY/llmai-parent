@@ -379,6 +379,8 @@ public class McpAdminService {
     boolean inFile = store.names().contains(name);
     String configSource =
         inFile ? McpServerDtos.CONFIG_SOURCE_FILE : McpServerDtos.CONFIG_SOURCE_YML;
+    // schema 的 key 与 tools 列表对齐（都是 serverName__remoteName），前端选中即可取到 schema
+    Map<String, Map<String, Object>> schemas = toolSchemasAsFullName(name);
     return new McpServerDtos.McpServerView(
         name,
         cfg.isEnabled(),
@@ -397,7 +399,20 @@ public class McpAdminService {
         connected,
         tools.size(),
         new ArrayList<>(tools),
+        schemas,
         configSource);
+  }
+
+  /** 把 McpClientManager 以远端工具名为 key 的 schema 重新按 serverName__remoteName 组织，与 tools 列表对齐。 */
+  private Map<String, Map<String, Object>> toolSchemasAsFullName(String serverName) {
+    McpClientManager manager = clientManager();
+    Map<String, Map<String, Object>> raw =
+        manager == null ? Map.of() : manager.toolSchemasOf(serverName);
+    Map<String, Map<String, Object>> mapped = new LinkedHashMap<>();
+    for (Map.Entry<String, Map<String, Object>> entry : raw.entrySet()) {
+      mapped.put(serverName + "__" + entry.getKey(), entry.getValue());
+    }
+    return mapped;
   }
 
   private Set<String> toolsOf(String name) {

@@ -122,6 +122,7 @@ public final class McpServerDtos {
       @JsonProperty("connected") boolean connected,
       @JsonProperty("tool_count") int toolCount,
       @JsonProperty("tools") List<String> tools,
+      @JsonProperty("tool_schemas") Map<String, Map<String, Object>> toolSchemas,
       @JsonProperty("config_source") String configSource) {}
 
   /** 工具调试出参：{@code content} 为工具返回文本。 */

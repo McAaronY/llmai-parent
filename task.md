@@ -836,3 +836,16 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 **修复**：按用户要求去掉 ReentrantLock —— 内存 Map 改 `ConcurrentHashMap`（读无锁）,写方法（load/put/remove）改 `synchronized` 串行化。
 **验证**：MCP 相关测试 32/32 通过（Store 8 + AdminService 13 + Dtos 11）；app 编译通过；重新打包 jar 成功。
 **提交**：113650e
+
+## 2026-12-10：工具调试入参按 schema 生成 JSON 示例
+
+**需求**：工具调试对话框入参目前只有空 `{}`,管理员不知道每个工具要传什么。要求按所选工具的 inputSchema 自动生成 JSON 示例。
+**方案**：后端 McpClientManager 保存工具 inputSchema,管理接口返回带 schema 的工具清单；前端选工具后按 schema 生成示例入参。
+**进度**：已结束（待用户确认）
+- [x] 后端：McpClientManager 存 inputSchema（toolSchemasOf）+ McpServerView 增加 tool_schemas 字段
+- [x] 前端：选工具按 schema 生成 JSON 示例（generateToolArgsExample），切换工具自动刷新示例
+- [x] 修复前后端命名不匹配（根因）：后端全局 snake_case + DTO @JsonProperty，前端却发/读 camelCase，导致调试接口 toolName 反序列化为 null 报「工具名不能为空」、保存接口 transport_type 等丢字段
+  - 前端请求体转 snake_case（callMcpTool 的 tool_name、saveMcpServer 的 toServerSaveBody）
+  - 前端响应归一化 normalizeServer（snake_case → camelCase，兼容两种）
+- [x] 验证：前端 tsc 通过、MCP 测试 9/9、后端编译通过
+- 待办：后端需重新打包并重启才能生效（tool_schemas 字段 + 锁修复）
