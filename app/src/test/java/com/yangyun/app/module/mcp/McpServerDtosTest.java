@@ -14,7 +14,6 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
@@ -265,7 +264,7 @@ class McpServerDtosTest {
     McpServerDtos.McpServerView view = service.listServers().getData().get(0);
     assertFalse(view.apiKeyConfigured());
     assertNull(view.apiKeyMasked());
-    assertEquals(McpServerDtos.CONFIG_SOURCE_FILE, view.configSource());
+    assertEquals(McpServerDtos.CONFIG_SOURCE_DATABASE, view.configSource());
   }
 
   // ==================== 辅助 ====================
@@ -298,11 +297,9 @@ class McpServerDtosTest {
     McpProperties properties = new McpProperties();
     McpServerConfigStore store =
         new McpServerConfigStore(
-            newJson(),
-            Path.of("target", "test-tmp", "mcp-" + System.nanoTime(), "mcp-servers.json")
-                .toString());
-    store.prepareFile();
-    return new McpAdminService(properties, store, newJson(), manager);
+            org.mockito.Mockito.mock(com.yangyun.llmai.common.db.mapper.McpServerMapper.class),
+            org.mockito.Mockito.mock(com.yangyun.llmai.common.crypto.AesCipher.class));
+    return new McpAdminService(properties, store, manager);
   }
 
   private static List<String> messages(

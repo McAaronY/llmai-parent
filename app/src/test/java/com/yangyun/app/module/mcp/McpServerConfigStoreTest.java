@@ -1,178 +1,211 @@
 package com.yangyun.app.module.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.yangyun.llmai.ai.mcp.McpProperties;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
-import java.util.LinkedHashMap;
+import com.yangyun.llmai.common.crypto.AesCipher;
+import com.yangyun.llmai.common.db.entity.McpServerEntity;
+import com.yangyun.llmai.common.db.mapper.McpServerMapper;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-/** MCP 配置文件读写单测：持久化、原子写、600 权限、损坏文件容错。 */
-@DisplayName("MCP 配置文件存储")
+/** MCP 数据库存储测试：加解密、JSON 字段序列化、逻辑删除、同名复活。 */
+@DisplayName("MCP 配置数据库存储")
 class McpServerConfigStoreTest {
 
-  private static ObjectMapper json() {
-    ObjectMapper mapper = new ObjectMapper();
-    mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-    return mapper;
+  private McpServerMapper mapper;
+  private AesCipher cipher;
+  private McpServerConfigStore store;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    mapper = mock(McpServerMapper.class);
+    // 测试用假加解密（只验证调用契约，真实 AES 由 AesCipher 单测覆盖）
+    cipher =
+        new AesCipher(
+            new com.yangyun.llmai.common.config.AppProperties() {
+              {
+                setKey("0123456789abcdef0123456789abcdef");
+              }
+            });
+    store = new McpServerConfigStore(mapper, cipher);
   }
 
-  @Test
-  @DisplayName("put 后文件内容可被重新加载，字段一一对应")
-  void putThenLoadRoundTrip(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("config").resolve("mcp-servers.json");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-
+  private McpProperties.McpServerConfig httpConfig(String url, String apiKey) {
     McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setTransportType(McpProperties.TRANSPORT_STDIO);
-    cfg.setCommand("/usr/local/bin/uvx");
-    cfg.setArgs(java.util.List.of("--with", "shotcut-mcp"));
+    cfg.setUrl(url);
+    cfg.setApiKey(apiKey);
+    cfg.setArgs(List.of("--flag", "value"));
     cfg.setEnv(Map.of("LOG_LEVEL", "info"));
-    cfg.setApiKey("top-secret");
-    cfg.setRequestTimeoutMs(120000);
-    cfg.setAllowedAgents(java.util.List.of("videoAgent"));
-    store.put("shotcut", cfg);
-
-    assertTrue(Files.exists(file), "配置文件应已落盘");
-    assertEquals(Set.of("shotcut"), store.names());
-
-    McpServerConfigStore reloaded = new McpServerConfigStore(json(), file.toString());
-    Map<String, McpProperties.McpServerConfig> loaded = reloaded.load();
-    assertThat(loaded).containsKey("shotcut");
-    McpProperties.McpServerConfig back = loaded.get("shotcut");
-    assertEquals("/usr/local/bin/uvx", back.getCommand());
-    assertEquals(java.util.List.of("--with", "shotcut-mcp"), back.getArgs());
-    assertEquals("top-secret", back.getApiKey(), "文件内需保留明文密钥才能重新建连");
-    assertEquals(120000, back.getRequestTimeoutMs());
-    assertEquals(java.util.List.of("videoAgent"), back.getAllowedAgents());
+    cfg.setAllowedAgents(List.of("financeAgent"));
+    return cfg;
   }
 
   @Test
-  @DisplayName("配置文件权限为 600（仅属主可读写）")
-  void filePermissionsAre600(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("config").resolve("mcp-servers.json");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setUrl("https://example.com/mcp");
-    store.put("demo", cfg);
+  @DisplayName("put 新增：apiKey 加密入库，集合字段写 JSON")
+  void putEncryptsApiKey() {
+    when(mapper.selectOne(any(Wrapper.class))).thenReturn(null);
+    store.put("demo", httpConfig("https://example.com/mcp", "sk-secret"));
 
-    try {
-      Set<PosixFilePermission> perms = Files.getPosixFilePermissions(file);
-      assertThat(perms)
-          .containsExactlyInAnyOrder(
-              PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
-    } catch (UnsupportedOperationException ignored) {
-      // 非 POSIX 文件系统（Windows）跳过权限断言
-    }
+    verify(mapper)
+        .insert(
+            argThat(
+                (org.mockito.ArgumentMatcher<McpServerEntity>)
+                    entity -> {
+                      McpServerEntity row = entity;
+                      return "demo".equals(row.getName())
+                          && row.getApiKeyCipher() != null
+                          && !row.getApiKeyCipher().contains("sk-secret")
+                          && row.getArgsJson().contains("--flag")
+                          && row.getEnvJson().contains("LOG_LEVEL")
+                          && row.getAllowedAgentsJson().contains("financeAgent");
+                    }));
   }
 
   @Test
-  @DisplayName("落盘后不留临时文件（原子写）")
-  void noTempFileLeftBehind(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("config").resolve("mcp-servers.json");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setUrl("https://example.com/mcp");
-    store.put("demo", cfg);
-    store.remove("demo");
-
-    try (var paths = Files.list(file.getParent())) {
-      assertThat(paths.map(p -> p.getFileName().toString()).toList())
-          .containsExactly("mcp-servers.json");
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
-  }
-
-  @Test
-  @DisplayName("remove 后文件中不再包含该 server")
-  void removeDeletesEntry(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("config").resolve("mcp-servers.json");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setUrl("https://example.com/mcp");
-    store.put("demo", cfg);
-    store.put("demo2", cfg);
-    store.remove("demo");
+  @DisplayName("load：密文解密回明文配置，JSON 字段还原为集合")
+  void loadDecryptsApiKeyAndParsesJson() {
+    McpServerEntity row = new McpServerEntity();
+    row.setName("demo");
+    row.setEnabled(true);
+    row.setTransportType("http");
+    row.setUrl("https://example.com/mcp");
+    row.setArgsJson("[\"--flag\",\"value\"]");
+    row.setEnvJson("{\"LOG_LEVEL\":\"info\"}");
+    row.setAllowedAgentsJson("[\"financeAgent\"]");
+    row.setApiKeyCipher(cipher.encrypt("sk-secret"));
+    row.setDeleted(0);
+    when(mapper.selectList(any(Wrapper.class))).thenReturn(List.of(row));
 
     Map<String, McpProperties.McpServerConfig> loaded = store.load();
-    assertThat(loaded).containsOnlyKeys("demo2");
-    assertFalse(Files.readString(file).contains("\"demo\""));
+
+    McpProperties.McpServerConfig cfg = loaded.get("demo");
+    assertEquals("sk-secret", cfg.getApiKey());
+    assertEquals("https://example.com/mcp", cfg.getUrl());
+    assertEquals(List.of("--flag", "value"), cfg.getArgs());
+    assertEquals(Map.of("LOG_LEVEL", "info"), cfg.getEnv());
+    assertEquals(List.of("financeAgent"), cfg.getAllowedAgents());
   }
 
   @Test
-  @DisplayName("文件不存在时 load 返回空 Map 且不抛异常")
-  void loadMissingFileReturnsEmpty(@TempDir Path dir) {
-    McpServerConfigStore store =
-        new McpServerConfigStore(json(), dir.resolve("nope/mcp-servers.json").toString());
-    store.prepareFile();
-    assertTrue(store.load().isEmpty());
+  @DisplayName("load：apiKey 为空时不解密，不影响无认证 server")
+  void loadWithoutApiKey() {
+    McpServerEntity row = new McpServerEntity();
+    row.setName("demo");
+    row.setEnabled(true);
+    row.setTransportType("http");
+    row.setUrl("https://example.com/mcp");
+    row.setDeleted(0);
+    when(mapper.selectList(any(Wrapper.class))).thenReturn(List.of(row));
+
+    assertNull(store.load().get("demo").getApiKey());
   }
 
   @Test
-  @DisplayName("文件损坏时 load 只告警不抛异常（不阻断应用启动）")
-  void loadBrokenFileDoesNotThrow(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("mcp-servers.json");
-    Files.writeString(file, "{ this is not json ");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-    assertTrue(assertDoesNotThrow(store::load).isEmpty());
+  @DisplayName("load：单条密钥损坏只跳过该条，不阻断其他配置加载")
+  void loadSkipsCorruptedRow() {
+    McpServerEntity bad = new McpServerEntity();
+    bad.setName("bad");
+    bad.setEnabled(true);
+    bad.setTransportType("http");
+    bad.setUrl("https://bad.example.com/mcp");
+    bad.setApiKeyCipher("not-a-cipher");
+    bad.setDeleted(0);
+    McpServerEntity good = new McpServerEntity();
+    good.setName("good");
+    good.setEnabled(true);
+    good.setTransportType("http");
+    good.setUrl("https://good.example.com/mcp");
+    good.setDeleted(0);
+    when(mapper.selectList(any(Wrapper.class))).thenReturn(List.of(bad, good));
+
+    Map<String, McpProperties.McpServerConfig> loaded = store.load();
+
+    assertThat(loaded).containsOnlyKeys("good");
+    assertEquals("https://good.example.com/mcp", loaded.get("good").getUrl());
   }
 
   @Test
-  @DisplayName("server 数量超上限时拒绝写入")
-  void rejectsTooManyServers(@TempDir Path dir) throws Exception {
-    McpServerConfigStore store =
-        new McpServerConfigStore(json(), dir.resolve("mcp-servers.json").toString());
-    store.prepareFile();
-    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setUrl("https://example.com/mcp");
-    for (int i = 0; i < McpServerDtos.MAX_SERVER_COUNT; i++) {
-      store.put("server-" + i, cfg);
-    }
-    assertEquals(McpServerDtos.MAX_SERVER_COUNT, store.names().size());
-    IllegalStateException ex =
-        assertThrows(IllegalStateException.class, () -> store.put("server-over-limit", cfg));
-    assertTrue(ex.getMessage().contains("上限"));
+  @DisplayName("remove：逻辑删除而非物理删除")
+  void removeMarksDeleted() {
+    McpServerEntity row = new McpServerEntity();
+    row.setId(7L);
+    row.setName("demo");
+    row.setDeleted(0);
+    when(mapper.selectOne(any(Wrapper.class))).thenReturn(row);
+
+    store.remove("demo");
+
+    verify(mapper)
+        .updateById(
+            argThat(
+                (org.mockito.ArgumentMatcher<McpServerEntity>)
+                    entity -> {
+                      McpServerEntity update = entity;
+                      return update.getId().equals(7L)
+                          && Integer.valueOf(1).equals(update.getDeleted());
+                    }));
   }
 
   @Test
-  @DisplayName("配置写入的 JSON 使用 snake_case 字段名")
-  void writesSnakeCaseFields(@TempDir Path dir) throws Exception {
-    Path file = dir.resolve("mcp-servers.json");
-    McpServerConfigStore store = new McpServerConfigStore(json(), file.toString());
-    store.prepareFile();
-    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
-    cfg.setTransportType(McpProperties.TRANSPORT_HTTP);
-    cfg.setUrl("https://example.com/mcp");
-    cfg.setRequestTimeoutMs(15000);
-    cfg.setConnectTimeoutMs(5000);
-    store.put("demo", cfg);
+  @DisplayName("remove：不存在的 server 不写库")
+  void removeMissingDoesNothing() {
+    when(mapper.selectOne(any(Wrapper.class))).thenReturn(null);
+    store.remove("nope");
+    verify(mapper, never()).updateById(org.mockito.ArgumentMatchers.<McpServerEntity>any());
+  }
 
-    String content = Files.readString(file);
-    assertThat(content)
-        .contains("transport_type")
-        .contains("request_timeout_ms")
-        .contains("connect_timeout_ms");
+  @Test
+  @DisplayName("put 同名已删除记录：复活历史行（保留 id）而不是新增")
+  void putRevivesDeletedRow() {
+    McpServerEntity deleted = new McpServerEntity();
+    deleted.setId(9L);
+    deleted.setName("demo");
+    deleted.setDeleted(1);
+    when(mapper.selectOne(any(Wrapper.class))).thenReturn(deleted);
 
-    Map<String, Object> parsed = json().readValue(content, LinkedHashMap.class);
-    assertThat(parsed).containsKey("demo");
+    store.put("demo", httpConfig("https://example.com/mcp", null));
+
+    verify(mapper)
+        .updateById(
+            argThat(
+                (org.mockito.ArgumentMatcher<McpServerEntity>)
+                    entity -> {
+                      McpServerEntity update = entity;
+                      return update.getId().equals(9L)
+                          && Integer.valueOf(0).equals(update.getDeleted())
+                          && "https://example.com/mcp".equals(update.getUrl());
+                    }));
+    verify(mapper, never()).insert(org.mockito.ArgumentMatchers.<McpServerEntity>any());
+  }
+
+  @Test
+  @DisplayName("names/get：只读未删除记录")
+  void namesAndGetOnlyActive() {
+    McpServerEntity row = new McpServerEntity();
+    row.setName("demo");
+    row.setEnabled(true);
+    row.setTransportType("http");
+    row.setUrl("https://example.com/mcp");
+    row.setDeleted(0);
+    when(mapper.selectList(any(Wrapper.class))).thenReturn(List.of(row));
+    when(mapper.selectOne(any(Wrapper.class))).thenReturn(row);
+
+    assertThat(store.names()).containsExactly("demo");
+    assertEquals("https://example.com/mcp", store.get("demo").getUrl());
+    assertFalse(store.names().isEmpty());
   }
 }

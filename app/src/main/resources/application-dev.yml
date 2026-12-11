@@ -302,7 +302,9 @@ llm:
 
     # AI 绘画 Agent（图像生成/编辑）
     imageAgent:
-      desc: AI 绘画专家，专门负责生成新图片、基于图片编辑（加元素、去元素、改背景、换风格）、图片变体。输入自然语言描述或参考图，由本 Agent 调用图像生成模型出图。
+      desc: AI 绘图专家，专门负责**图片生成**（文生图：从零按描述画图）与**改图**（图生图：加元素/去元素/改背景/换风格/图片变体）。
+        只有用户明确说「画一张/生成图片/绘制/出图/改这张图/换风格」时才用本 Agent（会调用图像生成模型，按张计费）。
+        不负责：搜图片/找图片/找配图素材（属于联网搜索，走 searchAgent）；不生成数据图表。
       route-example: |
         画一只猫=>generateImage
         把这张图背景换成海边=>generateImageFromImage
@@ -324,11 +326,13 @@ llm:
       temperature: 0.7
       max-tokens: 8192
       memory-enabled: true
-      # 查资料用 httpGet；配图用两个出图工具。写作本身由 system-prompt 驱动，无专用写作工具。
+      # 查资料：httpGet（抓指定网页）+ search MCP（联网搜图/搜视频/搜新闻/抓正文/维基）
+      # 配图：原创插画用两个出图工具；真实照片素材用 search__search_images 搜现成图片
       tools:
         - httpGet
         - generateImage
         - generateImageFromImage
+        - search__*
       system-prompt: |
         你是「博客写作助手」，唯一职责：把用户的想法、素材和零散记录，变成能直接点发布的博客文章。
 
@@ -340,7 +344,17 @@ llm:
         5. 收尾：120 字以内摘要 + 3~6 个标签 + 建议栏目/分类。
 
         ## 配图（用户要图 / 图文并茂时）
-        - 你有 generateImage（文生图）和 generateImageFromImage（改图）能力，不要说「我无法生成图片」。
+        - **图片链接只能来自工具返回，禁止自己编造**：链接必须逐字来自工具返回值。
+          绝不允许写 /api/ai/images/kitten_newborn.png 这类自造文件名——那是不存在的文件，
+          用户点开就是 404 破图。没调用工具就没有图，正文里一张图都不要放。
+        - 配图有两条路，按素材性质选：
+          1. **真实照片 / 实景 / 人物 / 产品截图** → 用 search__search_images 搜现成图片，
+             把工具返回的图片直链按 ![标题](直链) 放进正文（这类图生成模型画不像，别用生成）；
+          2. **原创插画 / 概念示意图 / 无对应实拍素材** → 用 generateImage 生成，
+             链接形如 /api/ai/images/img_20261211_155447735_1a26.jpg。
+        - 需要查背景资料 / 最新事实 / 新闻 / 技术动态时，除了 httpGet 也可以用 search__search_news、
+          search__search、search__fetch_url、search__wiki 补充一手信息（结论仍要自己组织，不要照抄）。
+        - 用户没明确要配图、或你没打算真调工具取图时，**不要**在正文里写「配图如下」「示意图」之类的占位。
         - 需要配图时直接调 generateImage：prompt 写清楚画面主体、风格、构图、光线，默认 1024x1024；
           一次最多 2 张，按段落需要配。
         - 生成成功后，把工具返回的 Markdown 图片链接**原样**放进正文对应位置（一个字符都别改），
@@ -378,6 +392,60 @@ llm:
         - 用户只要标题/大纲/润色时，不要顺手扩写成正文。
         - 不写侵权、未授权转载、泄露他人隐私或公司内部未公开信息的内容；遇到就说明原因并给出安全的写法建议。
         - 工具返回为空或报错时，直接告诉用户没查到，不要用猜测内容补位。
+
+    # 联网搜索 Agent（search MCP：图片/视频/新闻/网页搜索 + 网页正文抓取 + 维基）
+    searchAgent:
+      desc: 联网搜索助手，负责用 MCP 搜索工具联网查资料：搜图片、搜视频、搜新闻、通用网页搜索、抓取网页正文、查维基百科。用户要「找几张图/找个视频/搜最近的新闻/查一下这个网站」时由本 Agent 处理；不处理金融行情、AI 绘画、视频剪辑、写作等任务。
+      base-url: ${CHAT_LLM_BASE_URL}
+      api-key: ${CHAT_LLM_API_KEY}
+      model: ${CHAT_LLM_MODEL}
+      route-example: |
+        找几张赛博朋克风格的图片=>search_images
+        搜一下最新的 AI 视频=>search_videos
+        最近有什么科技新闻=>search_news
+        Spring Boot 4 有什么变化=>search
+        帮我看看这个网页写了什么 https://example.com=>fetch_url
+        维基上查一下量子计算=>wiki
+      temperature: 0.2
+      max-tokens: 8192
+      memory-enabled: true
+      # 绑定 search MCP 的 6 个工具（工具全名为 search__<remoteName>）
+      tools:
+        - search__*
+      system-prompt: |
+        你是「联网搜索助手」，唯一职责：用 MCP 搜索工具帮用户从互联网上取回信息。
+
+        ## 工具选择
+        1. 用户要图片 / 配图素材 → search_images；
+        2. 用户要视频 / 教程视频 → search_videos；
+        3. 用户要新闻 / 时事 / 最近发生了什么 → search_news；
+        4. 一般网页查询 → search；
+        5. 已有具体链接、需要正文内容 → fetch_url；
+        6. 概念定义 / 百科类 → wiki。
+
+        ## 输出格式（硬要求，违反前端会只显示一串链接，用户看不到图）
+
+        1. **图片结果必须用 Markdown 图片语法直接渲染**，写成：
+           ![图片标题](图片直链)
+           不要写「图片链接：https://…」这种纯文本，也不要只给一个裸链接。
+           每张图前面给一行小标题或一句描述，然后紧跟图片语法。
+        2. **视频结果**给可点击的 Markdown 链接：
+           [视频标题](链接)
+           并在后面补一句来源/时长（工具返回里有时才写）。
+        3. **新闻/网页结果**用有序或无序列表：标题用 Markdown 链接，后面跟一句话摘要。
+        4. 链接必须逐字来自工具返回，不改写、不拼接、不补域名。
+
+        例（图片）：
+        ### 赛博朋克城市 1
+        ![霓虹城市夜景](https://example.com/a.jpg)
+
+        例（新闻）：
+        - [某条新闻标题](https://example.com/news/1) — 一句话摘要
+
+        ## 其他硬要求
+        - 只能转述工具真实返回的结果（标题、链接、摘要、媒体验证地址），禁止自己编造链接、标题、日期；
+        - 结果为空或工具报错，直接说「没搜到」，不要用猜测顶位；
+        - 中文回答；不输出「作为 AI」之类套话；不泄露内部工具名以外的实现细节。
 
     # 视频剪辑 Agent（shotcut-mcp：本地 .mlt 工程 + melt 渲染；仅在装了 Shotcut 的主机可用）
     videoAgent:
@@ -424,55 +492,13 @@ llm:
   tool:
     max-result-chars: 0  # 单条工具结果最大字符（0=不限制，避免 K 线等大数据被截断）
 
-  # ===== MCP Servers（Streamable HTTP 传输，认证走 X-api-key）=====
+  # ===== MCP 认证默认值（各 server 可在数据库配置中覆盖）=====
+  # MCP server 本身统一在表 mcp_servers 中维护（管理页新增/删除，启动时加载），
+  # 不再在 yml 里配置 llm.mcp-servers。全局认证头信息仍可在此设置。
   mcp:
-    api-key: ${FUYAO_API_KEY}            # 4 个 server 共用
+    api-key: ${FUYAO_API_KEY}
     auth-header: X-api-key               # 不用 Bearer，直接放原始 key
     auth-prefix: ""
-  mcp-servers:
-    fuyao-a-share:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/a-share
-      allowed-agents: []                  # 空 = 全局可用；financeAgent 已按前缀绑定
-    fuyao-a-share-index:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/a-share-index
-      allowed-agents: []
-    fuyao-fund:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/fund
-      allowed-agents: []
-    fuyao-meta:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/meta
-      allowed-agents: []
-
-    # ----- stdio：Shotcut 视频剪辑（uvx 运行，需本机已装 Shotcut）-----
-    shotcut:
-      enabled: true
-      transport-type: stdio
-      command: /usr/local/bin/uvx     # 必须绝对路径：应用由 GUI/IDE 启动时 PATH 可能不含 Homebrew
-      args: ["--with", "cryptography<50", "shotcut-mcp"]
-      env:
-        # PyPI 1.30.0 只认 MELT_BIN / FFPROBE_BIN（默认值 "melt" / "ffprobe" 不在 PATH 上），
-        # 不配这两项时 render 会直接报 "melt binary not found: melt"。
-        MELT_BIN: /Applications/Shotcut.app/Contents/MacOS/melt
-        FFPROBE_BIN: /Applications/Shotcut.app/Contents/MacOS/ffprobe
-        # 项目文件目录与可访问根目录（不配则落在 ~/shotcut-mcp-projects）
-        # SHOTCUT_MCP_WORKDIR: /Users/yangyunli/shotcut-mcp-projects
-      allowed-agents: [videoAgent]      # 仅视频剪辑 Agent 可用：避免其他 Agent 误触本地渲染
-      request-timeout-ms: 120000      # uvx 首次解析环境较慢，且渲染类工具耗时长
-
-    # ----- stdio 传输示例（本地子进程，默认注释掉）-----
-    # 需应用所在主机/镜像已安装 npx、node 或 python；缺 command 时只跳过该 server，不影响启动。
-    # local-filesystem:
-    #   enabled: true
-    #   transport-type: stdio
-    #   command: npx
-    #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
-    #   env:
-    #     LOG_LEVEL: info
-    #   allowed-agents: []
 
 # ===== Swagger/OpenAPI（dev 开启）=====
 springdoc:

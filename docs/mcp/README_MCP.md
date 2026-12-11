@@ -69,27 +69,12 @@ llm:
     auth-header: X-api-key          # 自定义头名；高德类用 Authorization
     auth-prefix: ""                 # 不加 Bearer；高德类用 "Bearer"
 
-  # ===== MCP servers 列表 =====
-  mcp-servers:
-    fuyao-a-share:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/a-share
-      # 单 server 可覆盖全局 api-key / auth-header / auth-prefix
-      allowed-agents: []            # 空 = 全局可用；如 [financeAgent] 只给特定 Agent
-      request-timeout-ms: 30000
-      connect-timeout-ms: 10000
-
-    fuyao-a-share-index:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/a-share-index
-
-    fuyao-fund:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/fund
-
-    fuyao-meta:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/meta
+  # ===== MCP servers 列表：已在数据库管理，不再写 yml =====
+  # 从 2026-12-11 起，MCP server 配置统一存表 mcp_servers，
+  # 由管理页 /api/admin/mcp/servers 新增/修改/删除，应用启动时从库加载并连接。
+  # 内置的 fuyao-a-share / fuyao-a-share-index / fuyao-fund / fuyao-meta / shotcut
+  # 由迁移脚本 014_mcp_servers_seed.sql 作为种子数据写入。
+  # 上面的 llm.mcp.* 仍作为全局默认认证信息（单 server 未配时使用）。
 
   # ===== Agent 配置 =====
   agents:
@@ -172,12 +157,17 @@ curl http://localhost:8081/actuator/prometheus | grep mcp_
 
 ### 5.1 加速 MCP 连接（连接池）
 
-```yaml
-llm:
-  mcp-servers:
-    fuyao-a-share:
-      connect-timeout-ms: 5000      # 连接超时（默认 10s）
-      request-timeout-ms: 60000     # 单次工具调用超时（默认 30s）
+超时是单个 server 的字段，改数据库记录即可（管理页保存后自动重连）：
+
+| 字段 | 含义 | 默认 |
+|---|---|---|
+| `connect_timeout_ms` | 连接超时 | 10000 |
+| `request_timeout_ms` | 单次工具调用超时 | 30000 |
+
+```sql
+-- 例：把 fuyao-a-share 的连接/请求超时调大
+UPDATE mcp_servers SET connect_timeout_ms = 5000, request_timeout_ms = 60000
+WHERE name = 'fuyao-a-share' AND deleted = 0;
 ```
 
 ### 5.2 限制 financeAgent 的工具集
@@ -289,30 +279,40 @@ curl -X POST -H "Authorization: Bearer <admin-token>" \
 
 ### Q4：怎么加一个新的 MCP server？
 
-```yaml
-llm:
-  mcp-servers:
-    # 新加一个
-    my-custom-mcp:
-      enabled: true
-      url: https://my-mcp.example.com/sse
-      api-key: ${MY_MCP_KEY}
-      auth-header: X-api-key
-      auth-prefix: ""
-      allowed-agents: []
+**推荐：管理页 / API 新增（写入数据库 mcp_servers 表，立即生效，无需重启）**：
+
+```bash
+curl -X POST -H "Authorization: Bearer <admin-token>" \
+     -H "Content-Type: application/json" \
+     -d '{"name":"my-custom-mcp","enabled":true,
+          "transport_type":"http","url":"https://my-mcp.example.com/mcp",
+          "api_key":"<密钥>","auth_header":"X-api-key","auth_prefix":"",
+          "allowed_agents":[]}' \
+     http://localhost:8081/api/admin/mcp/servers
 ```
 
-应用启动时会自动连接，工具会自动注册到 ToolFactory。如果已启动：
+保存后后端自动重连并注册工具。`api_key` 入库前用 `AesCipher` 加密（密文列 `api_key_cipher`），
+出参只回显 `api_key_configured` / `api_key_masked`，不回显明文。
+
+如果只是想让已连接的 server 重新拉工具：
 ```bash
 curl -X POST -H "Authorization: Bearer <admin-token>" \
      http://localhost:8081/api/admin/mcp/servers/my-custom-mcp/reload
 ```
 
+> 不再支持的旧做法：在 `application-*.yml` 写 `llm.mcp-servers`。yml 中的该配置已移除，
+> 配置以数据库为唯一来源。
+
 ### Q5：怎么关掉某个 MCP server？
 
-**临时关**：改 yml 设 `enabled: false`，重启
-**永久关**：从 yml 删掉那段
-**在线关**（不重启）：
+**停用（保留配置）**：管理页把 enabled 改 false 保存（写库，自动断开）
+**删除（永久移除）**：
+```bash
+curl -X DELETE -H "Authorization: Bearer <admin-token>" \
+     http://localhost:8081/api/admin/mcp/servers/fuyao-a-share
+```
+删除为逻辑删除（`deleted=1`），同时断开连接并注销其工具。
+**临时断开（不重启、改配置保留）**：
 ```bash
 curl -X POST -H "Authorization: Bearer <admin-token>" \
      http://localhost:8081/api/admin/mcp/servers/fuyao-a-share/disconnect
@@ -324,7 +324,8 @@ curl -X POST -H "Authorization: Bearer <admin-token>" \
 
 ### Q7：怎么完全禁用 MCP？
 
-把 `llm.mcp-servers` 清空即可，MCP 模块不会加载任何东西，零开销。
+把 `mcp_servers` 表里的记录全部停用或删除即可（管理页操作，或
+`DELETE FROM mcp_servers WHERE ...` 逻辑删除），启动时加载到 0 个 server，MCP 模块零开销。
 
 ## 七、性能基准（参考值）
 

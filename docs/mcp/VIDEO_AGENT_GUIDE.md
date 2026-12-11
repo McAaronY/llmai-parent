@@ -87,7 +87,7 @@ videoAgent 的 system-prompt 已要求：拿到 `error + code` 时原样转述�
 |------|------|------|
 | `{"error": "Clip file not found: ...", "code": "clip_not_found"}` | 素材路径不存在或无读权限 | 换绝对路径，`ls -l` 确认文件存在 |
 | `{"error": "Project not found: ...", "code": "project_not_found"}` | 工程名拼错 / 还没 create | 先 `list_projects` 看真实名字 |
-| `{"error": "melt binary not found: melt", "code": "render_failed"}` | 没配 `MELT_BIN`（或配了不存在的路径） | 检查 `application-dev.yml` 的 `llm.mcp-servers.shotcut.env.MELT_BIN` |
+| `{"error": "melt binary not found: melt", "code": "render_failed"}` | 没配 `MELT_BIN`（或配了不存在的路径） | 检查数据库 `mcp_servers` 表中 `shotcut` 的 `env_json` 里 `MELT_BIN`（由迁移脚本 014 种子写入） |
 | `{"error": "output_dir_not_found", "code": "render_failed"}` | 输出目录不存在 | 先 `mkdir -p` 父目录 |
 | `render` 长时间无响应 | melt 渲染中（同步等待，素材越长越久） | 正常现象；上限 3600s 后报超时 |
 | 启动日志 `❌ MCP [shotcut] 连接失败` | uvx 缺失 / 缓存未就绪 / Python 版本不满足 | 见第六节排查 |

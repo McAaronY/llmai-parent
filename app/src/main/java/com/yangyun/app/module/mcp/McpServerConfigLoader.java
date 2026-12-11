@@ -1,32 +1,46 @@
 package com.yangyun.app.module.mcp;
 
+import com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.ContextRefreshedEvent;
-import org.springframework.context.event.EventListener;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
- * 应用启动完成后加载 MCP 配置文件。
+ * 应用启动后从数据库加载 MCP 配置到运行时视图。
  *
- * <p>放在 {@link ContextRefreshedEvent} 而不是 {@code @PostConstruct}：此时所有 Bean（含 MCP 客户端管理器）
- * 都已初始化完毕，可以安全地按配置重连。加载逻辑幂等，重复事件不会重复合并。
+ * <p>用 {@link ApplicationRunner} 而非 {@code @PostConstruct}/{@link
+ * org.springframework.context.event.ContextRefreshedEvent}： 数据库 Mapper 与 MCP 客户端都已就绪，且此时 {@code
+ * McpClientManager} / {@code FinanceAgentBootstrap} 的 {@code @PostConstruct} 已执行过（那时尚无数据库配置），
+ * 因此加载完成后必须显式重连 MCP 并重建依赖 MCP 工具的 Agent。
  */
 @Component
-public class McpServerConfigLoader {
+@Order(1)
+public class McpServerConfigLoader implements ApplicationRunner {
 
   private static final Logger log = LoggerFactory.getLogger(McpServerConfigLoader.class);
 
   private final McpAdminService mcpAdminService;
+  private final FinanceAgentBootstrap financeAgentBootstrap;
 
-  public McpServerConfigLoader(McpAdminService mcpAdminService) {
+  public McpServerConfigLoader(
+      McpAdminService mcpAdminService, FinanceAgentBootstrap financeAgentBootstrap) {
     this.mcpAdminService = mcpAdminService;
+    this.financeAgentBootstrap = financeAgentBootstrap;
   }
 
-  /** 容器刷新完成后合并配置文件并重连 MCP server。 */
-  @EventListener(ContextRefreshedEvent.class)
-  public void onContextRefreshed(ContextRefreshedEvent event) {
-    log.debug("容器刷新完成，开始加载 MCP 配置文件");
-    mcpAdminService.loadFileConfigOnce();
+  @Override
+  public void run(ApplicationArguments args) {
+    log.info("=== 开始从数据库加载 MCP 配置 ===");
+    // 加载内部会写入运行时配置并重连所有 server
+    mcpAdminService.loadDatabaseConfigOnce();
+    // 金融 Agent 依赖 MCP 工具，连接完成后重建
+    if (financeAgentBootstrap.rebuild()) {
+      log.info("✅ MCP 数据库配置加载后 financeAgent 已重建");
+    } else {
+      log.info("ℹ MCP 数据库配置加载后暂无金融 MCP 工具，financeAgent 未重建");
+    }
   }
 }

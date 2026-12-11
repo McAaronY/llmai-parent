@@ -1,6 +1,5 @@
 package com.yangyun.app.module.mcp;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangyun.llmai.ai.mcp.McpClientManager;
 import com.yangyun.llmai.ai.mcp.McpProperties;
 import com.yangyun.llmai.ai.mcp.McpToolCallException;
@@ -8,10 +7,8 @@ import com.yangyun.llmai.ai.mcp.McpToolCallResult;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,40 +24,29 @@ import org.springframework.stereotype.Service;
  * <h3>配置模型</h3>
  *
  * <ul>
- *   <li>yml（{@code llm.mcp-servers}）为基线配置；
- *   <li>运行目录 {@code config/mcp-servers.json} 为管理员维护的增量配置，同名 server **以文件为准覆盖 yml**；
- *   <li>运行时 {@link McpProperties#getMcpServers()} 始终是「yml 基线 + 文件覆盖」的合并结果， MCP 客户端与工具注册都读这份合并视图。
+ *   <li>用户配置统一存数据库表 {@code mcp_servers}（{@link McpServerConfigStore}），不再使用 config/mcp-servers.json；
+ *   <li>启动时从数据库加载全部配置写入 {@link McpProperties#getMcpServers()}，MCP 客户端与工具注册都读这份运行时视图；
+ *   <li>保存/删除同一把锁内完成「改库 → 改运行时配置 → 重连」，不会交叉出半更新状态。
  * </ul>
- *
- * <h3>并发</h3>
- *
- * 所有会改动运行时配置的入口（保存/删除/启动加载）都在同一把锁内完成「改配置 → 落盘 → 重连」， 因此 reload 与配置写入不会交叉出半更新状态。
  *
  * <h3>安全</h3>
  *
- * 出参永不回显 apiKey，只给 {@code apiKeyConfigured} 与 {@code apiKeyMasked}； 日志与异常信息不含密钥。
+ * apiKey 入库前 AES 加密；出参永不回显 apiKey，只给 {@code apiKeyConfigured} 与 {@code apiKeyMasked}；日志与异常信息不含密钥。
  */
 @Service
 public class McpAdminService {
 
   private static final Logger log = LoggerFactory.getLogger(McpAdminService.class);
 
-  /** 保存配置时对 yml 同名 server 的提示语。 */
-  private static final String OVERRIDE_YML_HINT = "该 server 在 yml 中已配置，保存后以本配置为准";
-
   private final McpProperties properties;
   private final McpServerConfigStore store;
-  private final ObjectMapper objectMapper;
   private final ObjectProvider<McpClientManager> clientManagerProvider;
 
   /** 配置写操作锁（与 reload 串行化）。 */
   private final Object configLock = new Object();
 
-  /** 启动时是否已从配置文件加载完成（保证只加载一次）。 */
-  private volatile boolean fileLoaded = false;
-
-  /** yml 基线中的 server 名（容器刷新后填充，用于区分配置来源与提示覆盖）。 */
-  private final Set<String> ymlConfiguredNames = new LinkedHashSet<>();
+  /** 启动时是否已从数据库加载完成（保证只加载一次）。 */
+  private volatile boolean dbLoaded = false;
 
   /**
    * Spring 主构造器。
@@ -72,23 +58,17 @@ public class McpAdminService {
   public McpAdminService(
       McpProperties properties,
       McpServerConfigStore store,
-      ObjectMapper objectMapper,
       ObjectProvider<McpClientManager> clientManagerProvider) {
     this.properties = properties;
     this.store = store;
-    this.objectMapper = objectMapper;
     this.clientManagerProvider = clientManagerProvider;
   }
 
   /** 测试用构造器（直接给定客户端管理器，可为 null 表示无客户端环境）。 */
   McpAdminService(
-      McpProperties properties,
-      McpServerConfigStore store,
-      ObjectMapper objectMapper,
-      McpClientManager clientManager) {
+      McpProperties properties, McpServerConfigStore store, McpClientManager clientManager) {
     this.properties = properties;
     this.store = store;
-    this.objectMapper = objectMapper;
     this.clientManagerProvider = clientManager == null ? null : fixedProvider(clientManager);
   }
 
@@ -124,32 +104,24 @@ public class McpAdminService {
   // ==================== 启动加载 ====================
 
   /**
-   * 启动时把 {@code config/mcp-servers.json} 合并进运行时配置。
+   * 启动时从数据库加载 MCP 配置到运行时视图并重连。
    *
-   * <p>由容器刷新事件触发（不用 {@code @PostConstruct}，避免依赖尚未完成的 Bean）。 幂等：重复调用不会重复加载。
+   * <p>由应用启动器（{@link McpServerConfigLoader}）在所有 Bean 就绪后触发。幂等：重复调用不会重复加载。
    */
-  public void loadFileConfigOnce() {
-    if (fileLoaded) {
+  public void loadDatabaseConfigOnce() {
+    if (dbLoaded) {
       return;
     }
     synchronized (configLock) {
-      if (fileLoaded) {
+      if (dbLoaded) {
         return;
       }
-      Map<String, McpProperties.McpServerConfig> fromFile = store.load();
-      // 记录 yml 基线中已有的 server（文件合并后 properties 已无法区分来源）
-      ymlConfiguredNames.addAll(properties.getMcpServers().keySet());
-      if (!fromFile.isEmpty()) {
-        int overridden = 0;
-        for (Map.Entry<String, McpProperties.McpServerConfig> entry : fromFile.entrySet()) {
-          if (properties.getMcpServers().containsKey(entry.getKey())) {
-            overridden++;
-          }
-          properties.getMcpServers().put(entry.getKey(), entry.getValue());
-        }
-        log.info("📄 MCP 配置文件已合并进运行时配置：文件 {} 个 server，覆盖 yml 同名 {} 个", fromFile.size(), overridden);
-      }
-      fileLoaded = true;
+      Map<String, McpProperties.McpServerConfig> fromDb = store.load();
+      // 数据库是唯一配置来源：先清空 yml 基线，再写入库内配置
+      properties.getMcpServers().clear();
+      properties.getMcpServers().putAll(fromDb);
+      log.info("💾 MCP 数据库配置已加载进运行时配置：共 {} 个 server", fromDb.size());
+      dbLoaded = true;
     }
     reconnectAll();
   }
@@ -188,24 +160,14 @@ public class McpAdminService {
     }
 
     synchronized (configLock) {
-      boolean fromYmlBaseline = ymlConfiguredNames.contains(name);
-      try {
-        store.put(name, config);
-      } catch (IOException e) {
-        log.error("❌ MCP server [{}] 配置落盘失败: {}", name, e.getMessage(), e);
-        throw new BusinessException(500, "配置保存失败（写入配置文件出错）");
-      }
+      store.put(name, config);
       properties.getMcpServers().put(name, config);
-      ymlConfiguredNames.add(name);
       log.info(
           "✅ 保存 MCP server 配置 [{}]（enabled={}, transport={}）",
           name,
           config.isEnabled(),
           config.getTransportType());
       applyAndReconnect(name, config);
-      if (fromYmlBaseline) {
-        log.info("ℹ MCP server [{}] {}：已写入配置文件", name, OVERRIDE_YML_HINT);
-      }
     }
     return Resp.ok(toView(name, config, true));
   }
@@ -231,14 +193,9 @@ public class McpAdminService {
           log.warn("⚠ 删除 MCP server [{}] 时断开连接失败: {}", serverName, e.getMessage());
         }
       }
-      try {
-        store.remove(serverName);
-      } catch (IOException e) {
-        log.error("❌ MCP server [{}] 配置文件更新失败: {}", serverName, e.getMessage(), e);
-        throw new BusinessException(500, "配置删除失败（更新配置文件出错）");
-      }
+      store.remove(serverName);
       properties.getMcpServers().remove(serverName);
-      log.info("🗑 已删除 MCP server 配置 [{}]（配置文件与运行时配置均已移除）", serverName);
+      log.info("🗑 已删除 MCP server 配置 [{}]（数据库与运行时配置均已移除）", serverName);
     }
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("name", serverName);
@@ -246,7 +203,7 @@ public class McpAdminService {
     return Resp.ok(data);
   }
 
-  /** 列出所有 server（yml + 文件），apiKey 脱敏，附带连接状态与工具清单。 */
+  /** 列出所有 server（数据库配置），apiKey 脱敏，附带连接状态与工具清单。 */
   public Result<List<McpServerDtos.McpServerView>> listServers() {
     Set<String> active = activeServers();
     List<McpServerDtos.McpServerView> rows = new ArrayList<>();
@@ -376,9 +333,6 @@ public class McpAdminService {
   private McpServerDtos.McpServerView toView(
       String name, McpProperties.McpServerConfig cfg, boolean connected) {
     Set<String> tools = toolsOf(name);
-    boolean inFile = store.names().contains(name);
-    String configSource =
-        inFile ? McpServerDtos.CONFIG_SOURCE_FILE : McpServerDtos.CONFIG_SOURCE_YML;
     // schema 的 key 与 tools 列表对齐（都是 serverName__remoteName），前端选中即可取到 schema
     Map<String, Map<String, Object>> schemas = toolSchemasAsFullName(name);
     return new McpServerDtos.McpServerView(
@@ -400,7 +354,7 @@ public class McpAdminService {
         tools.size(),
         new ArrayList<>(tools),
         schemas,
-        configSource);
+        McpServerDtos.CONFIG_SOURCE_DATABASE);
   }
 
   /** 把 McpClientManager 以远端工具名为 key 的 schema 重新按 serverName__remoteName 组织，与 tools 列表对齐。 */

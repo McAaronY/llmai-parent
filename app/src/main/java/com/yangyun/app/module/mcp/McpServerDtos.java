@@ -32,14 +32,8 @@ public final class McpServerDtos {
   /** apiKey 脱敏后的展示值（永不回显真实密钥）。 */
   public static final String API_KEY_MASKED = "******";
 
-  /** 配置来源：yml（application-*.yml）。 */
-  public static final String CONFIG_SOURCE_YML = "yml";
-
-  /** 配置来源：file（运行目录 config/mcp-servers.json）。 */
-  public static final String CONFIG_SOURCE_FILE = "file";
-
-  /** 配置来源：yml + file 合并（file 覆盖同名 yml 项）。 */
-  public static final String CONFIG_SOURCE_MERGED = "yml+file";
+  /** 配置来源：数据库（表 mcp_servers，目前唯一来源）。 */
+  public static final String CONFIG_SOURCE_DATABASE = "database";
 
   /** 传输类型：Streamable HTTP。 */
   public static final String TRANSPORT_HTTP = McpProperties.TRANSPORT_HTTP;

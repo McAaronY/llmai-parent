@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.*;
  *
  * <ul>
  *   <li>{@code GET /api/admin/mcp/servers} —— 列出所有配置的 MCP server 与当前状态（apiKey 脱敏）
- *   <li>{@code POST /api/admin/mcp/servers} —— 新增/更新 server 配置（落盘 config/mcp-servers.json 并生效）
+ *   <li>{@code POST /api/admin/mcp/servers} —— 新增/更新 server 配置（apiKey 加密入库并重连生效）
  *   <li>{@code DELETE /api/admin/mcp/servers/{name}} —— 删除 server 配置（已连接则先断开）
  *   <li>{@code GET /api/admin/mcp/servers/{name}/tools} —— 列出指定 server 注册的工具
  *   <li>{@code POST /api/admin/mcp/servers/{name}/tools/call} —— 调试调用指定工具（白名单校验）

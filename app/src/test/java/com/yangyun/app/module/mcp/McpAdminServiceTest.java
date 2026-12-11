@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -21,14 +23,13 @@ import com.yangyun.llmai.ai.mcp.McpToolCallException;
 import com.yangyun.llmai.ai.mcp.McpToolCallResult;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Result;
-import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /** MCP 管理服务单测：工具白名单校验、调试调用成功/失败码、保存/删除对配置与连接的影响。 */
 @DisplayName("MCP 管理服务")
@@ -39,15 +40,33 @@ class McpAdminServiceTest {
   private McpServerConfigStore store;
   private McpAdminService service;
 
+  /** 内存配置表，模拟 Store 的持久化结果。 */
+  private final Map<String, McpProperties.McpServerConfig> configs = new LinkedHashMap<>();
+
   @BeforeEach
-  void setUp(@TempDir Path dir) {
+  void setUp() {
     properties = new McpProperties();
     manager = mock(McpClientManager.class);
-    ObjectMapper mapper = new ObjectMapper();
-    mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-    store = new McpServerConfigStore(mapper, dir.resolve("mcp-servers.json").toString());
-    store.prepareFile();
-    service = new McpAdminService(properties, store, mapper, manager);
+    // 直接 mock Store：以内存 Map 模拟数据库 CRUD，避免无 MyBatis 环境里 lambda wrapper 的缓存依赖
+    store = mock(McpServerConfigStore.class);
+    when(store.load()).thenAnswer(inv -> Map.copyOf(configs));
+    doAnswer(
+            inv -> {
+              configs.put(inv.getArgument(0), inv.getArgument(1));
+              return null;
+            })
+        .when(store)
+        .put(anyString(), any());
+    doAnswer(
+            inv -> {
+              configs.remove(inv.getArgument(0));
+              return null;
+            })
+        .when(store)
+        .remove(anyString());
+    when(store.names()).thenAnswer(inv -> Set.copyOf(configs.keySet()));
+
+    service = new McpAdminService(properties, store, manager);
   }
 
   private McpServerDtos.McpServerSaveRequest httpSave(String name, String url) {
@@ -56,17 +75,17 @@ class McpAdminServiceTest {
   }
 
   @Test
-  @DisplayName("保存配置：写入配置文件、进入运行时配置并重连")
-  void savePersistsAndReloads(@TempDir Path dir) {
+  @DisplayName("保存配置：写入数据库、进入运行时配置并重连")
+  void savePersistsAndReloads() {
     service.save(httpSave("demo", "https://example.com/mcp"));
 
     assertTrue(properties.getMcpServers().containsKey("demo"), "运行时配置应包含新 server");
-    assertTrue(store.names().contains("demo"), "配置文件应包含新 server");
+    verify(store).put(eq("demo"), any());
     verify(manager).reload("demo");
   }
 
   @Test
-  @DisplayName("删除配置：先断开连接，再从配置文件与运行时配置移除")
+  @DisplayName("删除配置：先断开连接，再从数据库与运行时配置移除")
   void deleteDisconnectsAndRemoves() {
     service.save(httpSave("demo", "https://example.com/mcp"));
 
@@ -75,7 +94,7 @@ class McpAdminServiceTest {
     assertEquals(200, result.getCode());
     verify(manager).disconnect("demo");
     assertFalse(properties.getMcpServers().containsKey("demo"));
-    assertFalse(store.names().contains("demo"));
+    verify(store).remove("demo");
   }
 
   @Test
@@ -218,7 +237,7 @@ class McpAdminServiceTest {
   }
 
   @Test
-  @DisplayName("列表接口标注配置来源且不回显 apiKey 明文")
+  @DisplayName("列表接口标注配置来源为数据库且不回显 apiKey 明文")
   void listMarksConfigSourceAndMasksApiKey() {
     service.save(
         new McpServerDtos.McpServerSaveRequest(
@@ -238,7 +257,7 @@ class McpAdminServiceTest {
 
     McpServerDtos.McpServerView view = service.listServers().getData().get(0);
 
-    assertEquals(McpServerDtos.CONFIG_SOURCE_FILE, view.configSource());
+    assertEquals(McpServerDtos.CONFIG_SOURCE_DATABASE, view.configSource());
     assertTrue(view.apiKeyConfigured());
     assertEquals(McpServerDtos.API_KEY_MASKED, view.apiKeyMasked());
     assertThat(newJson().valueToTree(view).toString()).doesNotContain("sk-plain-secret");
@@ -269,30 +288,32 @@ class McpAdminServiceTest {
   }
 
   @Test
-  @DisplayName("启动加载：配置文件内容合并进运行时配置（同名覆盖 yml）")
-  void loadFileConfigMergesIntoProperties() throws Exception {
-    // 预置 yml 基线 + 文件配置
-    McpProperties.McpServerConfig ymlCfg = new McpProperties.McpServerConfig();
-    ymlCfg.setUrl("https://yml.example.com/mcp");
-    properties.getMcpServers().put("from-yml", ymlCfg);
-    properties.getMcpServers().put("shared", ymlCfg);
+  @DisplayName("启动加载：数据库配置覆盖运行时视图（清空旧配置），幂等")
+  void loadDatabaseConfigReplacesProperties() {
+    // 预置启动时 yml 残留配置
+    McpProperties.McpServerConfig stale = new McpProperties.McpServerConfig();
+    stale.setUrl("https://stale.example.com/mcp");
+    properties.getMcpServers().put("stale", stale);
 
-    McpProperties.McpServerConfig fileCfg = new McpProperties.McpServerConfig();
-    fileCfg.setUrl("https://file.example.com/mcp");
-    store.put("shared", fileCfg);
-    store.put("only-file", fileCfg);
+    configs.put("from-db", rowConfig("https://db.example.com/mcp"));
 
-    service.loadFileConfigOnce();
+    service.loadDatabaseConfigOnce();
 
-    assertEquals("https://file.example.com/mcp", properties.getMcpServers().get("shared").getUrl());
-    assertEquals(
-        "https://yml.example.com/mcp", properties.getMcpServers().get("from-yml").getUrl());
-    assertTrue(properties.getMcpServers().containsKey("only-file"));
+    assertFalse(properties.getMcpServers().containsKey("stale"));
+    assertEquals("https://db.example.com/mcp", properties.getMcpServers().get("from-db").getUrl());
     verify(manager).reloadAll();
 
-    // 幂等：重复调用不再重复合并
-    service.loadFileConfigOnce();
+    // 幂等：重复调用不再重复加载
+    service.loadDatabaseConfigOnce();
     verify(manager).reloadAll();
+  }
+
+  private static McpProperties.McpServerConfig rowConfig(String url) {
+    McpProperties.McpServerConfig cfg = new McpProperties.McpServerConfig();
+    cfg.setEnabled(true);
+    cfg.setTransportType("http");
+    cfg.setUrl(url);
+    return cfg;
   }
 
   private static ObjectMapper newJson() {

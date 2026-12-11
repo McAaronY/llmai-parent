@@ -4,7 +4,6 @@ import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.config.AgentConfigProperties;
 import com.yangyun.llmai.ai.mcp.McpClientManager;
-import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,8 +19,9 @@ import org.springframework.stereotype.Component;
  *
  * <h3>为什么不在 {@code @Agent} 注解里写死工具名？</h3>
  *
- * MCP 工具名是运行时从远端 server 拉的（{@code tools/list}），编译期无法预知。 注解式只能写静态名字，会跟实际工具列表错位。所以用
- * {@code @PostConstruct} 动态构建并注册 Agent。
+ * MCP 工具名是运行时从远端 server 拉的（{@code tools/list}），编译期无法预知。 注解式只能写静态名字，会跟实际工具列表错位。所以用 启动时由 app 模块的
+ * {@code McpServerConfigLoader}（数据库配置加载后）调用 {@link #rebuild()} 构建并注册 Agent； 早期
+ * {@code @PostConstruct} 自动注册已移除——那时数据库 MCP 配置尚未加载，必然拿不到工具只会打无效告警。
  *
  * <h3>配置来源（K 部分：routeExample 集中管理）</h3>
  *
@@ -83,11 +83,6 @@ public class FinanceAgentBootstrap {
   private final McpClientManager mcpClientManager;
   private final AgentRegistry agentRegistry;
   private final AgentConfigProperties configProperties;
-
-  @PostConstruct
-  public void registerFinanceAgent() {
-    rebuild();
-  }
 
   /**
    * 重建 financeAgent：重新聚合 MCP 工具 + 重新读取 yml 配置。 可供 admin 接口热重发（如 MCP server reload 后调用）。

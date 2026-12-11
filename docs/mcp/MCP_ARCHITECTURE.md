@@ -65,7 +65,7 @@
 
 | 职责 | 说明 |
 |---|---|
-| **启动** | 遍历 `llm.mcp-servers` 配置，对每个启用的 server 建立 Streamable HTTP 连接并握手 |
+| **启动** | 遍历运行时 MCP 配置（来源：表 `mcp_servers`，启动时加载），对每个启用的 server 建立 Streamable HTTP 连接并握手 |
 | **工具注册** | 调用 `client.listTools()` → 把每个工具按 `serverName__toolName` 命名注册到 `ToolFactory` |
 | **执行转发** | LLM 调用工具 → 透传到 `client.callTool()` → 把 Content 列表拼接成纯文本返回 |
 | **热重启** | 提供 `reload(name)` / `reloadAll()` / `disconnect(name)` 方法 |
@@ -151,14 +151,8 @@ llm:
     auth-header: X-api-key
     auth-prefix: ""
 
-  # ③ MCP servers 列表
-  mcp-servers:
-    fuyao-a-share:
-      enabled: true
-      url: https://fuyao.aicubes.cn/mcp/a-share
-      # 单 server 可覆盖全局 api-key / auth-header
-      allowed-agents: []            # 空=全局可用
-      request-timeout-ms: 30000
+  # ③ MCP servers 列表：已迁移到数据库表 mcp_servers（管理页/接口维护），
+  #    不再写 yml；启动时由 McpServerConfigLoader 从库加载并连接。
 
   # ④ Agent 配置（financeAgent 专属）
   agents:
@@ -199,17 +193,18 @@ llm:
 
 ### 加一个新 MCP server
 
-1. 在 `application-*.yml` 的 `llm.mcp-servers` 加一段：
-   ```yaml
-   weather-mcp:
-     enabled: true
-     url: https://weather-mcp.example.com/sse
-     api-key: ${WEATHER_MCP_KEY}
-     auth-header: Authorization
-     auth-prefix: Bearer
-     allowed-agents: [chatAgent]
+1. 调管理接口新增（写入表 `mcp_servers`，api_key 自动 AES 加密）：
+   ```bash
+   curl -X POST -H "Authorization: Bearer <admin-token>" \
+        -H "Content-Type: application/json" \
+        -d '{"name":"weather-mcp","enabled":true,"transport_type":"http",
+             "url":"https://weather-mcp.example.com/mcp","api_key":"<密钥>",
+             "auth_header":"Authorization","auth_prefix":"Bearer",
+             "allowed_agents":["chatAgent"]}' \
+        http://localhost:8081/api/admin/mcp/servers
    ```
-2. 重启或调 `POST /api/admin/mcp/servers/weather-mcp/reload`
+   （不再在 `application-*.yml` 里配 `llm.mcp-servers`，配置以数据库为唯一来源）
+2. 保存后后端自动重连；也可再调 `POST /api/admin/mcp/servers/weather-mcp/reload` 手动重连
 3. 工具自动注册到 `ToolFactory`，名称形如 `weather-mcp__xxx`
 
 ### 让某个 Agent 能用 MCP 工具
