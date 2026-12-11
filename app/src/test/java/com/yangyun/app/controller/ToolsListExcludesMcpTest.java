@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.yangyun.app.module.chat.ChatAttachmentAssembler;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
 import com.yangyun.llmai.ai.agent.IntentRouter;
 import com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap;
@@ -11,10 +12,6 @@ import com.yangyun.llmai.ai.mcp.McpClientManager;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolDefinition;
 import com.yangyun.llmai.ai.tool.ToolFactory;
-import com.yangyun.llmai.file.PathGuard;
-import com.yangyun.llmai.file.TextDetector;
-import com.yangyun.llmai.file.storage.FileRecordService;
-import com.yangyun.llmai.file.storage.FileStorage;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,11 +48,8 @@ class ToolsListExcludesMcpTest {
             provider,
             mock(IntentRouter.class),
             mock(FinanceAgentBootstrap.class),
-            mock(PathGuard.class),
-            new TextDetector(),
             mock(com.yangyun.app.module.chat.ChatHistoryService.class),
-            mock(FileStorage.class),
-            mock(FileRecordService.class));
+            mock(ChatAttachmentAssembler.class));
   }
 
   @Test
@@ -84,11 +78,8 @@ class ToolsListExcludesMcpTest {
             unavailable,
             mock(IntentRouter.class),
             mock(FinanceAgentBootstrap.class),
-            mock(PathGuard.class),
-            new TextDetector(),
             mock(com.yangyun.app.module.chat.ChatHistoryService.class),
-            mock(FileStorage.class),
-            mock(FileRecordService.class));
+            mock(ChatAttachmentAssembler.class));
     toolFactory.register(localTool("fuyao-meta__list_boards", "MCP 远端工具"));
 
     assertThat(controllerWithoutMcp.listTools().getData())

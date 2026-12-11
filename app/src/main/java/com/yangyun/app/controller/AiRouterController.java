@@ -1,20 +1,16 @@
 package com.yangyun.app.controller;
 
+import com.yangyun.app.module.chat.ChatAttachmentAssembler;
 import com.yangyun.app.module.chat.ChatHistoryService;
 import com.yangyun.llmai.ai.agent.Agent;
 import com.yangyun.llmai.ai.agent.AgentBuilder;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
-import com.yangyun.llmai.ai.client.model.ContentPart;
 import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolExecutor;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
-import com.yangyun.llmai.file.PathGuard;
-import com.yangyun.llmai.file.TextDetector;
-import com.yangyun.llmai.file.storage.FileRecordService;
-import com.yangyun.llmai.file.storage.FileStorage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -23,15 +19,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -73,19 +63,14 @@ public class AiRouterController {
 
   private final com.yangyun.llmai.ai.agent.IntentRouter intentRouter;
   private final com.yangyun.llmai.ai.bootstrap.FinanceAgentBootstrap financeAgentBootstrap;
-  private final PathGuard pathGuard;
-  private final TextDetector textDetector;
   private final ChatHistoryService chatHistoryService;
 
-  /** 主文件存储（local / minio 按配置切换）：附件统一走这里，图生图读参考图也走这里 */
-  private final FileStorage fileStorage;
-
-  /** 上传审计记录：每次附件入库都落一条 file_records */
-  private final FileRecordService fileRecordService;
-
-  private static final String AI_CHAT_FILES_DIR = "ai_chat_files";
-  private static final int TEXT_ATTACHMENT_CHARS = 20_000;
-  private static final long IMAGE_INLINE_LIMIT_BYTES = 2L * 1024 * 1024;
+  /**
+   * 附件装配器：把「用户描述 + 可选上传文件」组装成提交给模型的正文与多模态附件。
+   *
+   * <p>同步 / 流式 / 异步三个对话入口共用这一份实现，避免同一逻辑在三个 Controller 里各写一遍。
+   */
+  private final com.yangyun.app.module.chat.ChatAttachmentAssembler attachmentAssembler;
 
   // ==================== 核心链路 ====================
 
@@ -141,7 +126,10 @@ public class AiRouterController {
       List<String> available = agentRegistry.list().stream().map(Agent::getName).sorted().toList();
       return Resp.err(400, "Agent 不存在: " + forcedAgent + "，可用: " + available);
     }
-    ChatUploadResult chat = buildChatUploadResult(hasText ? text : "", file);
+    // 附件装配统一走 ChatAttachmentAssembler（流式 / 异步接口共用同一份实现，避免三处漂移）
+    ChatAttachmentAssembler.Assembled chat =
+        attachmentAssembler.assemble(hasText ? text : "", file, user);
+    chat.requireText();
     AiConversationService.ConversationAnswer answer =
         conversationService.ask(chat.userQuery(), conversationId, chat.attachments(), forcedAgent);
     if (answer != null) {
@@ -152,163 +140,6 @@ public class AiRouterController {
     }
     return Resp.ok(answer);
   }
-
-  /**
-   * 将上传文件写入主存储（local / minio），并落一条 file_records 审计记录， 返回「存储对象键」（如 {@code
-   * ai_chat_files/uuid_name.png}，与旧版本地相对路径同形态，工具可读回）。
-   */
-  private String storeFile(MultipartFile file) throws IOException {
-    String simpleName = safeFileName(file.getOriginalFilename());
-    String key = AI_CHAT_FILES_DIR + "/" + UUID.randomUUID() + "_" + simpleName;
-    byte[] bytes = file.getBytes();
-    fileStorage.put(key, bytes, file.getContentType() == null ? "" : file.getContentType());
-    ChatHistoryService.ChatUser user = chatHistoryService.currentUser();
-    fileRecordService.recordUpload(
-        key,
-        simpleName,
-        bytes.length,
-        file.getContentType(),
-        fileStorage.type(),
-        FileRecordService.SOURCE_AI_CHAT,
-        user == null ? null : user.userId(),
-        user == null ? null : user.username(),
-        null);
-    return key;
-  }
-
-  /**
-   * 构造提交给会话服务的「文字查询 + 多模态附件」。
-   *
-   * <p>textQuery 会进入意图识别和语义记忆；图片 base64 等大体积内容只作为本轮附件提交给模型， 不会被长期写进历史，避免上下文记忆被二进制内容撑爆。
-   */
-  private ChatUploadResult buildChatUploadResult(String description, MultipartFile file)
-      throws IOException {
-    String desc = description == null ? "" : description;
-    if (file == null || file.isEmpty()) {
-      return new ChatUploadResult(desc, List.of(), desc, null);
-    }
-    byte[] bytes = file.getBytes();
-    String storedKey = storeFile(file);
-    String originalName = safeFileName(file.getOriginalFilename());
-    long size = bytes.length;
-    List<ContentPart> attachments = new ArrayList<>();
-    StringBuilder text = new StringBuilder();
-    if (description != null && !description.isBlank()) {
-      text.append(description).append("\n\n");
-    }
-    text.append("[文件上传]\n")
-        .append("文件名: ")
-        .append(originalName)
-        .append("\n")
-        .append("存储位置: ")
-        .append(fileStorage.type())
-        .append("\n")
-        .append("存储对象键: ")
-        .append(storedKey)
-        .append("\n")
-        .append("大小: ")
-        .append(size)
-        .append(" bytes");
-
-    if (isImage(originalName)) {
-      if (size <= IMAGE_INLINE_LIMIT_BYTES) {
-        attachments.add(
-            new ContentPart(
-                "image_url",
-                null,
-                new ContentPart.ImageUrl(dataUrlOf(bytes, imageMime(originalName)), "auto"),
-                null));
-        text.append("\n类型: image\n处理结果: 图片已转成 image_url 多模态附件提交给模型");
-      } else {
-        text.append("\n类型: image\n处理结果: 图片过大，只保留存储对象键（未提交二进制内容）")
-            .append("\n大小限制: ")
-            .append(IMAGE_INLINE_LIMIT_BYTES)
-            .append(" bytes");
-      }
-    } else if (textDetector.isText(bytes)) {
-      String fullText = readTextFromBytes(bytes, TEXT_ATTACHMENT_CHARS);
-      if (!fullText.isBlank()) {
-        attachments.add(new ContentPart("text", fullText, null, null));
-      }
-      text.append("\n类型: text\n处理结果: 文本已作为 text 附件提交给模型");
-    } else if (isPdf(originalName)) {
-      text.append("\n类型: pdf\n处理结果: 已保存存储对象键；当前服务未内置 PDF 解析库，未提取正文");
-    } else if (isVideo(originalName)) {
-      text.append("\n类型: video\n处理结果: 已保存存储对象键；当前服务未内置视频解析库，未提取内容");
-    } else {
-      text.append("\n类型: binary\n处理结果: 已保存存储对象键；二进制文件未提交给模型");
-    }
-    text.append("\n[文件上传结束]");
-    // 入库用的人话版本：只记用户原话 + 文件名，不记服务器存储细节
-    String historyText = (desc.isBlank() ? "" : desc + "\n") + "[附件: " + originalName + "]";
-    return new ChatUploadResult(text.toString(), attachments, historyText.trim(), originalName);
-  }
-
-  private static String safeFileName(String originalFilename) {
-    String name =
-        originalFilename == null || originalFilename.isBlank() ? "upload.bin" : originalFilename;
-    return Paths.get(name).getFileName().toString();
-  }
-
-  private static boolean isImage(String filename) {
-    String lower = filename.toLowerCase(Locale.ROOT);
-    return lower.endsWith(".png")
-        || lower.endsWith(".jpg")
-        || lower.endsWith(".jpeg")
-        || lower.endsWith(".gif")
-        || lower.endsWith(".bmp")
-        || lower.endsWith(".webp");
-  }
-
-  private static boolean isPdf(String filename) {
-    return filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
-  }
-
-  private static boolean isVideo(String filename) {
-    String lower = filename.toLowerCase(Locale.ROOT);
-    return lower.endsWith(".mp4")
-        || lower.endsWith(".mov")
-        || lower.endsWith(".avi")
-        || lower.endsWith(".mkv")
-        || lower.endsWith(".webm");
-  }
-
-  private static String imageMime(String filename) {
-    String lower = filename.toLowerCase(Locale.ROOT);
-    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-    if (lower.endsWith(".gif")) return "image/gif";
-    if (lower.endsWith(".bmp")) return "image/bmp";
-    if (lower.endsWith(".webp")) return "image/webp";
-    return "image/png";
-  }
-
-  private static String dataUrlOf(byte[] bytes, String mime) {
-    return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
-  }
-
-  /** 从内存字节截出可读文本（UTF-8，含替换符视为二进制返回空串）。 */
-  private static String readTextFromBytes(byte[] bytes, int maxChars) {
-    int maxBytes = Math.max(maxChars * 4, 4096);
-    String text = new String(bytes, 0, Math.min(bytes.length, maxBytes), StandardCharsets.UTF_8);
-    if (text.contains("\uFFFD")) {
-      return "";
-    }
-    return text.length() <= maxChars ? text : text.substring(0, maxChars);
-  }
-
-  /**
-   * 文件上传后提交给会话服务的文本摘要和多模态附件。
-   *
-   * @param userQuery 送给模型的正文（含「[文件上传] … 存储对象键」，供工具按存储读回文件）
-   * @param attachments 多模态附件
-   * @param historyText 写入会话历史的正文（用户原话 + 文件名，不含存储细节）
-   * @param attachmentNames 附件文件名（入库 attachments 列）
-   */
-  private record ChatUploadResult(
-      String userQuery,
-      List<ContentPart> attachments,
-      String historyText,
-      String attachmentNames) {}
 
   private static String firstNonBlank(String first, String second) {
     return first != null && !first.isBlank() ? first : second;

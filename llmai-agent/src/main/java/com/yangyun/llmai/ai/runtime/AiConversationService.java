@@ -20,6 +20,7 @@ import com.yangyun.llmai.ai.memory.AgentMemoryService;
 import com.yangyun.llmai.ai.memory.SemanticMemoryService;
 import com.yangyun.llmai.ai.session.ConversationSession;
 import com.yangyun.llmai.ai.session.ConversationSessionStore;
+import com.yangyun.llmai.ai.stream.AgentProgressEvent;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -113,6 +114,42 @@ public class AiConversationService {
    */
   public ConversationAnswer ask(
       String userQuery, String sessionId, List<ContentPart> attachments, String forceAgent) {
+    return ask(userQuery, sessionId, attachments, forceAgent, null);
+  }
+
+  /**
+   * 流式对话入口：在同步链路的基础上，每个阶段完成时通过 listener 往外推事件。
+   *
+   * <p>为什么要另开一个重载而不是改造原方法：原 {@code ask(...)} 已被同步接口、工具回调等多处调用， 改签名会把改动面铺到整个项目；用重载 + listener 为 null
+   * 的退化路径，能保证同步链路行为完全不变。
+   *
+   * @param listener 进度事件出口；为 null 时等同于普通同步调用
+   * @return 完整回答（与同步接口一致）
+   */
+  public ConversationAnswer ask(
+      String userQuery,
+      String sessionId,
+      List<ContentPart> attachments,
+      String forceAgent,
+      java.util.function.Consumer<AgentProgressEvent> listener) {
+    if (listener == null) {
+      return ask(userQuery, sessionId, attachments, forceAgent);
+    }
+    return askStreaming(userQuery, sessionId, attachments, forceAgent, listener);
+  }
+
+  /**
+   * 带进度推送的完整链路。
+   *
+   * <p>与同步链路的差异只有一处：把 listener 透传给 {@code executeSubAgents}， 在每个子 Agent 跑完时推一次 {@code
+   * agent_done}。规划与汇总阶段的结果仍由调用方 （{@code AiStreamController}）根据返回值与 plan 列表自行补发，避免在这里重复插桩。
+   */
+  private ConversationAnswer askStreaming(
+      String userQuery,
+      String sessionId,
+      List<ContentPart> attachments,
+      String forceAgent,
+      java.util.function.Consumer<AgentProgressEvent> listener) {
     String memorySessionId = normalizeSession(sessionId);
     log.info(
         "========== 用户提问 (session={} 指定Agent={}): {} ==========",
@@ -160,6 +197,8 @@ public class AiConversationService {
       if (planResult.directAnswer() != null) {
         finalAnswer = planResult.directAnswer();
         log.info("========== chatAgent 直接回答: {} ==========", finalAnswer);
+        // 直接回答也要告知前端「本轮不分发」，否则界面会一直等 Agent 步骤
+        listener.accept(AgentProgressEvent.plan(List.of(), true, finalAnswer));
         return buildResponse(
             subAgentResults,
             finalAnswer,
@@ -174,9 +213,17 @@ public class AiConversationService {
     }
 
     // ===== 步骤 2：并行执行子 Agent =====
+    // 规划结果先推给前端：界面据此先画出「将要哪几个 Agent 干活」的清单
+    listener.accept(buildPlanEvent(subAgentResults));
     List<SubAgentResult> executedResults =
         executeSubAgents(
-            subAgentResults, userQuery, memorySessionId, attachments, calls, totalUsage);
+            subAgentResults,
+            userQuery,
+            memorySessionId,
+            attachments,
+            calls,
+            totalUsage,
+            emitSubAgentProgress(listener));
     // 更新 totalUsage 和 primaryModel
     TokenUsage execUsage =
         executedResults.stream()
@@ -413,10 +460,14 @@ public class AiConversationService {
 1. 简单闲聊、常识问答、打招呼 → 直接回答（输出 {"direct": "你的回答"}）
 2. 需要查询天气、新闻、网页、热点 → 分发给 toolsAgent
 3. 需要查询股票、基金、金融数据、生成图表 → 分发给 financeAgent
-4. 需要生成图片、改图 → 分发给 imageAgent
-5. 需要写博客、文章、推文 → 分发给 blogAgent
-6. 系统操作、文件管理 → 分发给 systemAgent
-7. 只有当子任务确实属于不同 Agent 的职责、且彼此独立时，才拆成多条 plan
+4. 需要**从零画图/生成图片/改图**（用户明确说 画一张、生成图片、绘制、出图、改这张图、换风格）→ 分发给 imageAgent
+5. 需要**联网搜索**（找图片、找素材、搜视频、搜新闻、查网页、查百科）→ 分发给 searchAgent
+   **出图与搜图必须分清**：用户说「找几张XX图片 / 搜点XX图 / 有什么XX图片」是搜索，不是生成，
+   必须给 searchAgent；allocate 到 imageAgent 会真的调用出图模型并产生费用。
+   判据看核心动作：创作（画/生成/绘制/改）→ imageAgent；检索（找/搜/查/有什么）→ searchAgent。
+6. 需要写博客、文章、推文 → 分发给 blogAgent
+7. 系统操作、文件管理 → 分发给 systemAgent
+8. 只有当子任务确实属于不同 Agent 的职责、且彼此独立时，才拆成多条 plan
 
 ## 拆分粒度约束（重要，违反会造成大量重复请求）
 
@@ -552,6 +603,26 @@ intent 会被原样当作子 Agent 的输入，子 Agent 会把你写的内容�
       List<ContentPart> attachments,
       List<LlmCall> calls,
       TokenUsage currentUsage) {
+    return executeSubAgents(
+        plan, userQuery, memorySessionId, attachments, calls, currentUsage, null);
+  }
+
+  /**
+   * 并行执行子 Agent，每个 Agent 跑完就通过 listener 推一次完整结果。
+   *
+   * <p>listener 为 null 时退化为纯同步执行（同步接口走这条路径，行为与改造前完全一致）。
+   *
+   * <p>回调线程说明：listener 在 parallelExecutor 的工作线程里被调用，且同一 Agent 组内是串行的， 不同组之间才并行。因此 listener
+   * 实现必须自己保证线程安全（SSE 的发送端就是这种情况）。
+   */
+  private List<SubAgentResult> executeSubAgents(
+      List<SubAgentResult> plan,
+      String userQuery,
+      String memorySessionId,
+      List<ContentPart> attachments,
+      List<LlmCall> calls,
+      TokenUsage currentUsage,
+      java.util.function.BiConsumer<String, SubAgentResult> listener) {
     if (plan.isEmpty()) {
       return List.of();
     }
@@ -576,9 +647,18 @@ intent 会被原样当作子 Agent 的输入，子 Agent 会把你写的内容�
                           List<SubAgentResult> groupResult = new ArrayList<>();
                           for (int i = 0; i < entry.getValue().size(); i++) {
                             SubAgentResult subPlan = entry.getValue().get(i);
-                            groupResult.add(
+                            if (listener != null) {
+                              // 开跑前先报一声：出图类 Agent 要跑几十秒，没有开始事件界面会像卡死
+                              listener.accept(AgentProgressEvent.TYPE_AGENT_START, subPlan);
+                            }
+                            SubAgentResult done =
                                 runOneSubAgent(
-                                    subPlan, userQuery, memorySessionId, i, attachments, calls));
+                                    subPlan, userQuery, memorySessionId, i, attachments, calls);
+                            groupResult.add(done);
+                            if (listener != null) {
+                              // 跑完立刻推：这是「每个 Agent 完成即返回完整结果」的落点
+                              listener.accept(AgentProgressEvent.TYPE_AGENT_DONE, done);
+                            }
                           }
                           return groupResult;
                         },
@@ -733,6 +813,34 @@ intent 会被原样当作子 Agent 的输入，子 Agent 会把你写的内容�
               return p;
             })
         .toList();
+  }
+
+  /**
+   * 把规划结果转成 plan 事件。
+   *
+   * <p>只取 Agent 名，不带子任务正文：规划意图已经在 agent_start 事件里逐条发了， 在 plan 里再在在重复一遗会把 SSE 包撞得很大。
+   */
+  private AgentProgressEvent buildPlanEvent(List<SubAgentResult> plan) {
+    List<String> targets =
+        plan.stream().map(SubAgentResult::targetAgent).filter(Objects::nonNull).distinct().toList();
+    return AgentProgressEvent.plan(targets, false, null);
+  }
+
+  /**
+   * 把「(类型, 子结果)」回调包成子 Agent 粒度的进度推送。
+   *
+   * <p>agent_start 只带 Agent 名与子任务描述（来自 SubAgentResult.message 的双职字段）， agent_done 直接带完整结果。
+   */
+  private java.util.function.BiConsumer<String, SubAgentResult> emitSubAgentProgress(
+      java.util.function.Consumer<AgentProgressEvent> listener) {
+    return (type, result) -> {
+      String agent = result.targetAgent();
+      if (AgentProgressEvent.TYPE_AGENT_START.equals(type)) {
+        listener.accept(AgentProgressEvent.agentStart(agent, result.message()));
+      } else {
+        listener.accept(AgentProgressEvent.agentDone(agent, result));
+      }
+    };
   }
 
   /** 构建最终响应 */

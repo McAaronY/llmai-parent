@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.yangyun.app.module.chat.ChatAttachmentAssembler;
 import com.yangyun.app.module.chat.ChatHistoryService;
 import com.yangyun.app.module.chat.ChatHistoryService.ChatUser;
 import com.yangyun.llmai.ai.agent.AgentRegistry;
@@ -19,9 +20,7 @@ import com.yangyun.llmai.ai.runtime.AiConversationService;
 import com.yangyun.llmai.ai.tool.ToolFactory;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.file.PathGuard;
-import com.yangyun.llmai.file.TextDetector;
-import com.yangyun.llmai.file.storage.FileRecordService;
-import com.yangyun.llmai.file.storage.FileStorage;
+import com.yangyun.llmai.file.storage.StorageProperties;
 import io.swagger.v3.oas.annotations.Parameter;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -45,15 +44,27 @@ class AiRouterControllerMemoryTest {
   private AiConversationService conversationService;
   private AgentRegistry agentRegistry;
   private com.yangyun.app.module.chat.ChatHistoryService chatHistoryService;
+  private ChatAttachmentAssembler attachmentAssembler;
   private AiRouterController controller;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws java.io.IOException {
     conversationService = mock(AiConversationService.class);
     PathGuard pathGuard = mock(PathGuard.class);
     when(pathGuard.safeFilePath("ai_chat_files")).thenReturn(tempDir);
     agentRegistry = mock(AgentRegistry.class);
     chatHistoryService = mock(com.yangyun.app.module.chat.ChatHistoryService.class);
+    // 附件装配器用真实实现（不是 mock）：这几个用例断言的就是「文件怎么被解析成
+    // [文件上传] 正文、多模态附件、入库 historyText」，mock 掉等于把被测行为一起 mock 没了。
+    // 存储指向 @TempDir，避免测试往工作区写文件。
+    StorageProperties storageProperties = new StorageProperties();
+    storageProperties.setRoot(tempDir.toString());
+    storageProperties.setType("local");
+    attachmentAssembler =
+        new ChatAttachmentAssembler(
+            new com.yangyun.llmai.file.storage.LocalFileStorage(storageProperties),
+            mock(com.yangyun.llmai.file.storage.FileRecordService.class),
+            new com.yangyun.llmai.file.TextDetector());
     // 默认会话 ID 透传（真实实现会给登录用户补 user-<id>-default），未登录 = 不落库
     when(chatHistoryService.resolveSessionId(
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
@@ -66,11 +77,8 @@ class AiRouterControllerMemoryTest {
             emptyMcpClientManagerProvider(),
             mock(IntentRouter.class),
             mock(FinanceAgentBootstrap.class),
-            pathGuard,
-            new TextDetector(),
             chatHistoryService,
-            mock(FileStorage.class),
-            mock(FileRecordService.class));
+            attachmentAssembler);
   }
 
   /** MCP 客户端不可用的 ObjectProvider（模拟 MCP 能力未启用，listTools 不剔除任何工具）。 */
