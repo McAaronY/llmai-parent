@@ -1393,3 +1393,85 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 ### 下一步
 1. 提交后端一期代码到 git
 2. 前端重构（`/Users/yangyunli/vscodeProjects/my-world`）
+
+---
+
+## 第三轮：MES 一期前端重构（进行中）
+
+**时间**：2026-12-13
+**项目**：`/Users/yangyunli/vscodeProjects/my-world`（Next.js 16.3.1 + React 19.2.8 + vitest）
+**状态**：进行中
+
+### 决策前提（用户确认）
+1. 前端全部按**当前后端真实接口**改写，不保留旧契约
+2. 权限后面再做，本轮沿用现有钩子结构不重写
+3. 实施方案由我自行决定
+
+### 契约获取方式（拒绝靠记忆猜）
+启动后端容器 `llmai-api-docs`，从 `/v3/api-docs` 拉取真实 OpenAPI（242 个 path，其中 MES 82 个），
+据此逐字段核对 `mes-types.ts`；写完后再用同一份 swagger 反向校验前端 51 条请求路径，全部命中。
+
+### 完成内容
+| 层次 | 文件 | 说明 |
+|------|------|------|
+| 类型 | `mes-types.ts` | 按 swagger 逐字段重写，状态用字面量联合类型而非 `string` |
+| API | `mes-api.ts` | 11 个类覆盖 63 个一期接口 |
+| 状态 | `mes-status.ts` | 状态→可执行动作 + 徽章配色（单一来源） |
+| 表单 | `mes-form.ts` | 数字入参解析，避免 `NaN` 被序列化成 `null` |
+| 菜单 | `mes-nav.ts` | 四组 11 项，按业务链路重排 |
+| 上下文 | `context/mes-context.tsx` | 下钻改为「工单」维度（旧的计划→工单→质检三层已不存在） |
+| 权限 | `hooks/use-mes-permission.ts` | 一期恒全开放，二期只改判定条件 |
+| hooks | 8 个文件 | 列表/详情/流转/扫码/报工/库存/追溯/齐套 |
+| views | 11 个文件 | 工单、流转卡、报工、库存、追溯、不良、齐套、主数据 |
+| 路由 | 11 个 page.tsx | `/mes` 及 10 个子页 |
+| 字典 | `dict/{types,zh,en}.ts` | 按 9 个业务域重组，中英文同步 |
+
+删除的旧实现（其依赖的后端接口已不存在）：生产计划 3 个文件、质量检验 2 个、工单 4 个、
+下钻横幅 1 个、3 个旧路由页。
+
+### 验证结果（全部实跑）
+1. **TypeScript**：`npx tsc --noEmit` → 0 错误
+2. **ESLint**：`src/features/mes` + 路由 + 字典 → `No issues found`
+   （全仓库仅剩 1 个既有 ERROR 在 `admin-flowable`，与本次改动无关，未触碰）
+3. **单元测试**：`npx vitest run` → **101 文件 / 1039 用例全部通过**
+   - `mes-hooks.test.tsx` 重写为 36 例（原 22 例针对已删除的 API）
+   - `mes-permission.test.tsx` 重写为 9 例
+   - `mes-master-data.test.tsx` 新增 4 例（回归测试，见下）
+   - `console-nav.test.ts` 更新为新的菜单结构
+   - 基线对比：改造前 MES 相关 33 例 → 现在 49 例
+4. **生产构建**：`NODE_ENV=production next build` → 0 错误，**11 页 × 2 语言 = 22 个静态页全部产出**
+5. **浏览器实测**（Playwright + Chromium）：
+   - 12 个路由全部 HTTP 200，无 JS 运行时崩溃（仅 401，因无登录 token，属预期）
+   - 逐页核对首屏发出的接口路径与后端契约一致
+6. **后端联调确认**：9 个代表性路径实测均返回 401 而非 404，证明路由存在
+   （路径写错会是 404）
+7. **数据表确认**：`llmai_flowable_test` 中 15 张新表齐全，5 张旧表并存未受影响
+
+### 浏览器实测发现的缺陷（已修 + 已加回归测试）
+**四个主数据页共用一个视图组件，首屏页签写死为 `item`**，导致：
+- 从侧栏点「工作中心」看到的是物料表
+- 且发出的是 `/api/mes/items` 请求
+
+修法：`MasterDataView` 增加 `initialTab` 入参，四个路由各自指定。
+新增 `src/tests/mes-master-data.test.tsx` 逐路由断言首屏请求路径。
+> 该缺陷在 tsc / eslint / 既有单测中均无法发现，只有逐个路由核对实际请求才能暴露。
+
+### 自查发现并修正的过程问题（本轮 6 项）
+1. `ProductionOrderApi` 类内静态方法互调漏了 `ProductionOrderApi.` 限定
+2. 把动作表从 hook 反向 re-export 给视图，造成「hook 依赖视图」的层次倒置 → 抽到 `mes-status.ts`
+3. `use-master-data.ts` 里把 `import { useState }` 写在文件末尾
+4. `MasterDataList` 同时用 `export interface` 和 `export type` 声明两次
+5. `stock-view.tsx` 用字典键索引字典值命中联合类型其它分支 → 改为 `actionTitle()` 函数
+6. `trace-view.tsx` 手写表格与 `LegacyColumnDef` 类型打架 → 改用项目统一的 `DataTable`
+
+### 未验证项（如实说明）
+- **未做登录态下的端到端联调**：没有可用凭据，未猜测也未修改用户口令。
+  页面在未登录时会重定向到 `/zh/login`，因此表格内的数据渲染、表单提交后的后端响应未实测。
+  已验证到的是：路由可达、接口路径正确、无 JS 崩溃、构建与单测全绿。
+- **后端 RBAC 权限点未配置**：63 个新接口在 `rbac_api_permission` 中无记录，
+  `RbacPermissionFilter` 对未匹配路径直接放行。前端因此不做按角色隐藏，
+  待后端补齐权限点后改 `use-mes-permission.ts` 即可，测试会先失败以提醒同步。
+
+### 下一步
+1. 前端代码提交到 git
+2. 与用户确认是否需要继续做：后端 RBAC 权限点配置、旧接口的下线计划
