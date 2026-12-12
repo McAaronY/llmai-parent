@@ -961,3 +961,435 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - `llmai-agent,app` 全量 231 测试：仅 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 1 个失败，此前已用 git stash 剥离改动复跑确认是预存问题，与本次无关。
 **待验证**：需重启后端后实测「查看天奇股份股价波动」是否不再被调度层编造代码污染。
 **状态**：已结束（待用户确认）
+
+---
+
+## 任务：排查 `mvn -o -DskipTests -pl app -am package` 报错
+
+**时间**：2026-12-10 23:20
+**现象**：离线打包在 `llmai-app` 阶段失败，前 14 个模块均 SUCCESS。
+**根因**（已实测确认，非依赖缺失）：
+- 错误原文：`Plugin org.springframework.boot:spring-boot-maven-plugin:4.1.3 ... Cannot access central-plugin ... in offline mode and the artifact ... has not been downloaded from it before`；
+- 插件 jar/pom 其实都在本地仓库，但 `~/.m2/repository/org/springframework/boot/spring-boot-maven-plugin/4.1.3/_remote.repositories` 只标记了 `aliyun-all`、`aliyun-public`；
+- 根 POM 的 `<pluginRepositories>` 声明的 ID 是 `central-plugin`、`aliyun-plugin`，与此前下载缓存的仓库 ID 都不一致；Maven 离线模式拒绝使用「来源不被当前构建认可」的本地缓存；
+- 曾于 2026-12-08 把 Spring Boot 从 4.1.0 升到 4.1.3（提交 `647b9a8`），旧版 4.1.0 的缓存带 `central`/`central-plugin` 标记，所以升级成 4.1.3 后首次离线打包才会暴露。
+**处理与验证**：
+- 在线执行一次 `mvn -DskipTests -pl app -am package`，Maven 从 `central-plugin` 重新校验/补齐 4.1.3 插件及其依赖（buildpack-platform、loader-tools、micrometer 等），BUILD SUCCESS；
+- 缓存文件新增 `central-plugin` 标记后，原样重跑离线命令 BUILD SUCCESS（15/15 模块）；
+- 另发现 fmt 插件每次构建会自动删除 `AppApplication.java` 中未使用的 `MapperScan` import；用户确认 `MapperScan` 只需 `MybatisPlusConfig` 一处（2026-12-09 提交 `d7466d5` 已删除主类注解，但 import 残留至今）。本次主动删除该 import（无行为变化），随后离线命令仍 BUILD SUCCESS（15/15 模块）。
+- 用户询问 `docker-compose.test.yml` 是否要更新：不需要。compose 文件只读取 `llmai-app:test` 镜像，前置命令在注释里；报错发生在宿主机 Maven 缓存层,与镜像/compose 配置无关。要生效需按顺序：离线/在线打包 → `docker build -f deploy/Dockerfile.test -t llmai-app:test app/target`（当前 jar 23:32 生成，镜像仍是 12-07 的，需要重建）→ `docker compose -f deploy/docker-compose.test.yml up -d`。
+
+---
+
+## 任务：把测试镜像构建合并进 docker compose，一条 up -d 完成重建+启动
+
+**时间**：2026-12-11 00:05
+**需求**：用户执行手动 `docker build` 后指出两条命令没必要，要求合并到 `docker compose ... up -d`，只执行一条命令。
+**方案**：在 `deploy/docker-compose.test.yml` 的 `app` 服务增加 `build`（context=`../app/target`，dockerfile=`../../deploy/Dockerfile.test`，tag=`llmai-app:test`）+ `pull_policy: build`，使单纯的 `up -d`（无需 `--build`）自动用 `app/target` 最新 jar 重建镜像并重建容器；注释同步更新（Maven 编译仍在宿主机，因为测试基础镜像只有 JRE 无 javac/mvn，且本机无 maven 基础镜像，强行引入需额外下载镜像，违反"零镜像下载"约束）。
+**改动文件**：`deploy/docker-compose.test.yml`
+**验证**：
+- `docker compose -f deploy/docker-compose.test.yml config` 解析通过；
+- 实跑 `DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 docker compose -f deploy/docker-compose.test.yml up -d`：自动执行 `FROM llmai-app:test` + `COPY jar`，`Container llmai-test-app Recreated/Started`；
+- 等待约 60s 后 `GET /actuator/health` = HTTP 200，日志 `Started AppApplication in 59.914 seconds`，无 ERROR/循环依赖/BPP 告警；
+- 环境备注：compose 默认走 buildx，本机 `~/.docker/buildx/activity/colima: permission denied`，需以 `DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0` 走 legacy builder 才能构建；该环境变量非本次新增要求，是本机既有权限问题。
+**状态**：已结束（待用户确认）
+
+---
+
+## 任务：MCP 配置改为数据库持久化（废弃 config/mcp-servers.json）
+
+**时间**：2026-12-11
+**需求**：用户明确——新增的 MCP 必须保存到数据库，不写入 `config/mcp-servers.json`；"系统卸载配置文件的默认 MCP 服务"。
+**进度**：开始（调研完成，待确认关键边界后开工）
+- [x] 调研现状：`McpAdminService.save/delete/loadFileConfigOnce` → `McpServerConfigStore` 落盘 JSON；yml 基线在 `application-dev.yml:432`（fuyao×4 + shotcut）
+- [x] 调研存储规范：实体在 `llmai-common/.../db/entity`，Mapper 在 `.../db/mapper` + `@MapperScan`，迁移脚本 `app/src/main/resources/sql/migrations/NNN_*.sql` + `schema.sql` 同步
+- [x] 调研敏感字段：项目已有 `AesCipher`（AES-CBC，密钥来自 `KEY` 环境变量）
+- [ ] **待用户确认**："卸载配置文件的默认 MCP 服务" 的准确含义（删除 yml 里 fuyao×4/shotcut？会直接影响 financeAgent/videoAgent），见对话确认
+- [ ] 待确认后：设计表结构、实体/Mapper、改造 Service、迁移脚本、测试、容器验证
+
+### MCP 配置入库（方案 B）+ 出图/搜图分流 + 图片 Markdown 渲染（2026-12-11）
+
+**需求**：①新增 MCP 保存到数据库，不写 `config/mcp-servers.json`；系统卸载 yml 里的默认 MCP 服务；密钥加密。②确认 `search` MCP（图片/视频/新闻）在 Agent 提问中能生效。③"只要是图片相关的都跑到 imageAgent 去生成图"不合理，生产图片才该调模型。
+
+**进度**：已结束（待用户确认）
+
+- [x] 表结构：`013_mcp_servers.sql`（api_key_cipher 存 AES 密文）+ `014_mcp_servers_seed.sql`（5 个内置服务种子，幂等）+ `schema.sql` 同步；测试库已建表并验证种子 5 条、重复执行不重复插入
+- [x] 实体/Mapper：`llmai-common` 新增 `McpServerEntity` / `McpServerMapper`（`@MapperScan` 已覆盖）
+- [x] 存储改造：`McpServerConfigStore` 从 JSON 文件改为数据库读写，apiKey 走 `AesCipher` 加解密，删除逻辑删除，同名已删记录复活避免撞唯一键
+- [x] 启动加载：`McpServerConfigLoader` 改为 `ApplicationRunner`（在 `@PostConstruct` 之后），`loadDatabaseConfigOnce()` 从库加载 → 重连 → 重建 financeAgent；移除 `FinanceAgentBootstrap` 的 `@PostConstruct` 早期注册（那时库里配置还没加载）
+- [x] 卸载 yml 默认服务：`application-dev.yml` 删除 `llm.mcp-servers` 整段，仅保留 `llm.mcp.*` 全局认证默认值
+- [x] 前端契约：`config_source` 由 `yml`/`file` 统一为 `database`（`CONFIG_SOURCE_DATABASE`）
+- [x] 新增 `searchAgent`（dev.yml）：绑定 `search__*`，路由示例含搜图/搜视频/搜新闻/查网页/维基
+- [x] 出图/搜图分流：`AiConversationService` 规划提示词 + `IntentRouter` 兜底提示词 + `imageAgent.desc`（application.yml 与 dev.yml 两份）三处同步收窄
+- [x] `searchAgent` 输出格式改为强制 Markdown：图片必须 `![标题](直链)`，视频/新闻用 `[标题](链接)`
+
+**测试与实测**：
+- 单测：MCP 32 例全过（Store 8 / AdminService 13 / DTO 11）、IntentRouter 17 例全过、llmai-agent 323 例全过
+- 全量 app 231 例：仅 `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 1 例失败，
+  经 `git stash` 剥离本次改动复跑**同样失败**，确认预存问题（`ImageTools` 注解 `agents` 含 `toolsAgent`，而测试断言只期望 `imageAgent,blogAgent`）
+- 容器实测（llmai-test-app，health=200，`Started AppApplication`，数据库加载 6 个 server，search MCP 6 工具连上）：
+  - 找两张小猫的图片 → searchAgent，输出 Markdown 图片 ✅
+  - 搜索三张赛博朋克城市图片 → searchAgent，未调用出图模型 ✅
+  - 画一张小猫的图片 → imageAgent/generateImage ✅
+  - 搜一下最近的科技新闻 → toolsAgent/dayNews ✅
+- 测试用临时用户（e2e_mcp_probe/e2e_probe2）与 Redis 用户索引已清理
+
+**过程中发现并修复的真实缺陷**：
+1. `McpServerConfigStore` 加了包内可见测试构造器后，Spring 报 `No default constructor found`
+   → 主构造器补 `@Autowired`（容器启动失败，已修）
+2. 单条记录密钥解密失败会让整个应用启动失败 → `load()` 对单条损坏配置改为跳过 + WARN，并补单测
+3. `toolsAgent` 能拿到出图工具（注解 agents 含 toolsAgent），但 yml 的 tools 白名单会过滤掉，实际无风险 —— 属预存不一致
+
+**新增错误文档**：`docs/troubleshooting/TROUBLESHOOTING_MCP_IMAGE_LINK.md`（误路由 + 图片渲染，含根因/方案/预防/实测表）
+
+**文档同步**：`docs/mcp/README_MCP.md`（新增 server 改为 API/数据库、关停方式、超时字段、Q7 禁用方式）、
+`docs/mcp/MCP_ARCHITECTURE.md`（启动来源、扩展指南）、`docs/mcp/VIDEO_AGENT_GUIDE.md`（shotcut env 位置）
+
+### 排查图片 404 破图（模型编造文件名）+ blogAgent 接入 search MCP（2026-12-11 16:30~17:10）
+
+**需求**：①查日志里 `🚫 拒绝非法图片文件名: kitten_adult.png` 的原因，用户反馈"图片好像也没生成"；②blogAgent 需要图片支持时可通过 search MCP 搜索获取。
+
+**进度**：已结束（待用户确认）
+
+- [x] 根因定位：**不是白名单 bug，是模型编造文件名**
+  - `AiImageController` 白名单 `^img_[0-9]{8}_[0-9]{9}_[0-9a-f]{1,4}\.(png|jpg|jpeg|webp)$` 与 `ImageTools.newFileName()` 生成规则完全一致（真实样例 `img_20261211_155447735_1a26.jpg`）
+  - 日志实证：16:36 那段时间**无任何 `generateImage` 调用、无 `/api/ai/chat` 请求、无「出图成功」日志**，只有前端渲染历史会话 `9f168fba` 时请求 3 个图片 → 404
+  - 数据库 `ai_chat_message` 里 blogAgent 写的博客正文确实含 `![...](/api/ai/images/kitten_newborn.png)` 等自造地址 → 用户看到的破图
+- [x] 修复：`blogAgent` system-prompt 增加硬约束（链接只能来自工具返回、禁止自造文件名、没调工具就不放图、不写"配图如下"占位）
+- [x] blogAgent 绑定 search MCP：`tools` 增加 `search__*`（search / search_images / search_videos / search_news / wiki / fetch_url）
+- [x] blogAgent 配图分工写入提示词：真实照片/实景/产品图 → `search__search_images`；原创插画/概念示意图 → `generateImage`
+
+**验证（容器 llmai-test-app，health=200）**：
+- `AiImageControllerTest` 4/4 通过（白名单未改，测试仍全绿）
+- 注册 Agent 日志：`blogAgent ... tools=[httpGet, generateImage, generateImageFromImage, search__*]`
+- 提问「写小猫成长日记博客，配三张图（刚出生/玩耍/成年）」→ `generateImage` × 3，输出 `img_20261211_165233291_1868.jpg` 等合法名 ✅
+- 提问「写杭州西湖博客，配实景照片」→ `search__search_images`（query="杭州西湖 实景 风景"），返回 4 张真实照片直链 ✅
+
+**错误文档**：`docs/troubleshooting/TROUBLESHOOTING_MCP_IMAGE_LINK.md` 追加「模型编造图片文件名导致 404 破图」章节（含根因、日志排查三步法、预防措施）
+
+**测试数据清理**：临时用户（e2e_blog_probe/e2e_probe2/e2e_mcp_probe）、`ai_chat_session`/`ai_chat_message` 测试会话、
+`file_records` 12-11 测试记录、MinIO `ai_image_files/img_20261211_*` 对象、Redis 孤立会话索引（user:23）、`/tmp` token 文件均已删除；
+历史数据（12-02/12-04 图片与用户会话 9f168fba）未动。
+
+### 长耗时对话三模式改造 + 前端接入（2026-12-11 19:00~23:20）
+
+**需求**：`/api/chat` 长耗时请求超时。要求 ①支持 SSE 与异步两种通道且**可切换**；
+②前端「不需要 http loading」+「消息队列式交互」（用户可连发多条不必等返回）。
+
+**进度**：已结束（用户确认）
+
+#### 后端（commit 451d08d）
+
+- [x] `POST /api/ai/chat/stream`（SSE，`SseEmitter`）：按 Agent 分事件，不做逐 token
+- [x] `POST /api/ai/chat/async` + 查询/取消接口：异步任务存 Redis，TTL 可配置（默认 30 分钟）
+- [x] `ChatAttachmentAssembler`：附件装配从 Controller 抽出，三个入口共用
+- [x] 长任务独立线程池（`AsyncConfig` 承担毫秒级 IO，长任务进去会占满队列）
+- [x] 原 `ask()` 签名不变，用重载 + listener 为 null 退化，不影响同步接口
+- [x] 修 4 个真实缺陷：fmt 插件语法错误被 `-q` 吞掉、`ChatTask.isFinal()` 被当属性序列化、
+      `Instant` 序列化失败、`finalMessages` 泄露完整提示词（响应从数十 KB 降到 9990 字节）
+
+#### 前端（my-world，commit 6b3b7ff / 50a988f / 897764f / 35066c3 / 98836ab / ec41fcb）
+
+- [x] 三模式可切换：`agent-send-mode.ts`（默认 stream + 本地记住选择）、
+      `agent-sender.ts`（三通道收敛成同一组回调）、`agent-send-errors.ts`（错误码常量）
+- [x] 消息队列式交互：`hooks/use-mode-send.ts` 去掉 `if (pending) return`，
+      每条消息自带 `streamProgress`，中断按消息 id 精确控制
+- [x] 「不需要 http loading」：`views/agent-step-progress.tsx` 按 Agent 逐行显示进度
+      （running 呼吸点 / done 绿点 / failed 红点），替代全局转圈遮罩
+- [x] 模式选择条按要求放到**头部**（与 token、模型同排）
+- [x] `/agent` 页隐藏浏览器内悬浮面板，路径正则提到 `agent-launcher-types` 共享
+
+#### 修掉的关键缺陷
+
+| 问题 | 根因 |
+|------|------|
+| SSE 成功却报「长任务处理失败」 | 后端 `@JsonProperty("answerData")` 钉死字段名，前端被我臆改成了 `data`（5 处） |
+| 测试一路绿却是假通过 | 测试假数据同样用了臆造字段名，断言只校验内容不看契约 |
+| 回答面板看不全 | `h-[calc(100vh-170px)]` 是猜的魔法数字，改 `flex-1` 后仍滚不动 |
+| 整页滚不动 | flex 子项 `min-height` 默认 `auto`，两层容器缺 `min-h-0` |
+| `pnpm build` 失败 | 误判为 `ignoreDeprecations`，实际是 6 个真实类型错误（ESLint 不做类型检查） |
+| 占位气泡空白 | 长任务几十秒无反馈，用户以为卡死 |
+
+#### 最终验证
+
+- 后端：`mvn install` BUILD SUCCESS；`Mcp*` 32 例、全量 243 例通过
+- 前端：`npx vitest run src/tests/` **1013 例通过（99 文件）**；`next build` 退出码 0；`tsc --noEmit` 零错误
+- 容器实测：SSE 事件序列 `plan → agent_start → agent_done → answer → done`；异步提交瞬间返回 taskId
+
+#### 遗留（未做，需用户决定）
+
+- `shotcut` MCP 容器内连接失败（容器无 `/usr/local/bin/uvx`），属既有环境限制
+- `AgentConfigBootstrapTest.imageAgentRegisteredAndOwnsImageTools` 预存失败
+  （`ImageTools` 注解含 `toolsAgent`，测试只期望 2 个）—— 改业务代码还是改断言未定
+- `tsconfig.json` 的 `ignoreDeprecations: "5.0"` 是否必需未验证（build 已能过）
+- `AppApplication.java` 与 `deploy/docker-compose.test.yml` 属他人预存改动，未提交
+- **未做真实浏览器验证**：CSS 布局（`flex-1` + `min-h-0`）与头部选择条观感靠用户确认
+
+---
+
+### 2026-12-12 Univer 打印：改为选区截图（替代 HTML table）
+
+#### 事件
+用户反馈初版"复制成 HTML table"打印样式与屏幕不一致（边框、字体、合并格丢失），
+要求改为截取 Univer canvas 当前视口；随后进一步明确：**必须有选区，且只打印选区范围**（B 方案），
+并且 `getCellRect(row, col)` 可直接给出选区坐标，不需要滚动。
+
+#### 完成状态
+- [x] 删除 `univer-print.ts`（HTML table 方案）及旧测试
+- [x] 新增 `univer-canvas-capture.ts`：
+  - `getSelectionPrintRect(univerAPI)`：用 facade 选区 API 取首格左上/末格右下的像素矩形；
+    `getCellRect()` 未声明在 .d.ts，用结构化接口 + 运行时校验读取，不用 `any`
+  - `captureSelection(container, rect)`：从主 canvas（面积最大者）按选区像素矩形裁剪出 PNG
+  - 不需要滚动、不需要多 canvas 合成、不需要滚动条裁切 hack
+- [x] `univer-print-runner.ts` 保留 `printImage()`（DOM 注入宿主 + window.print），删掉 printHtml
+- [x] 打印按钮：无选区 → 提示"请先选择要打印的单元格区域"；有选区 → 截图打印
+- [x] i18n 三处同步：`printNoSelection`；`printEmpty` 文案改为截图失败提示
+- [x] 容器打 DOM 标记 `[data-univer-container]`，不依赖实例方法（避免 HMR 残留旧实例）
+- [x] 测试重写：选区矩形读取 + 主 canvas 裁剪，14/14 通过
+- [x] 真实浏览器验证：框选一片区域点打印，生成的 PNG 只有选区网格，无滚动条、无列头行号、无选区外数据
+
+#### 最终验证
+- `npx tsc --noEmit`：零错误
+- `npx eslint`：零错误零警告
+- `npx vitest run src/tests/`：**1027 例通过（100 文件）**
+- `npx next build`：退出码 0，零错误零警告
+
+#### 说明
+- 截图带 Univer 选区高亮底色（canvas 真实渲染，与屏幕所见一致）；如需去掉需改选区样式
+- 未做用户手动打印预览确认（用户明确不要用无头浏览器判断 UI）
+
+### 2026-12-12 Univer 打印：高亮去除方案修正（像素替换替代移动选区）
+
+#### 事件
+用户反馈：临时移动选区去高亮的方案导致部分边框丢失（Univer 局部重绘副作用）。
+要求高亮去掉的同时边框必须完整。
+
+#### 原因分析
+`ws.setActiveRange(视口外格子)` 会触发 Univer 局部重绘，重绘区域边缘的边框未被完整重画，
+截图时便出现边框断裂。
+
+#### 解决方案
+改为**不动选区状态**，在裁剪出的 canvas 像素里把选区高亮色清成透明：
+- 实测高亮色固定为 `rgba(42, 85, 241, 18/255)`（半透明蓝）
+- `clearSelectionHighlight()` 遍历选区像素，按 RGB 各通道 ±6、alpha ±6 容差匹配并置 alpha=0
+- 网格线/边框/文字是不透明色（如 `[201,206,221,255]`），不会被误伤
+- `captureSelection` 增加 `removeHighlight` 参数；`captureSelectionClean` 改为同步，内部调前者
+
+#### 真实验证
+- 给 B2:D4 加"测试"文字 + ALL/THIN/#333333 边框，框选后打印
+- 导出 PNG：文字完整、**边框连续无缺失**、高亮底色完全去除（纯白背景）
+
+#### 最终验证
+- `npx tsc --noEmit` 零错误；`eslint` 零问题
+- `npx vitest run src/tests/` **1029 例通过（100 文件）**
+- `npx next build` 退出码 0，零错误零警告
+
+### 2026-12-12 Univer 打印：按用户方案改为「先清选中再按原区域截图」
+
+#### 事件与用户指正
+用户指出像素替换方案仍有错误：高亮与边框重叠时会把边框一起清掉。
+用户给出正确方案：**点打印时先记录选区区域 → 清掉 Univer 选中状态 → 用刚记录的区域截图打印**。
+此前"移动选区到视口外"也错误（触发局部重绘丢边框），一并纠正。
+
+#### 调研与实现
+- facade 无清选区公开 API；找到内部 operation `sheet.operation.set-selections`，
+  经 `univerAPI.syncExecuteCommand(id, {unitId, subUnitId, selections: []})` 可彻底清选中（实测 active→false）
+- `univer-canvas-capture.ts` 重写 `captureSelectionClean`：
+  1. 读选区矩形 + unitId/sheetId（从 getRange() 返回对象取）
+  2. `syncExecuteCommand` 清空 selections，等一帧
+  3. 按记录的矩形调 `captureSelection` 裁剪
+  4. finally 中用 `sheet.setActiveRange(ws.getRange('B2:D4'))` 恢复原选区，等一帧
+- 删除像素替换逻辑（clearSelectionHighlight/isHighlightColor/容差常量）
+- `captureSelectionClean` 恢复为 async；按钮改回 await
+
+#### 真实验证（浏览器）
+- B2:D4 加"测试"文字 + ALL/THIN/#333333 边框，框选后点打印
+- 导出 PNG：边框完整连续、文字完整、无高亮底色
+- 打印后 `getActiveRange()` = `1,1-3,3`（B2:D4），用户选区完整恢复
+
+#### 最终验证
+- tsc 零错误、eslint 零问题
+- 全量 vitest **1029 例通过（100 文件）**；next build 退出码 0
+
+### 2026-12-12 Univer 打印：A 方案（滚动分块拼接）落地
+
+#### 事件
+用户选中区域超出视口时打印内容缺失，要求实现滚动分块拼接（A 方案）。
+同时指出此前「像素替换去高亮」仍会误伤与高亮重叠的边框。
+
+#### 调研结论（实测，非猜测）
+- `getCellRect()` 返回**绝对坐标**（相对 A1，与滚动无关）：滚到 row=10/30/49 时 A1.top 恒为 20、A50.top 恒为 1196
+- 主 canvas（1278×532）**本身包含行头与列头**：A1 绝对 left=46/top=20 即行头宽/列头高
+- 因此 `canvas 内像素 = 绝对坐标 − 已滚动像素`，滚动像素 = `getCellRect(起始行,起始列) − getCellRect(0,0) − offset`
+- facade 提供 `scrollToCell(row, col)` 与 `getScrollState()`，无需调用内部命令做滚动
+
+#### 实现
+- 新增 `univer-canvas-stitch.ts`：
+  - `planBlocks()` 按行列切块；可用区域 = 视口尺寸 − 表内容起始偏移（行头列头）− 重叠
+  - `findRowEnd/findColumnEnd` 要求「整行/整列都装得下」才纳入本块，避免块高超出 canvas 被跳过
+  - `drawBlock()` 按 `绝对坐标 − 视口原点` 取源并贴到总图对应位置；越界则跳过
+  - `findMainCanvas()` **只认 `[data-univer-container]`**（整页还有别的 canvas，退回全局会抓错层）
+- 重写 `univer-canvas-capture.ts`：`readSelectionBasic()` + `readViewport()` 分层；`captureSelectionClean()` 流程为
+  保存滚动 → 清空选区去高亮 → 逐块 scrollToCell+等重绘+贴图 → finally 恢复滚动与选区
+- `nextFrame()` 改为「双 rAF + 120ms 兜底定时器」：rAF 在后台/遮挡页面不触发会卡死打印流程
+- 删除像素替换方案（clearSelectionHighlight/isHighlightColor/容差常量）与已废弃的 `captureSelection`
+
+#### 真实浏览器验证
+- A1:D4：4×4 内容，无列头行号、边框完整、无高亮
+- A1:L40（跨 2 屏）：40 行 × 12 列完整拼出，无空白无缺失，边框连续
+- B3:K20（起始行/列非 0）：打印后 `getActiveRange` 与 `getScrollState` 与打印前完全一致（selRestored/scrollRestored 均为 true）
+
+#### 最终验证
+- tsc 零错误、eslint 零问题
+- 全量 vitest **1025 例通过（100 文件）**
+- next build 退出码 0
+
+---
+
+## 2026-12-12（MES 模块按设计文档重构一期：后端）
+
+**需求**：依据 `docs/modules/MES 系统模块与数据表设计说明（含机器人工位）.pdf` 重新设计 MES 模块，前后端均重构。
+本轮先做后端。
+
+**方案（已与用户确认，按助手建议执行）**：
+1. 范围：严格按文档 §7「分三期切」，本轮只做**一期**——跑通「工单下达 → 派工 → 扫码进站 → 报工 → 扣库存 → 出站 → 追溯」闭环；
+2. 租户/工厂：一期单工厂（`factory_id=1`、`tenant_id=1`），但建 `MesFactoryContext` 上下文接口，字段全部预留，后续可平滑切换；
+3. 旧表旧接口：新表替代 + 提供迁移 SQL，旧接口保留并标 `@Deprecated`，前端后续轮次迁移。
+
+**一期 15 张表**（文档 §4.2 表清单子集）：
+- 主数据：`mes_factory`、`mes_work_center`★、`mes_item`★
+- 计划工单：`mes_production_order`★、`mes_operation_plan`★、`mes_pick_task`
+- 车间执行：`mes_work_card`★、`mes_operation_report`★、`mes_nonconform`
+- 线边物料：`mes_location`、`mes_stock`★、`mes_stock_transaction`★
+- 追溯：`mes_trace_relation`★
+- 支撑：`mes_dict`、`mes_audit_log`
+
+**进度**：开始
+
+**进度（2026-12-12 第一轮完成后）**：进行中
+
+### 已完成
+1. **迁移脚本** `app/src/main/resources/sql/migrations/015_mes_phase1.sql`
+   - 15 张表 DDL，全部 `CREATE TABLE IF NOT EXISTS`，幂等可重复执行
+   - 默认工厂种子数据（`factory_id=1`）
+   - 旧表 → 新表字段映射说明（仅注释，不自动执行，避免搬脏数据）
+   - 回滚 DROP 清单
+
+2. **实体层**（`llmai-common/.../db/entity/mes/`，16 个类）
+   - `MesBaseEntity`：10 个公共字段基类（文档 §4.1）
+   - `MesStatefulEntity extends MesBaseEntity`：单独承载 `status`
+   - 10 个实体继承 `MesStatefulEntity`；`mes_stock`（状态列名 `stock_status`）、`mes_stock_transaction`（无状态列）继承 `MesBaseEntity`
+   - `mes_audit_log`（只追加，无 status/remark/updated_*）、`mes_factory`（无 factoryId）不继承
+
+3. **Mapper**（`llmai-common/.../db/mapper/mes/`，15 个）
+   - `MesStockMapper` 增加 4 个「带条件的原子更新」方法：`increaseQty`/`decreaseQty`/`increaseAllocated`/`decreaseAllocated`
+   - 理由：库存扣料是并发热点，「先查后算再写」会超扣；`SET qty = qty - n WHERE qty >= n` 由行锁保证串行
+
+4. **上下文**（`llmai-mes/.../mes/context/`）
+   - `MesFactoryContext`：租户/工厂 ID 的 ThreadLocal 持有者，一期默认 1，多工厂时只换拦截器
+   - `MesOperatorContext`：审计归属，与工厂上下文分开（数据边界 vs 审计归属）
+
+5. **状态机**（`llmai-mes/.../mes/statemachine/`）
+   - `StateMachine<S>`：通用迁移校验器，`EnumMap` 存储，终态拦截，错误消息带「允许的目标状态」
+   - `ProductionOrderStatus`/`OperationPlanStatus`/`WorkCardStatus` 三个枚举，`of()` 大小写不敏感解析
+   - `MesStateMachines`：三条状态机集中定义，严格照文档 §6.1
+
+6. **服务层**（`llmai-mes/.../mes/service/`，6 个）
+   - `MesAuditLogService`：审计写入失败不阻断业务（旁路能力）
+   - `MesItemService`：物料主数据，「追溯粒度不允许修改」业务规则
+   - `MesProductionOrderService`：工单创建/下达/状态流转/派工；下达前锁四个版本快照 + 校验工序非空
+   - `MesStockService`：**余额与流水同事务**（文档原则 3）；入库/领料/调拨/盘点/报废，不提供「只改余额」入口
+   - `MesPickTaskService`：领料任务 + 齐套校验；领料量不得超需求量
+   - `MesWorkCardService`：制卡/批量拆卡/扫码进出站/冻结/报废；按 `traceType` 决定填批次还是序列号
+
+7. **DTO**（5 个文件）：`ItemDtos`/`ProductionOrderDtos`/`StockDtos`/`PickTaskDtos`/`WorkCardDtos`，校验注解对齐项目既有风格（正则抽常量、中文 message）
+
+### 验证结果（如实）
+- `mvn -pl llmai-mes -am compile -o`：**通过**
+- `StateMachineTest`：**25 例全过**（通用 9 + 工单 6 + 工序 4 + 流转卡 6）
+- Docker 镜像验证：**未做**（AGENTS.md §7.6 要求，待接口层完成后统一做）
+- 前端重构：**未开始**
+
+### 开发过程中自查发现并修正的问题
+1. `StateMachine.Builder` 首版含 `throw new UnsupportedOperationException("未实现")` 空壳 → 违反「禁止空实现」，已重写
+2. 凭记忆写了不存在的 API `Class.castAsClass()` → 已改为构造器内 `new EnumMap<>(enumType)`
+3. 正则批量替换常量名导致枚举名错配（`OperationPlanStatus.PENDING_DISPATCH` → `ProductionOrderStatus.*`）→ 已重写文件
+4. `MesPickTaskService.create` 出现恒假判断 `STATUS_COMPLETED.equals(STATUS_COMPLETED)` → 已删
+5. 领料审计写日志时 `from`/`to` 都取已变更的 `task.getStatus()` → 已改为变更前快照
+6. `sumAvailable` 先拉全部库存再在内存过滤 → 条件下推 SQL
+7. `mes_production_order.release` 里有一段无副作用的空循环 → 已删
+
+### 未提交的既有改动（非本次工作产生，未触碰）
+`app/.../AppApplication.java`、`deploy/docker-compose.test.yml`、`llmai-agent/.../IntentRouter.java` 及其测试在开工前已是 modified 状态。
+
+### 下一步
+1. `MesOperationReportService`：报工（扣库存 + 回写工序进度 + 生成追溯关系，单事务）
+2. `MesTraceService`：正/反向追溯查询（带层数上限防环）
+3. `MesNonconformService`：不良明细与处置
+4. `MesLocationService`、`MesWorkCenterService`、`MesDictService`
+5. `MesFactoryInterceptor` + 6 个 Controller + 旧接口标 `@Deprecated`
+6. 单元测试补全 + Docker 镜像验证
+
+**进度（2026-12-12 第二轮完成后）**：进行中 —— 后端一期代码全部完成并通过 Docker 镜像验证
+
+### 本轮新增
+**服务层（4 个）**
+- `MesOperationReportService`：报工核心。单事务内完成写报工、写不良、倒冲扣料、回写工序进度、生成追溯关系
+  - 幂等：机器人重推同一 `robotTaskId` 直接返回已有记录
+  - 冲销：库存加回 + 工序累计减回 + 状态置 `REVERSED`，原记录留痕不删（文档 §4.4）
+  - 累计值减到负数时兜底为 0
+- `MesTraceService`：正/反向追溯（文档 §3.7）
+  - **防环**：`visitedObjects` 防对象环 + `visitedRelations` 防关系重复 + `maxDepth` 限层 + `MAX_NODE_LIMIT` 限宽
+  - 方向语义已按文档 §3.7 校正：正向沿 `src → dst`，反向逆着 `dst → src`
+- `MesNonconformService`：不良登记、处置流转（`OPEN → DISPOSING → CLOSED`）、按不良代码汇总
+- `MesLocationService` / `MesWorkCenterService` / `MesDictService`：主数据，停用前校验引用
+
+**DTO（6 个）**：`OperationReportDtos`、`NonconformDtos`、`MasterDataDtos`、`DictDtos` + 补齐 `PickTaskDtos`
+
+**Web 层**
+- `MesContextInterceptor`：注入租户/工厂/操作人，`afterCompletion` 必须清理 ThreadLocal（线程复用防越权）
+- `MesWebConfig`：只拦 `/api/mes/**`，不影响其他模块
+- 6 个 Controller，共 **63 个 MES 接口**，全部三段式 `Resp` 响应 + swagger 分组
+
+**旧接口废弃**：`ProductionPlanController`、`QualityInspectionController`、`WorkOrderController` 已加 `@Deprecated` 与迁移指引注释，代码保留不动
+
+### Docker 镜像验证（AGENTS.md §7 与 §8）
+1. `mvn package -DskipTests` → `llmai-app-1.0-SNAPSHOT.jar`（112MB）
+2. `docker build -f deploy/Dockerfile.test -t llmai-app:mes-phase1 app/target` → 成功
+3. 容器启动 → `Started AppApplication in 53.64 seconds`
+4. **§7.6 严重项逐条核对，全部 0 命中**：
+   `BeanPostProcessorChecker` / `BeanCurrentlyInCreation` / circular dependency /
+   `ConflictingBeanDefinition` / `BeanDefinitionOverride` / `NoSuchBeanDefinition` /
+   `UnsatisfiedDependency` / `Skipping MapperFactoryBean` / `No MyBatis mapper was found` /
+   重复注册告警 / `Application run failed`
+5. **全部 WARN/ERROR 中 0 条与 MES 相关**
+6. **迁移脚本执行验证**：`015_mes_phase1.sql` 手工执行成功，15 张新表全部建出
+7. **幂等性验证**：重复执行 015 脚本无报错
+8. 种子数据正确：`mes_factory` 有 `F001 / 默认工厂 / active`
+9. 接口注册验证：swagger 中 10 个 MES 分组、63 个接口路径
+
+### 已清理的验证残留
+- 容器 `llmai-mes-verify` 已删除，端口 18081 已关闭
+- 临时验证库 `llmai_mes_verify` 已 DROP
+
+### 启动日志中的良性提示（逐条核对，均非本次引入）
+1. `CglibAopProxy - Public final method [ObjectMapper.readValue]` ×2：jackson 三方类的 final 方法被 CGLIB 代理，属既有依赖问题
+2. `AppProperties - GitHub 配置不完整`：本地未配 GitHub token
+3. `SkillService - skills 目录不存在`：容器内未挂载 skills 目录
+4. `McpClientManager - MCP [shotcut] 连接失败`：外部 MCP 服务不可达
+
+### 开发过程中自查发现并修正的问题（累计 12 项）
+前 7 项见上一轮记录，本轮新增 5 项：
+8. **追溯方向语义写反**：凭直觉实现为「正向=回溯投入」，查文档 §3.7 后确认应为「正向=沿投入→产出」，已改正
+9. **`visited` 一个集合承担了两个职责**：对象去重会连带压制「同一原料的多条产出」，拆成 `visitedObjects` + `visitedRelations`，并补测试用例证明
+10. **报工校验顺序违反 §6.1「快速失败」**：`validateNonconformTotal` 排在查库之后，已前移到所有 DB 访问之前
+11. **`LambdaUpdateWrapper` 在单元测试中报 lambda cache 缺失**：改为逐条 `updateById`（受 100 条上限约束，不构成大事务）
+12. **`PageResult.from` 与 `Class.castAsClass` 是凭记忆编的 API**：均已改为项目实际存在的 `PageQuery.toPageResult`
+
+### 未验证项（如实说明）
+- **接口端到端联调未做**：需要登录 token，我没有明文密码也不应去猜或改用户数据，因此未做 HTTP 层实测；接口的注册与响应结构已通过 swagger 与启动日志确认
+- **前端重构未开始**（按约定后端完成后进行）
+
+### 下一步
+1. 提交后端一期代码到 git
+2. 前端重构（`/Users/yangyunli/vscodeProjects/my-world`）

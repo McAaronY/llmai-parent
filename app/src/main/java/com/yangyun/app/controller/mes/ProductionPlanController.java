@@ -20,12 +20,17 @@ import org.springframework.web.bind.annotation.*;
  *
  * <p>所有响应统一为 {@link Result} 结构（{@code code}/{@code message}/{@code data}）。 HTTP 状态保持 200，业务错误由
  * {@code body.code} 表达。
+ *
+ * @deprecated 一期 MES 重构已由设计文档《MES 系统模块与数据表设计说明》重新建模， 本接口基于旧表 {@code
+ *     mes_production_plans}，仅供前端平滑迁移期使用，不再新增功能。 请改用 {@code /api/mes/production-orders}。旧表数据迁移映射见
+ *     {@code app/src/main/resources/sql/migrations/015_mes_phase1.sql} 末尾说明。
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/mes/production-plans")
 @RequiredArgsConstructor
 @Tag(name = "MES 生产计划管理", description = "制造执行系统生产计划制定、批准、执行、完成等功能")
+@Deprecated
 public class ProductionPlanController {
 
   private final ProductionPlanService productionPlanService;
