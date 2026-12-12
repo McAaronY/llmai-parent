@@ -158,14 +158,14 @@ public class MesDictService {
       throw BusinessException.badRequest("字典类型不能为空");
     }
     LambdaQueryWrapper<MesDictEntity> wrapper = visibleWrapper(dictType);
+    // 用带 condition 的 and 重载：keyword 为空时整段括号都不拼，
+    // 否则会生成 `AND ()` 让 MySQL 报语法错误（列表接口不带关键词搜索时必现）。
     wrapper.and(
-        kw -> {
-          if (keyword != null && !keyword.isBlank()) {
+        keyword != null && !keyword.isBlank(),
+        kw ->
             kw.like(MesDictEntity::getDictCode, keyword)
                 .or()
-                .like(MesDictEntity::getDictLabel, keyword);
-          }
-        });
+                .like(MesDictEntity::getDictLabel, keyword));
     wrapper.orderByAsc(MesDictEntity::getSortOrder);
     wrapper.orderByAsc(MesDictEntity::getId);
     Page<MesDictEntity> result =

@@ -137,14 +137,14 @@ public class MesItemService {
     wrapper.eq(MesItemEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(itemType != null && !itemType.isBlank(), MesItemEntity::getItemType, itemType);
     wrapper.eq(traceType != null && !traceType.isBlank(), MesItemEntity::getTraceType, traceType);
+    // 用带 condition 的 and 重载：keyword 为空时整段括号都不拼，
+    // 否则会生成 `AND ()` 让 MySQL 报语法错误（列表接口不带关键词搜索时必现）。
     wrapper.and(
-        kw -> {
-          if (keyword != null && !keyword.isBlank()) {
+        keyword != null && !keyword.isBlank(),
+        kw ->
             kw.like(MesItemEntity::getItemCode, keyword)
                 .or()
-                .like(MesItemEntity::getItemName, keyword);
-          }
-        });
+                .like(MesItemEntity::getItemName, keyword));
     wrapper.orderByDesc(MesItemEntity::getId);
     Page<MesItemEntity> result =
         itemMapper.selectPage(

@@ -67,6 +67,13 @@ public class MesStockService {
   /** 流水类型：报废。 */
   public static final String TRANS_TYPE_SCRAP = "SCRAP";
 
+  /**
+   * 定位提示用的一次最多取几行库存。
+   *
+   * <p>仅用于把真实批次回显给调用方，取前几行足够；不加上限会把整个库位的库存拉到应用侧。
+   */
+  private static final String STOCK_LOOKUP_LIMIT_SQL = "LIMIT 3";
+
   /** 流水号时间部分格式。 */
   private static final DateTimeFormatter TRANS_NO_TIME =
       DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
@@ -282,9 +289,42 @@ public class MesStockService {
     wrapper.eq(MesStockEntity::getLocationId, locationId);
     MesStockEntity stock = stockMapper.selectOne(wrapper);
     if (stock == null) {
-      throw BusinessException.notFound("库存不存在");
+      throw BusinessException.notFound(buildStockMissingMessage(itemId, batchNo, sn, locationId));
     }
     return stock;
+  }
+
+  /**
+   * 拼「库存不存在」的可读提示：告诉调用方到底是哪个条件对不上。
+   *
+   * <p>批次号漏传是最常见的错：库存记在 {@code RB-C} 批次上，调用方不传批次号就查空， 只回一句「库存不存在」会让人无从下手。这里按物料 + 库位先查一次，
+   * 能查到就把实际批次/序列号回显出来；连库位也不对则直接提示库位没有该物料。
+   *
+   * @param itemId 物料ID
+   * @param batchNo 请求批次号
+   * @param sn 请求序列号
+   * @param locationId 请求库位ID
+   * @return 面向用户的中文提示
+   */
+  private String buildStockMissingMessage(Long itemId, String batchNo, String sn, Long locationId) {
+    LambdaQueryWrapper<MesStockEntity> byLocation = new LambdaQueryWrapper<>();
+    byLocation.eq(MesStockEntity::getFactoryId, MesFactoryContext.currentFactoryId());
+    byLocation.eq(MesStockEntity::getItemId, itemId);
+    byLocation.eq(MesStockEntity::getLocationId, locationId);
+    byLocation.last(STOCK_LOOKUP_LIMIT_SQL);
+    List<MesStockEntity> candidates = stockMapper.selectList(byLocation);
+
+    if (candidates.isEmpty()) {
+      return "库位 %s 上没有物料 %s 的库存".formatted(locationId, itemId);
+    }
+    MesStockEntity first = candidates.get(0);
+    String hint =
+        "该库位上物料 %s 的库存批次=%s 序列号=%s，请核对入参"
+            .formatted(itemId, displayKey(first.getBatchNo()), displayKey(first.getSn()));
+    if (batchNo == null || batchNo.isBlank()) {
+      return "未按批次指定，已匹配到同库位同物料的其他批次。" + hint;
+    }
+    return hint;
   }
 
   /**
@@ -472,6 +512,11 @@ public class MesStockService {
   /** 批次号或序列号归一化为空串，保证唯一索引生效。 */
   private String normalizeKey(String value) {
     return value == null || value.isBlank() ? EMPTY_KEY : value.trim();
+  }
+
+  /** 提示用：空值显示为「(无)」，避免回显给用户时出现 null。 */
+  private String displayKey(String value) {
+    return value == null || value.isBlank() ? "(无)" : value;
   }
 
   /** 空值兜底为 0，避免已分配量为 NULL 时计算抛 NPE。 */

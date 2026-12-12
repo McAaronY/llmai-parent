@@ -133,6 +133,13 @@ public class MesProductionOrderService {
     if (req.getPlanQty() != null) {
       order.setPlanQty(req.getPlanQty());
     }
+    // 版本快照必须能在草稿态补填：下达会校验它们齐全，否则工单永远卡在 DRAFT
+    if (req.getItemVersion() != null) {
+      order.setItemVersion(req.getItemVersion());
+    }
+    if (req.getBomVersion() != null) {
+      order.setBomVersion(req.getBomVersion());
+    }
     if (req.getRoutingVersion() != null) {
       order.setRoutingVersion(req.getRoutingVersion());
     }

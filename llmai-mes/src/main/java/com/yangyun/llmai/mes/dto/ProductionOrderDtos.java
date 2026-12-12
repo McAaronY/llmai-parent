@@ -127,6 +127,18 @@ public class ProductionOrderDtos {
     @DecimalMin(value = "0.001", message = "计划数量必须大于 0")
     private BigDecimal planQty;
 
+    /**
+     * 物料版本。
+     *
+     * <p>必须允许在草稿态补填：下达会校验物料/BOM/工艺三个版本快照齐全， 若更新请求不含这两个字段，创建时漏填的工单将永远无法补齐、卡在 DRAFT 无法下达。
+     */
+    @Size(max = 32, message = "物料版本长度不能超过 32")
+    private String itemVersion;
+
+    /** BOM 版本，同样需要在草稿态可补填（原因见 {@link #itemVersion}）。 */
+    @Size(max = 32, message = "BOM版本长度不能超过 32")
+    private String bomVersion;
+
     @Size(max = 32, message = "工艺版本长度不能超过 32")
     private String routingVersion;
 

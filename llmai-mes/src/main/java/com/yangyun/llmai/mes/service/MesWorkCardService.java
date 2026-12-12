@@ -164,6 +164,14 @@ public class MesWorkCardService {
     if (WorkCardStatus.COMPLETED.name().equals(card.getStatus())) {
       throw BusinessException.badRequest("流转卡已完工，不能进站");
     }
+    /*
+      冻结态必须在这里显式拦：状态机里 FROZEN → IN_PROGRESS 这条边是给
+      unfreeze 用的（解冻走同一条迁移），若不在入口拦，冻结卡能直接扫码进站，
+      冻结就形同虚设——与服务注释「冻结期间不可进出站」相矛盾。
+    */
+    if (WorkCardStatus.FROZEN.name().equals(card.getStatus())) {
+      throw BusinessException.badRequest("流转卡已冻结，请先解冻后再进站");
+    }
     requireFirstOperation(card);
 
     MesOperationPlanEntity firstOp =
@@ -358,9 +366,21 @@ public class MesWorkCardService {
   }
 
   /** 进站前校验工单已有工序计划。 */
+  /**
+   * 确保流转卡有可用的当前工序，没有则落到工单的第一道工序。
+   *
+   * <p>新制的卡在 {@code currentOpSeq} 上为空，首次进站必须先定位到首道工序， 否则后续 {@code requireOperationBySeq}
+   * 会抛「工序序号为空」—— 也就是说，不在这里补上首序，任何新卡都无法进站。
+   *
+   * @param card 流转卡实体（就地写入 {@code currentOpSeq}）
+   */
   private void requireFirstOperation(MesWorkCardEntity card) {
-    if (orderService.listOperations(card.getOrderId()).isEmpty()) {
+    List<MesOperationPlanEntity> operations = orderService.listOperations(card.getOrderId());
+    if (operations.isEmpty()) {
       throw BusinessException.badRequest("工单没有工序计划，不能进站");
+    }
+    if (card.getCurrentOpSeq() == null) {
+      card.setCurrentOpSeq(operations.get(0).getOpSeq());
     }
   }
 
