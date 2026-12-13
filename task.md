@@ -1762,3 +1762,31 @@ ERP 接口在 Swagger 里没有分组——`OpenApiConfig` 是显式白名单，
 
 验证：分组列表出现「企业资源计划」，erp 分组 14 个路径，
 mes 分组 63 个路径未受影响，公开接口里 ERP 路径数为 0。
+
+## 清理废弃接口（用户截图触发，方案 A）
+
+用户发现 Swagger 里带删除线的接口未清理。核查确认是早期 @Deprecated 的旧实现。
+
+### 删除前核查（全部零引用，才敢删）
+| 检查项 | 结果 |
+|--------|------|
+| 前端对三个旧接口的引用 | 0 处 |
+| 新接口是否覆盖旧能力 | 已覆盖，且多 close/cancel/dispatch |
+| 三个 Controller 被其他类引用 | 0 处 |
+| 三个 Service 外部引用 | 仅各自单元测试 |
+| Mapper/Entity/DTO 外部引用 | 0 处 |
+
+### 删除 18 个文件
+- Controller 3（25 个废弃接口）：WorkOrderController / ProductionPlanController / QualityInspectionController
+- Service 3 + 测试 3
+- Mapper 3 + Entity 3 + DTO 3
+
+老表数据保留在库中，仅移除代码入口。
+
+### 验证
+- 编译通过
+- llmai-mes test → 61 tests, 0 failures（此前 100，减少的是被删 Service 的 39 个测试）
+- llmai-erp test → 30 tests, 0 failures
+
+### 待办
+Docker 守护进程未运行，容器内验证与老表数据核对待 Docker 启动后补做。
