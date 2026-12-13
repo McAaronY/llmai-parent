@@ -1723,3 +1723,42 @@ RAG 不可用时检索返回空、聊天链路不受影响。
 - 一期是否补 BOM 表
 - 三个版本号如何处理
 - 齐套页最终形态
+
+## 环境规范：统一 8081，不新建测试镜像
+
+**用户要求**：以后只保留 8081 一个端口，不再新建测试镜像。
+
+### 本次踩的坑（三个，都是我造成的）
+
+1. **容器逃逸**：第一次启动 ERP 容器时 JDBC URL 里的 `&` 被 shell 吃掉，
+   导致 `--entrypoint java` 及后续参数未生效，Docker 随机起了容器名
+   `distracted_noyce`，且**端口未映射**（`8000/tcp, 8081/tcp` 后无 `->`），
+   用户根本访问不了。
+   → 教训：JDBC URL 含 `&` 必须整体用单引号包裹。
+
+2. **镜像堆积**：erp1/erp2/erp3 + 4 个旧 MES 镜像，每个 13.2GB，约 105GB 白占。
+
+3. **误删基础镜像**：清理时把 `llmai-app:test` 删了，
+   而它是 `deploy/Dockerfile.test` 的 `FROM` 基础镜像（JRE 运行时），
+   导致后续构建失败去 Docker Hub 拉取而超时。
+   → 教训：`llmai-app:test` 是基础镜像，只能被覆盖构建，不能删除。
+
+### 现在的规范
+
+| 项 | 规范 |
+|----|------|
+| 端口 | **只有 8081**，不再起 8082 等测试端口 |
+| 镜像 | 只维护 `llmai-app:test` 一个标签（基础镜像 + 最新代码） |
+| 容器 | 一个 `llmai-app` 容器 |
+| 构建 | `mvn -q package -DskipTests` → `docker build -f deploy/Dockerfile.test -t llmai-app:test app/target` |
+| 启动脚本 | `/tmp/start-app.sh`（含单引号包裹的 JDBC URL） |
+
+### 顺带修的缺陷
+
+ERP 接口在 Swagger 里没有分组——`OpenApiConfig` 是显式白名单，
+只写了 `/api/mes/**`。已补：
+- 新增 `erpApi()` 分组（显示名「企业资源计划」，匹配 `/api/erp/**`）
+- `publicApi()` 的排除列表加入 `/api/erp/**`，避免 ERP 混进「公开接口」
+
+验证：分组列表出现「企业资源计划」，erp 分组 14 个路径，
+mes 分组 63 个路径未受影响，公开接口里 ERP 路径数为 0。

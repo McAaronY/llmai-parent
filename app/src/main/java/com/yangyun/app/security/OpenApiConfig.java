@@ -67,6 +67,20 @@ public class OpenApiConfig {
         .build();
   }
 
+  /**
+   * 企业资源计划分组：收录 ERP 接口。
+   *
+   * <p>ERP 是 MES 的上游（物料、BOM、供应商、采购入库），分开分组便于对接时按系统区分。
+   */
+  @Bean
+  public GroupedOpenApi erpApi() {
+    return GroupedOpenApi.builder()
+        .group("erp")
+        .displayName("企业资源计划")
+        .pathsToMatch("/api/erp/**")
+        .build();
+  }
+
   /** 制造执行系统分组：收录 MES 接口。 */
   @Bean
   public GroupedOpenApi mesApi() {
@@ -127,6 +141,7 @@ public class OpenApiConfig {
             "/admin/**",
             "/api/admin/**",
             "/api/bot/admin/**",
+            "/api/erp/**",
             "/api/mes/**",
             "/api/oa/**",
             "/api/bot/**",
