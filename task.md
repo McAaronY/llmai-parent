@@ -1815,3 +1815,42 @@ Docker 守护进程未运行，容器内验证与老表数据核对待 Docker �
 
 ### 待办
 Docker 守护进程未运行，建表迁移 + 容器内端到端验证（计划→下发→工单落库）待补。
+
+## ERP 前端 + ERP→MES 全链路前端验证（2026-12-13）
+
+**状态**：已结束（用户确认前为「带测试」）。
+
+### 前端新增（my-world 仓库）
+- `src/features/erp/`：`erp-types.ts` / `erp-api.ts` / `erp-status.ts` / `erp-nav.ts` + `hooks/use-erp-list.ts` + `views/`（shell + 5 个业务视图）
+- `src/app/[locale]/erp/`：layout + 6 个路由页（首页=生产计划、items、suppliers、boms、receipts、plans）
+- i18n：`types.ts` 新增 `ErpDict` 等接口；`zh.ts` / `en.ts` 新增完整 `erp:` 字典块
+- 复用 MES 的 `apiFetch` / `parseBackendResponse` / `DataTable` / `ListPageShell` / `EntityPicker` / `use-dict-options` 模式
+
+### 质量门禁（全部通过）
+- `npx tsc --noEmit` → 0 错误
+- `npx eslint src/features/erp src/app/[locale]/erp src/i18n/dict` → 0 问题
+- `npm run build` → 6 个 ERP 路由 × zh/en = 12 页全部生成
+- `npx vitest run src/tests/mes-*.test.tsx` → 49 tests 通过（未破坏 MES）
+
+### 浏览器端到端验证（Playwright，真实登录 + 真实接口）
+- 5 个 ERP 页面全部 200、列头正确、数据加载完成、零控制台错误
+- 侧边栏菜单齐全（物料主数据/供应商/BOM管理/采购入库/生产计划）
+- 新建生产计划对话框、下发生产工单对话框均正常渲染，中文无乱码
+
+### ERP→MES 完整闭环（前端实操验证）
+- 界面建计划 PP...431（成品 ERP-FIN-01，数量 80）→ 下发（填工序「组装工序」）
+- 计划状态 DRAFT → **DISPATCHED**，`mesOrderId=10` 回显
+- MES 工单 **WO-PP20261213222517431** 生成，状态 DRAFT，来源 **MASTER_PLAN（主计划）**，物料匹配
+- MES 生产工单页（/zh/mes）能看到该工单，来源类型正确显示「主计划」，与「手工创建」工单并列
+
+### 验证中发现并定位的问题（均为测试脚本定位问题，非产品缺陷）
+- Playwright `select.nth(1)` 误中分页下拉 → 改按 option 内容定位产品下拉
+- 下发对话框工序名称输入框定位 → 用 input 索引 + native setter 触发 React onChange
+- 「下发工单」按钮经复核**无遮挡**（elementFromPoint 确认按钮本身在最顶层，普通 click 140ms 成功）——此前超时是测试脚本时序/定位问题，**非产品缺陷**
+
+### 测试数据残留（待用户决定是否清理）
+- erp_production_plan：id=1/2/3（PP...815 / PP...567 / PP...431）
+- mes_production_order：id=10（WO-PP...431，来源主计划）
+
+### 待办
+- 是否清理测试数据（erp_production_plan id=1/2/3、mes_production_order id=10）
