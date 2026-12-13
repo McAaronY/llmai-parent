@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -134,6 +135,68 @@ class MesWorkCardServiceTest {
 
     BusinessException ex = assertThrows(BusinessException.class, () -> workCardService.scanIn(req));
     assertTrue(ex.getMessage().contains("不允许从 IN_PROGRESS"), "实际提示：" + ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("中间工序出站：推进到下一道工序，状态保持在制")
+  void shouldAdvanceToNextOperationOnScanOut() {
+    MesWorkCardEntity card = newCard();
+    card.setStatus(WorkCardStatus.IN_PROGRESS.name());
+    card.setCurrentOpSeq(1);
+    givenCard(card);
+    when(orderService.listOperations(100L))
+        .thenReturn(List.of(operation(1), operation(2), operation(3)));
+
+    WorkCardDtos.ScanRequest req = new WorkCardDtos.ScanRequest();
+    req.setCardNo("WC-001");
+    req.setWorkCenterId(3L);
+
+    workCardService.scanOut(req);
+
+    ArgumentCaptor<MesWorkCardEntity> captor = ArgumentCaptor.forClass(MesWorkCardEntity.class);
+    verify(workCardMapper).updateById(captor.capture());
+    MesWorkCardEntity saved = captor.getValue();
+    assertEquals(2, saved.getCurrentOpSeq(), "出站后应推进到工序 2");
+    assertEquals(WorkCardStatus.IN_PROGRESS.name(), saved.getStatus(), "中间工序出站状态应保持 IN_PROGRESS");
+  }
+
+  @Test
+  @DisplayName("末道工序出站：流转卡置为已完工")
+  void shouldCompleteCardOnLastOperationScanOut() {
+    MesWorkCardEntity card = newCard();
+    card.setStatus(WorkCardStatus.IN_PROGRESS.name());
+    card.setCurrentOpSeq(2);
+    givenCard(card);
+    when(orderService.listOperations(100L)).thenReturn(List.of(operation(1), operation(2)));
+
+    WorkCardDtos.ScanRequest req = new WorkCardDtos.ScanRequest();
+    req.setCardNo("WC-001");
+    req.setWorkCenterId(3L);
+
+    workCardService.scanOut(req);
+
+    ArgumentCaptor<MesWorkCardEntity> captor = ArgumentCaptor.forClass(MesWorkCardEntity.class);
+    verify(workCardMapper).updateById(captor.capture());
+    MesWorkCardEntity saved = captor.getValue();
+    assertEquals(WorkCardStatus.COMPLETED.name(), saved.getStatus(), "末道工序出站后应完工");
+    verify(orderService).markActualEnd(eq(100L), any());
+  }
+
+  @Test
+  @DisplayName("非在制状态不能出站：待加工卡出站被拒绝")
+  void shouldRejectScanOutWhenNotInProgress() {
+    MesWorkCardEntity card = newCard();
+    card.setStatus(WorkCardStatus.PENDING.name());
+    card.setCurrentOpSeq(1);
+    givenCard(card);
+
+    WorkCardDtos.ScanRequest req = new WorkCardDtos.ScanRequest();
+    req.setCardNo("WC-001");
+    req.setWorkCenterId(3L);
+
+    BusinessException ex =
+        assertThrows(BusinessException.class, () -> workCardService.scanOut(req));
+    assertTrue(ex.getMessage().contains("不是生产中"), "应提示状态不是生产中：" + ex.getMessage());
   }
 
   @Test

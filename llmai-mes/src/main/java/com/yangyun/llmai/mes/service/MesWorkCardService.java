@@ -229,9 +229,13 @@ public class MesWorkCardService {
       auditLogService.record(BIZ_TYPE, card.getId(), "SCAN_OUT", "末道工序出站，流转卡完工");
       orderService.markActualEnd(card.getOrderId(), new Date());
     } else {
-      WorkCardStatus to =
-          MesStateMachines.WORK_CARD.requireTransition(from, WorkCardStatus.IN_PROGRESS);
-      card.setStatus(to.name());
+      /*
+        中间工序出站只推进工序序号，状态仍为 IN_PROGRESS。
+        这里不能走状态机迁移校验：状态机不允许 IN_PROGRESS → IN_PROGRESS 自环
+        （该自环会让「多工序流转卡无法推进到第二道工序」），
+        而「非在制不得出站」已在方法开头用 from != IN_PROGRESS 拦住。
+      */
+      card.setStatus(WorkCardStatus.IN_PROGRESS.name());
       card.setCurrentOpSeq(next.getOpSeq());
       auditLogService.record(BIZ_TYPE, card.getId(), "SCAN_OUT", "推进到工序序号=" + next.getOpSeq());
     }
