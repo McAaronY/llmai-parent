@@ -49,6 +49,15 @@ public class AiConversationService {
       org.slf4j.LoggerFactory.getLogger(AiConversationService.class);
 
   private final IntentRouter intentRouter;
+
+  /**
+   * 进度事件空实现：同步链路用它代替 null。
+   *
+   * <p>不能直接传 {@code null}：{@code askStreaming} 内部有三处直接调 {@code listener.accept(...)} 而未判空，传 null 会
+   * NPE。 用空实现而不是在各处补判空，是为了把「同步链路不推事件」的语义收在一处。
+   */
+  private static final java.util.function.Consumer<AgentProgressEvent> NOOP_LISTENER = event -> {};
+
   private final AgentRegistry agentRegistry;
   private final LlmChatClient chatClient;
   private final ConversationSessionStore sessionStore;
@@ -120,10 +129,12 @@ public class AiConversationService {
   /**
    * 流式对话入口：在同步链路的基础上，每个阶段完成时通过 listener 往外推事件。
    *
-   * <p>为什么要另开一个重载而不是改造原方法：原 {@code ask(...)} 已被同步接口、工具回调等多处调用， 改签名会把改动面铺到整个项目；用重载 + listener 为 null
-   * 的退化路径，能保证同步链路行为完全不变。
+   * <p>为什么要另开一个重载而不是改造原方法：原 {@code ask(...)} 已被同步接口、工具回调等多处调用， 改签名会把改动面铺到整个项目。
    *
-   * @param listener 进度事件出口；为 null 时等同于普通同步调用
+   * <p><b>注意</b>：本方法与四参重载不得互相转发。两边都转发（四参转五参、 五参在 listener 为 null 时又转回四参）会形成无限递归，直接 {@code
+   * StackOverflowError}。四参重载只单向转发到这里。
+   *
+   * @param listener 进度事件出口；为 null 时等同于普通同步调用（不推事件）
    * @return 完整回答（与同步接口一致）
    */
   public ConversationAnswer ask(
@@ -132,10 +143,8 @@ public class AiConversationService {
       List<ContentPart> attachments,
       String forceAgent,
       java.util.function.Consumer<AgentProgressEvent> listener) {
-    if (listener == null) {
-      return ask(userQuery, sessionId, attachments, forceAgent);
-    }
-    return askStreaming(userQuery, sessionId, attachments, forceAgent, listener);
+    return askStreaming(
+        userQuery, sessionId, attachments, forceAgent, listener == null ? NOOP_LISTENER : listener);
   }
 
   /**
