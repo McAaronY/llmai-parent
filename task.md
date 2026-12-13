@@ -1790,3 +1790,28 @@ mes 分组 63 个路径未受影响，公开接口里 ERP 路径数为 0。
 
 ### 待办
 Docker 守护进程未运行，容器内验证与老表数据核对待 Docker 启动后补做。
+
+## ERP 先行第四步：生产计划下发工单（2026-12-13）
+
+**状态**：代码完成 + 单元测试通过；容器验证待 Docker 启动。
+
+### 三个设计决策（基于代码事实）
+1. 来源类型复用 `MASTER_PLAN`（数据库注释已定义此语义，不新增 ERP_PLAN）
+2. 工序清单由下发请求随带（工艺路线表未建，一期不阻塞）
+3. 计划:工单 = 一对一（拆分排产是优化项）
+
+### 新增
+- `021_erp_production_plan.sql`：erp_production_plan 表
+- `WorkOrderDispatchPort` 出站端口 + `MesWorkOrderDispatchAdapter`（app 层适配）
+- `ErpProductionPlanService` + 7 接口 Controller + 10 个测试
+
+### 踩坑（再次应验「禁止凭记忆猜 API」）
+- 误用 `ErpTenantContext.requireTenantId()`，实际是 `currentTenantId()`
+- `verify(mapper).insert(any())` 歧义 → `any(实体.class)`
+
+### 测试
+- llmai-erp：40 tests, 0 failures（原 30 + 新增 10）
+- llmai-mes：61 tests, 0 failures（未受影响）
+
+### 待办
+Docker 守护进程未运行，建表迁移 + 容器内端到端验证（计划→下发→工单落库）待补。
