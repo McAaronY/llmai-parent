@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS erp_bom_item (
     unit            VARCHAR(16)  NOT NULL COMMENT '计量单位，冗余自物料主数据，便于单据直接显示',
 
     loss_rate       DECIMAL(9, 6) NOT NULL DEFAULT 0 COMMENT '损耗率，0~1 之间的小数，如 0.05 表示损耗 5%',
-    is_semi_finished TINYINT      NOT NULL DEFAULT 0 COMMENT '是否半成品：1 需继续展开其 BOM 生产，0 是外购件直接领用',
+    semi_finished    TINYINT      NOT NULL DEFAULT 0 COMMENT '是否半成品：1 需继续展开其 BOM 生产，0 是外购件直接领用',
     position_no     VARCHAR(64)   DEFAULT NULL COMMENT '位号，装配图中组件的位置编号，非必填',
 
     sort_order      INT          NOT NULL DEFAULT 0 COMMENT '同层排序',

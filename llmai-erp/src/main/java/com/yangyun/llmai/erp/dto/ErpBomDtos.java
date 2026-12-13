@@ -2,6 +2,8 @@ package com.yangyun.llmai.erp.dto;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -69,8 +71,9 @@ public class ErpBomDtos {
     @DecimalMax(value = "1", message = "损耗率不能超过 100%")
     private BigDecimal lossRate;
 
-    /** 是否半成品，不填时由服务端按物料主数据的 is_purchased 自动判定。 */
-    @Pattern(regexp = "0|1", message = "是否半成品只能为 0 或 1")
+    /** 是否半成品，不填时由服务端按物料类型自动判定。 */
+    @Min(value = 0, message = "是否半成品只能为 0 或 1")
+    @Max(value = 1, message = "是否半成品只能为 0 或 1")
     private Integer semiFinished;
 
     @Size(max = 64, message = "位号长度不能超过 64")

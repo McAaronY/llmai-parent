@@ -1,6 +1,8 @@
 package com.yangyun.llmai.erp.dto;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -69,7 +71,8 @@ public class ErpItemDtos {
     private BigDecimal convertRatio;
 
     @NotNull(message = "是否外购不能为空")
-    @Pattern(regexp = "0|1", message = "是否外购只能为 0 或 1")
+    @Min(value = 0, message = "是否外购只能为 0 或 1")
+    @Max(value = 1, message = "是否外购只能为 0 或 1")
     private Integer isPurchased;
 
     private Long defaultSupplierId;
@@ -127,7 +130,8 @@ public class ErpItemDtos {
     private BigDecimal convertRatio;
 
     @NotNull(message = "是否外购不能为空")
-    @Pattern(regexp = "0|1", message = "是否外购只能为 0 或 1")
+    @Min(value = 0, message = "是否外购只能为 0 或 1")
+    @Max(value = 1, message = "是否外购只能为 0 或 1")
     private Integer isPurchased;
 
     private Long defaultSupplierId;

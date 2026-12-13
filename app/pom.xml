@@ -73,6 +73,16 @@
             <artifactId>llmai-mes</artifactId>
             <version>1.0-SNAPSHOT</version>
         </dependency>
+
+        <!--
+            ERP 模块：与 llmai-mes 平级，互不依赖。
+            app 层同时依赖两者，负责把 ERP 的 StockInboundPort 适配到 MES 的库存服务。
+        -->
+        <dependency>
+            <groupId>com.yangyun</groupId>
+            <artifactId>llmai-erp</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
         
         <dependency>
             <groupId>com.yangyun</groupId>
