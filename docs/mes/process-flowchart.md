@@ -1,8 +1,33 @@
 # MES 全流程流程图
 
 > 依据此图实施。图中每个编号节点对应后续实施的一个环节。
-> 灰色虚线 = ERP 范畴（未开发，暂用模拟数据）
-> 实线 = MES 职责
+> 图例：
+> - **静态资料层**（绿色）= 基础数据，不是流程步骤，随时可查
+> - **流程层**（实线框）= 真正发生业务动作的顺序
+> - 灰色虚线 = ERP 范畴（未开发，暂用模拟数据）
+> - 点线 = 查阅关系（不是数据流转，只是「这里要参考那份资料」）
+
+## 重要概念澄清：BOM 不是流程的一环
+
+**BOM（物料清单）= 产品的配方表**，只回答「这个产品由哪些东西、各多少构成」：
+
+```
+产品：电风扇
+  ├── 电机 × 1
+  ├── 扇叶 × 1
+  ├── 外壳 × 1
+  └── 螺丝 × 4
+```
+
+**BOM 是静态技术资料，不产生工单、也不被工单产生。**
+类比：菜谱不是订单。菜谱写着「宫保鸡丁 = 鸡肉+花生+辣椒」，
+但不会因为有人写了菜谱就有人炒菜；是有人点了菜（=工单）才去查菜谱（=BOM）算要买什么。
+
+所以：
+- ❌ 错误理解：工单 → BOM 展开 → 领料（把 BOM 当成工单的下游步骤）
+- ✅ 正确理解：工单来源于订单/计划/需求；因为要生产，才去**查阅** BOM 算用料
+
+**工单的真实来源**：销售订单 / 生产计划 / 手工建单（不来自 BOM）。
 
 ---
 
@@ -10,123 +35,109 @@
 
 ```mermaid
 flowchart TD
+    subgraph STATIC["静态资料层（不是流程，随时可查）"]
+        M1[物料主数据<br/>mes_item]
+        M2[BOM 产品配方<br/>mes_bom]
+        M3[工作中心<br/>mes_work_center]
+        M4[库位<br/>mes_location]
+        M5[统一字典<br/>mes_dict]
+    end
+
     subgraph ERP["ERP 范畴（未开发，先用模拟数据）"]
         A1[采购申请] --> A2[采购订单]
         A2 --> A3[供应商到货]
     end
 
-    subgraph WH1["原材料仓库"]
-        B1[原材料入库<br/>mes_stock]
+    subgraph FLOW["流程层（真正发生的业务动作）"]
+        direction TB
+        P0{{"① 需求来源<br/>销售订单 / 生产计划 / 手工"}}
+        P1["② 创建生产工单<br/>要生产什么、生产多少"]
+        P2["③ 计算用料<br/>查阅 BOM 算出需要哪些料"]
+        P3["④ 申请领料<br/>mes_pick_task"]
+        P4["⑤ 齐套校验<br/>料够不够开工"]
+        P5["⑥ 生产执行<br/>流转卡 → 扫码 → 报工"]
+        P6["⑦ 质量处置<br/>有不良才走"]
+        P7["⑧ 完工入库<br/>成品 / 半成品"]
+        P8["⑨ 追溯查询<br/>出问题往回查"]
     end
 
-    subgraph MASTER["基础数据"]
-        M1[物料主数据<br/>mes_item]
-        M2[BOM 多层<br/>mes_bom]
-        M3[工作中心<br/>mes_work_center]
-        M4[库位<br/>mes_location]
-    end
+    P0 --> P1
+    P1 --> P2
+    P2 --> P3
+    P3 --> P4
+    P4 -->|不齐,等待补领| P3
+    P4 -->|齐了| P5
+    P5 --> P6
+    P6 -->|有不良| P7
+    P6 -->|合格| P8
+    P7 --> P8
 
-    subgraph PLAN["生产计划"]
-        C1[生产工单<br/>mes_production_order]
-        C2[BOM 递归展开]
-        C3{组件类型?}
-        C4[领料任务<br/>mes_pick_task]
-        C5[子工单<br/>半成品生产]
-    end
-
-    subgraph KIT["备料齐套"]
-        D1[齐套校验]
-        D2{齐套?}
-        D3[领料出库<br/>mes_stock_transaction]
-    end
-
-    subgraph EXEC["生产执行"]
-        E1[流转卡<br/>mes_work_card]
-        E2[扫码进站]
-        E3[工序报工<br/>mes_operation_report]
-        E4[反冲扣料]
-        E5[扫码出站]
-    end
-
-    subgraph QC["质量处置"]
-        F1{有不良?}
-        F2[不良记录<br/>mes_nonconform]
-        F3[处置审批]
-    end
-
-    subgraph WH2["成品/半成品仓库"]
-        G1[半成品入库]
-        G2[成品入库]
-    end
-
-    subgraph TRACE["追溯"]
-        H1[追溯关系<br/>mes_trace_relation]
-        H2[跨层级追溯查询]
-    end
-
+    B1[原材料入库<br/>mes_stock]
     A3 -.->|模拟录入| B1
-    M1 --> C1
-    M2 --> C2
-    C1 --> C2
-    C2 --> C3
-    C3 -->|原材料| C4
-    C3 -->|半成品| C5
-    C5 -.->|递归展开自身 BOM| C2
-    C4 --> D1
-    C5 --> D1
-    D1 --> D2
-    D2 -->|否,等待| D1
-    D2 -->|是| D3
-    D3 --> E1
-    B1 -.->|扣减| D3
-    E1 --> E2 --> E3 --> E4 --> E5
-    E4 -.->|扣减| B1
-    E3 --> F1
-    F1 -->|否| E5
-    F1 -->|是| F2 --> F3
-    F3 --> E5
-    E5 --> G2
-    C5 -->|完工| G1
-    G1 -.->|供上层领用| D3
-    G2 --> H1
-    E3 --> H1
-    D3 --> H1
-    H1 --> H2
 
-    style ERP fill:#f0f0f0,stroke:#999,stroke-dasharray: 5 5
+    P1 -.->|查| M1
+    P2 -.->|查配方| M2
+    P5 -.->|查库位| M4
+    P6 -.->|在哪生产| M3
+
+    B1 -.->|扣减| P3
+    P6 -.->|扣减| B1
+    P8 -.->|写入| B1
+    P6 -.->|记录| P8
+
+    style STATIC fill:#e8f5e9,stroke:#4caf50
     style M2 fill:#ffe4b5
-    style C2 fill:#ffe4b5
-    style G2 fill:#ffe4b5
-    style G1 fill:#ffe4b5
+    style P0 fill:#cce5ff
+    style P2 fill:#ffe4b5
+    style P8 fill:#ffe4b5
+    style ERP fill:#f0f0f0,stroke:#999,stroke-dasharray: 5 5
 ```
+
+**读图要点**：
+- 上半部分绿框是**静态资料**，它们不参与流程流转，只是被下面的流程**查阅**（点线）
+- 下半部分 `①~⑨` 才是流程，按编号顺序发生
+- **工单（②）来源于需求（①），不来源于 BOM**
+- 橙色 = 本期要新建（BOM、用料计算、完工入库）
 
 **橙色 = 本期要新建的部分**
 
 ---
 
-## 图 2：多层 BOM 递归展开（核心算法）
+## 图 2：查阅 BOM 算用料（递归查询，不是流程步骤）
+
+> 这张图不是「流程」，而是**流程第③步「计算用料」内部的查询逻辑**。
+> 触发时机：工单已确定「生产什么、生产多少」，需要知道要准备哪些料时。
+> 它是被动查询——没人要生产，这段逻辑根本不会跑。
 
 ```mermaid
 flowchart TD
-    S[开始: 工单 成品A 数量N] --> L1[查 A 的 ACTIVE 版本 BOM]
-    L1 --> L2[取 BOM 明细行]
-    L2 --> L3{还有未处理行?}
-    L3 -->|否| L9[展开完成<br/>写入 mes_order_requirement]
-    L3 -->|是| L4[取组件 C, 单件用量 q]
-    L4 --> L5[总需求 = q × N × 1+损耗率]
-    L5 --> L6{C 是什么类型?}
-    L6 -->|原材料 RAW/AUXILIARY| L7[记为 MATERIAL 需求]
-    L6 -->|半成品 SEMI| L8[记为 SEMI_FINISHED 需求<br/>递归: 以 C 为成品, 该数量为 N]
-    L6 -->|层级超上限 或 循环引用| L10[报错终止]
-    L7 --> L3
-    L8 --> L3
-    L9 --> END[结束]
+    S["触发：已知要生产 产品A × N 个<br/>（来自工单，不是来自 BOM）"] --> L1[查 A 的生效版本 BOM<br/>mes_bom]
+    L1 --> L2{A 有 BOM 吗?}
+    L2 -->|没有| LERR1[报错: 产品未定义 BOM<br/>无法算用料]
+    L2 -->|有| L3[取 BOM 明细行]
+    L3 --> L4{还有未处理的行?}
+    L4 -->|否| L9[得到完整用料清单]
+    L4 -->|是| L5[取组件 C, 单件用量 q]
+    L5 --> L6["总需求 = q × N × 1+损耗率"]
+    L6 --> L7{C 是什么?}
+    L7 -->|原材料| L8a[记为待领料]
+    L7 -->|半成品| L8b[记为待生产<br/>并对 C 递归查它自己的 BOM]
+    L7 -->|层级超限 或 循环引用| LERR2[报错终止<br/>防死循环]
+    L8a --> L4
+    L8b --> L4
+    L9 --> ENDX[清单交给流程第④步<br/>生成领料任务与子工单]
 
-    style L10 fill:#ffcccc
-    style L8 fill:#ffe4b5
+    style LERR1 fill:#ffcccc
+    style LERR2 fill:#ffcccc
+    style L8b fill:#ffe4b5
+    style S fill:#cce5ff
 ```
 
----
+**关键点**：
+- 起点是**工单**（要生产 A 多少个），不是 BOM
+- BOM 全程只是被查询的资料
+- 递归的含义：半成品自己也有配方，要一层层查到最底层的原材料
+
 
 ## 图 3：多层工单协同（半成品自生产）
 
@@ -192,13 +203,17 @@ flowchart TD
 flowchart LR
     subgraph 人工录入
         U1[物料主数据]
-        U2[BOM 结构]
+        U2[BOM 配方]
         U3[原材料入库数量]
     end
 
+    subgraph 需求产生
+        R1["工单：要生产 A × N<br/>（来源：订单/计划/手工）"]
+    end
+
     subgraph 系统计算
-        S1[BOM 递归展开<br/>算出总需求]
-        S2[齐套差额<br/>需求-已领]
+        S1[查阅 BOM 算总需求<br/>图2 的递归查询]
+        S2[齐套差额<br/>需求减已领]
         S3[扣料明细<br/>按 BOM 推导]
         S4[完工数量]
     end
@@ -211,11 +226,12 @@ flowchart LR
         T5[mes_trace_relation]
     end
 
-    U1 --> S1
-    U2 --> S1
+    U1 -.->|被查阅| S1
+    U2 -.->|被查阅| S1
+    R1 ==>|触发计算| S1
     S1 --> T1
     T1 --> T2
-    U3 --> T3
+    U3 ==> T3
     T2 --> S2
     S2 -->|缺口提示| UI1[用户补领料]
     UI1 --> T2
@@ -225,6 +241,8 @@ flowchart LR
     S4 --> T3
     T3 --> T5
 
+    style U2 fill:#e8f5e9,stroke:#4caf50
+    style R1 fill:#cce5ff
     style S1 fill:#ffe4b5
     style S3 fill:#ffe4b5
 ```
@@ -255,8 +273,8 @@ flowchart LR
 | N1 | 采购申请 | ERP，未做 | 图1 |
 | N2 | 原材料入库 | ✅ 有接口 | 图1 |
 | N3 | 物料主数据 | ✅ 有 | 图1 |
-| N4 | **BOM 多层** | ❌ 无 | 图1/2 |
-| N5 | **BOM 递归展开** | ❌ 无 | 图2 |
+| N4 | **BOM 配方（静态资料）** | ❌ 无 | 图1/2 |
+| N5 | **查 BOM 算用料（递归查询）** | ❌ 无 | 图2 |
 | N6 | 生产工单 | ✅ 有 | 图1 |
 | N7 | **工单需求展开** | ❌ 无 | 图3 |
 | N8 | 领料任务 | ⚠️ 有，需求量靠人填 | 图1/3 |
