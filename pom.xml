@@ -60,6 +60,7 @@
         <module>llmai-rag</module>
         <module>llmai-oa</module>
         <module>llmai-user</module>
+        <module>llmai-erp</module>
         <module>llmai-mes</module>
         <module>llmai-flowable</module>
         <module>llmai-rbac</module>
@@ -128,6 +129,11 @@
             <dependency>
                 <groupId>com.yangyun</groupId>
                 <artifactId>llmai-user</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.yangyun</groupId>
+                <artifactId>llmai-erp</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <!-- ===== 架构文档要求的三方依赖版本管理 ===== -->
