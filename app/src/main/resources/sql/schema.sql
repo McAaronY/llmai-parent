@@ -175,71 +175,6 @@ CREATE TABLE IF NOT EXISTS oa_attendance (
     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OA考勤记录表';
 
--- ---------- 第 13/15 张表 ----------
-CREATE TABLE IF NOT EXISTS mes_production_plans (
-    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-    plan_code       VARCHAR(100) NOT NULL COMMENT '计划编号',
-    product_id      VARCHAR(100) NOT NULL COMMENT '产品ID',
-    product_name    VARCHAR(255) NOT NULL COMMENT '产品名称',
-    start_date      DATETIME NOT NULL COMMENT '计划开始日期',
-    end_date        DATETIME NOT NULL COMMENT '计划结束日期',
-    planned_quantity INT NOT NULL COMMENT '计划产量',
-    actual_quantity INT NOT NULL DEFAULT 0 COMMENT '实际产量',
-    status          VARCHAR(20) NOT NULL DEFAULT 'draft' COMMENT '状态：draft/approved/in_progress/completed/cancelled',
-    planner_id      BIGINT NOT NULL COMMENT '计划员用户ID',
-    approver_id     BIGINT NULL COMMENT '审批人用户ID',
-    remark          LONGTEXT NULL COMMENT '备注',
-    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    UNIQUE KEY uk_mes_plan_code (plan_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES生产计划表';
-
--- ---------- 第 14/15 张表 ----------
-CREATE TABLE IF NOT EXISTS mes_work_orders (
-    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-    work_order_code VARCHAR(100) NOT NULL COMMENT '工单编号',
-    plan_id         BIGINT NOT NULL COMMENT '关联生产计划ID',
-    product_id      VARCHAR(100) NOT NULL COMMENT '产品ID',
-    product_name    VARCHAR(255) NOT NULL COMMENT '产品名称',
-    process_id      VARCHAR(100) NOT NULL COMMENT '工序ID',
-    process_name    VARCHAR(255) NOT NULL COMMENT '工序名称',
-    planned_start_time DATETIME NOT NULL COMMENT '计划开始时间',
-    planned_end_time  DATETIME NOT NULL COMMENT '计划结束时间',
-    actual_start_time DATETIME NULL COMMENT '实际开始时间',
-    actual_end_time   DATETIME NULL COMMENT '实际结束时间',
-    planned_quantity  INT NOT NULL COMMENT '计划数量',
-    actual_quantity   INT NOT NULL DEFAULT 0 COMMENT '实际数量',
-    defect_quantity   INT NOT NULL DEFAULT 0 COMMENT '不良品数量',
-    status            VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/released/in_progress/paused/completed/cancelled',
-    work_center       VARCHAR(255) NULL COMMENT '工作中心',
-    assignee_id       BIGINT NULL COMMENT '负责人用户ID',
-    remark            LONGTEXT NULL COMMENT '备注',
-    created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    UNIQUE KEY uk_mes_work_order_code (work_order_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单表';
-
--- ---------- 第 15/15 张表 ----------
-CREATE TABLE IF NOT EXISTS mes_quality_inspections (
-    id                  BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-    inspection_batch_no VARCHAR(100) NOT NULL COMMENT '检验批次号',
-    work_order_id       BIGINT NOT NULL COMMENT '关联工单ID',
-    product_id          VARCHAR(100) NOT NULL COMMENT '产品ID',
-    inspection_item     VARCHAR(255) NOT NULL COMMENT '检验项目',
-    inspection_standard VARCHAR(255) NOT NULL COMMENT '检验标准',
-    inspection_quantity INT NOT NULL COMMENT '检验数量',
-    qualified_quantity  INT NOT NULL DEFAULT 0 COMMENT '合格数量',
-    unqualified_quantity INT NOT NULL DEFAULT 0 COMMENT '不合格数量',
-    result              VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '检验结果：pending/pass/fail/rework',
-    inspector_id        BIGINT NOT NULL COMMENT '检验员用户ID',
-    inspection_date     DATETIME NOT NULL COMMENT '检验日期',
-    defect_description  LONGTEXT NULL COMMENT '缺陷描述',
-    handling_advice     LONGTEXT NULL COMMENT '处理建议',
-    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    UNIQUE KEY uk_mes_inspection_batch_no (inspection_batch_no)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES质量检验记录表';
-
 -- ---------- 第 16/19 张表 ----------
 CREATE TABLE IF NOT EXISTS rbac_role_group (
     id         BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
@@ -403,32 +338,6 @@ CREATE TABLE IF NOT EXISTS department_members (
     INDEX idx_department_members_dept (department_id, is_manager)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='部门成员表（一人可属多个部门）';
 
-
-   CREATE TABLE IF NOT EXISTS mes_work_order_reports (
-       id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-       work_order_id   BIGINT NOT NULL COMMENT '关联工单ID',
-       operator_id     BIGINT NOT NULL COMMENT '操作员用户ID',
-       reported_quantity INT NOT NULL COMMENT '报工数量',
-       qualified_quantity INT NOT NULL DEFAULT 0 COMMENT '良品数量',
-       defect_quantity   INT NOT NULL DEFAULT 0 COMMENT '不良品数量',
-       reported_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '报工时间',
-       remark          LONGTEXT NULL COMMENT '备注',
-       INDEX idx_mes_work_order_reports_wo (work_order_id),
-       INDEX idx_mes_work_order_reports_op (operator_id)
-   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单报工流水表';
-
-   CREATE TABLE IF NOT EXISTS mes_work_order_exceptions (
-       id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-       work_order_id   BIGINT NOT NULL COMMENT '关联工单ID',
-       reporter_id     BIGINT NOT NULL COMMENT '上报人用户ID',
-       exception_type  VARCHAR(50) NOT NULL COMMENT '异常类型：machine/material/process/other',
-       description     LONGTEXT NOT NULL COMMENT '异常描述',
-       occurred_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
-       resolved_at     DATETIME NULL COMMENT '解决时间',
-       resolution      LONGTEXT NULL COMMENT '处理结果',
-       status          VARCHAR(20) NOT NULL DEFAULT 'open' COMMENT '状态：open/resolved/closed',
-       INDEX idx_mes_wo_exceptions_wo (work_order_id)
-   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='MES工单异常记录表';
 
 -- ---------- 文件上传记录表（对象存储/本地文件审计，对应迁移脚本 005_file_records.sql） ----------
 CREATE TABLE IF NOT EXISTS file_records (

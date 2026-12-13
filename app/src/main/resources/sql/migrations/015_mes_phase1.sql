@@ -10,9 +10,9 @@
 --      本文件不再逐表重复注释。
 --   3. 工单、报工、库存流水、检验、追溯关系禁止物理删除（设计 §4.4）。
 --   4. 旧表 mes_production_plans / mes_work_orders / mes_quality_inspections /
---      mes_work_order_reports / mes_work_order_exceptions 保留不动，
---      数据迁移见文件末尾注释，旧接口已标 @Deprecated。
--- 回滚方案：DROP TABLE 本文件新建的 15 张表（见文件末尾注释），旧表未受影响
+--      mes_work_order_reports / mes_work_order_exceptions 已废弃删除
+--      （无实体、无代码引用、无外键牵连，数据为早期测试垃圾）。
+-- 回滚方案：DROP TABLE 本文件新建的 15 张表（见文件末尾注释）
 -- ============================================================
 
 -- ------------------------------------------------------------
@@ -458,16 +458,6 @@ SELECT 1, 'F001', '默认工厂', 'active'
 WHERE NOT EXISTS (SELECT 1 FROM mes_factory existing WHERE existing.factory_code = 'F001');
 
 -- ------------------------------------------------------------
--- 旧数据迁移方案（按需手工执行，非本文件默认动作）
--- 说明：旧表 mes_work_orders 与新表 mes_production_order 字段语义差异较大，
---       迁移前需人工核对；此处仅给出映射关系，不自动执行，避免误搬脏数据。
---   mes_work_orders.work_order_code      → mes_production_order.order_no
---   mes_work_orders.product_id           → mes_item.item_code（需先在 mes_item 建对应物料）
---   mes_work_orders.planned_quantity     → mes_production_order.plan_qty
---   mes_work_orders.status（小写）        → mes_production_order.status（大写枚举）
---       pending→DRAFT / released→RELEASED / in_progress→IN_PROGRESS
---       paused→PAUSED / completed→COMPLETED / cancelled→CANCELLED
---   mes_work_orders.actual_quantity      → 由各工序报工汇总，不直接搬
 -- 回滚方案：
 --   DROP TABLE IF EXISTS mes_trace_relation, mes_audit_log, mes_dict,
 --     mes_stock_transaction, mes_stock, mes_location, mes_nonconform,
