@@ -1854,3 +1854,33 @@ Docker 守护进程未运行，建表迁移 + 容器内端到端验证（计划�
 
 ### 待办
 - 是否清理测试数据（erp_production_plan id=1/2/3、mes_production_order id=10）
+
+## BOM Excel 导入（SAP 风格）+ 时间组件替换（2026-12-14）
+
+**状态**：已结束。
+
+### BOM 导入（前端，my-world 仓库）
+- 可插拔导入源架构：`bom-import-types.ts` 定义 `BomImportParser` 接口，Excel/Creo/Windchill 统一归一成 BOM 树 JSON
+- SAP 风格 Excel 解析器：层级列（0=产品，1/2=组件）+ 中英文表头别名 + 缩进树构建
+- 整单严格校验：物料编码批量反查 ID、用量/损耗率/半成品标志校验、层级断裂检测
+- 导入对话框：文件选择 → exceljs 解析 → 校验 → 树形预览 → 确认提交
+- 新增 `exceljs 4.4.0` 依赖（维护活跃、无已知漏洞）
+- BOM 页面工具栏加「导入」按钮
+
+### 时间组件替换
+- MES 报工视图：`input[type="datetime-local"]` → `DateTimePickerDropdown`
+- ERP 生产计划视图：`input[type="date"]` → `DateTimePickerDropdown`（dateOnly 模式）
+- state 保持字符串，用组件库自带的 `parseDateTimeLocalInput`/`formatDateTimeLocalInput`/`parseDateInput`/`formatDateInput` 转换
+- 原因：项目已有 `DateTimePicker` 组件（基于 date-fns），OA 模块在用，MES/ERP 之前图省事用了原生 input
+
+### 验证
+- tsc --noEmit → 0 错误
+- eslint → 0 问题
+- next build → 成功
+- Playwright 端到端：
+  - 正常导入：3 层 BOM（成品→半成品→原料）解析、预览、提交全部通过（9/9）
+  - 错误场景：物料编码不存在 + 用量为负 → 整单拒绝、逐行错误提示、确认按钮禁用
+
+### 待办
+- Windchill 适配器接口已留（`BomImportParser` 接口），等你们提供 Windchill 导出格式再实现
+- Creo 适配器同理
