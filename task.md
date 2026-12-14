@@ -1907,3 +1907,28 @@ MES 和 ERP 各有一套物料主数据（mes_item / erp_item），编码体系�
 ### 待办
 - MES 侧「物料主数据」页面应改为只读（数据源头在 ERP），或加「同步自 ERP」标识
 - ERP 物料删除时是否同步删除 MES 侧（当前未实现，需确认业务规则）
+
+## 废掉 mes_item，物料统一到 erp_item（方案 A）（2026-12-14）
+
+**状态**：已结束。
+
+### 问题
+MES 和 ERP 各有一套物料主数据（mes_item / erp_item），编码体系完全不同。之前做了 ERP→MES 同步（ItemSyncPort），但用户指出「如果数据一样就不该有两张表」。
+
+### 方案（方案 A：废掉 mes_item）
+- MES 对物料的使用全是只读（requireActiveItem 校验、getTraceType 取追溯类型），不需要自己维护物料
+- 删除 7 个文件：MesItemService、MesItemController、MesItemEntity、MesItemMapper、ItemDtos、ItemSyncPort、MesItemSyncAdapter
+- 新增 ItemQueryPort（llmai-mes 出站端口）+ ErpItemQueryAdapter（app 层实现，查 erp_item）
+- MesProductionOrderService / MesWorkCardService 改用 ItemQueryPort
+- ErpItemService 去掉 syncToItem 调用（不再需要同步）
+- 前端 MES ItemApi 改调 /api/erp/items + 状态映射适配（ACTIVE→active）
+
+### 验证
+- 容器实测：MES 物料页面显示 ERP 数据（3 条物料）✓
+- llmai-mes 61 tests, 0 failures ✓
+- llmai-erp 40 tests, 0 failures ✓
+- 前端 tsc/eslint/build 全过 ✓
+
+### 待办
+- mes_item 表数据已清空，表本身保留（避免 DROP TABLE 风险），后续可考虑删除
+- MES 物料页面「新建物料」按钮现在转发到 ERP 接口，功能正常但语义上 MES 不应自建物料——可考虑改为只读或跳转 ERP 物料页
