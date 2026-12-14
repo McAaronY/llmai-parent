@@ -11,6 +11,7 @@ import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.dto.WorkCardDtos;
+import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.MesStateMachines;
 import com.yangyun.llmai.mes.statemachine.WorkCardStatus;
 import java.math.BigDecimal;
@@ -62,7 +63,7 @@ public class MesWorkCardService {
 
   private final MesWorkCardMapper workCardMapper;
   private final MesProductionOrderService orderService;
-  private final MesItemService itemService;
+  private final ItemQueryPort itemQueryPort;
   private final MesAuditLogService auditLogService;
 
   /**
@@ -75,7 +76,7 @@ public class MesWorkCardService {
   public Long create(WorkCardDtos.CreateCardRequest req) {
     MesProductionOrderEntity order = orderService.requireOrder(req.getOrderId());
     requireOrderReleasable(order);
-    itemService.requireActiveItem(req.getItemId());
+    itemQueryPort.requireActiveItem(req.getItemId());
 
     MesWorkCardEntity card = new MesWorkCardEntity();
     card.setTenantId(MesFactoryContext.currentTenantId());
@@ -111,7 +112,7 @@ public class MesWorkCardService {
     }
     MesProductionOrderEntity order = orderService.requireOrder(req.getOrderId());
     requireOrderReleasable(order);
-    itemService.requireActiveItem(req.getItemId());
+    itemQueryPort.requireActiveItem(req.getItemId());
 
     BigDecimal perCard =
         req.getTotalQty().divide(BigDecimal.valueOf(req.getSplitCount()), 3, RoundingMode.DOWN);
@@ -424,7 +425,7 @@ public class MesWorkCardService {
    * @param itemId 物料ID
    */
   private void applyTraceKeys(MesWorkCardEntity card, String batchNo, String sn, Long itemId) {
-    String traceType = itemService.getById(itemId).getTraceType();
+    String traceType = itemQueryPort.getTraceType(itemId);
     if (TRACE_SN.equals(traceType)) {
       if (sn == null || sn.isBlank()) {
         throw BusinessException.badRequest("物料按序列号追溯，制卡必须填序列号");

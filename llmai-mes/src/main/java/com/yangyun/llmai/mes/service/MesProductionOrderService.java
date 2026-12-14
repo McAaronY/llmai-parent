@@ -11,6 +11,7 @@ import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.dto.ProductionOrderDtos;
+import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.MesStateMachines;
 import com.yangyun.llmai.mes.statemachine.OperationPlanStatus;
 import com.yangyun.llmai.mes.statemachine.ProductionOrderStatus;
@@ -60,7 +61,7 @@ public class MesProductionOrderService {
 
   private final MesProductionOrderMapper orderMapper;
   private final MesOperationPlanMapper operationPlanMapper;
-  private final MesItemService itemService;
+  private final ItemQueryPort itemQueryPort;
   private final MesAuditLogService auditLogService;
 
   /**
@@ -73,7 +74,7 @@ public class MesProductionOrderService {
    */
   @Transactional
   public Long create(ProductionOrderDtos.CreateOrderRequest req) {
-    itemService.requireActiveItem(req.getItemId());
+    itemQueryPort.requireActiveItem(req.getItemId());
     requireOrderNoAvailable(req.getOrderNo());
     requireContiguousOpSeq(req.getOperations());
 

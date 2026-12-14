@@ -16,6 +16,7 @@ import com.yangyun.llmai.common.db.entity.mes.MesWorkCardEntity;
 import com.yangyun.llmai.common.db.mapper.mes.MesWorkCardMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.mes.dto.WorkCardDtos;
+import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.ProductionOrderStatus;
 import com.yangyun.llmai.mes.statemachine.WorkCardStatus;
 import java.math.BigDecimal;
@@ -43,7 +44,7 @@ class MesWorkCardServiceTest {
 
   @Mock private MesWorkCardMapper workCardMapper;
   @Mock private MesProductionOrderService orderService;
-  @Mock private MesItemService itemService;
+  @Mock private ItemQueryPort itemQueryPort;
   @Mock private MesAuditLogService auditLogService;
 
   private MesWorkCardService workCardService;
@@ -51,7 +52,7 @@ class MesWorkCardServiceTest {
   @BeforeEach
   void setUp() {
     workCardService =
-        new MesWorkCardService(workCardMapper, orderService, itemService, auditLogService);
+        new MesWorkCardService(workCardMapper, orderService, itemQueryPort, auditLogService);
   }
 
   /** 造一张待加工、未定位工序的流转卡。 */
