@@ -1884,3 +1884,26 @@ Docker 守护进程未运行，建表迁移 + 容器内端到端验证（计划�
 ### 待办
 - Windchill 适配器接口已留（`BomImportParser` 接口），等你们提供 Windchill 导出格式再实现
 - Creo 适配器同理
+
+## 物料主数据同步 ERP→MES（2026-12-14）
+
+**状态**：已结束。
+
+### 问题
+MES 和 ERP 各有一套物料主数据（mes_item / erp_item），编码体系完全不同，ERP 下发工单时物料 ID 对不上 MES 物料表。
+
+### 方案（Port 模式，与 StockInboundPort/WorkOrderDispatchPort 一致）
+- `llmai-erp` 定义 `ItemSyncPort` 出站端口（ERP 不依赖 MES）
+- `app` 层 `MesItemSyncAdapter` 实现：按 item_code upsert 到 mes_item
+- 状态映射：ERP ACTIVE → MES active，INACTIVE/OBSOLETE → disabled
+- `ErpItemService` create/update 后调 `syncToItem`（容错：同步失败只记日志，不影响 ERP 主流程）
+- 存量 MES 测试垃圾数据（10 条）已清理
+
+### 验证（容器实测）
+- 创建 ERP 物料 SYNC-TEST-001 → MES 自动同步（id=14, status=active）✓
+- 更新名称 + 状态改 INACTIVE → MES 同步（name 已改, status=disabled）✓
+- llmai-erp 40 tests, 0 failures
+
+### 待办
+- MES 侧「物料主数据」页面应改为只读（数据源头在 ERP），或加「同步自 ERP」标识
+- ERP 物料删除时是否同步删除 MES 侧（当前未实现，需确认业务规则）
