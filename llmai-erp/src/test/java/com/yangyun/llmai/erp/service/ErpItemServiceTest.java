@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.db.entity.erp.ErpItemEntity;
 import com.yangyun.llmai.common.db.mapper.erp.ErpItemMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.erp.dto.ErpItemDtos;
+import com.yangyun.llmai.erp.port.ItemSyncPort;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class ErpItemServiceTest {
 
   @Mock private ErpItemMapper itemMapper;
+  @Mock private ItemSyncPort itemSyncPort;
 
   @InjectMocks private ErpItemService service;
 

@@ -9,6 +9,7 @@ import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.erp.context.ErpTenantContext;
 import com.yangyun.llmai.erp.dto.ErpItemDtos;
+import com.yangyun.llmai.erp.port.ItemSyncPort;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class ErpItemService {
   private static final int PURCHASED_YES = 1;
 
   private final ErpItemMapper itemMapper;
+  private final ItemSyncPort itemSyncPort;
 
   /**
    * 创建物料。
@@ -88,6 +90,10 @@ public class ErpItemService {
         entity.getItemCode(),
         entity.getItemType(),
         entity.getIsPurchased());
+
+    // 同步到 MES 物料缓存（upsert 语义）
+    syncToItem(entity);
+
     return entity.getId();
   }
 
@@ -125,6 +131,9 @@ public class ErpItemService {
     itemMapper.updateById(entity);
 
     log.info("[ERP 物料] 更新物料 id={} code={}", id, entity.getItemCode());
+
+    // 同步到 MES 物料缓存（upsert 语义）
+    syncToItem(entity);
   }
 
   /**
@@ -244,6 +253,26 @@ public class ErpItemService {
    *
    * <p>填了采购单位就必须给换算率，否则采购数量无法折算成领用数量， 会出现「采购 10 箱、领料按 10 个扣」这种账实不符。
    */
+  /** 同步物料到 MES 缓存（容错：同步失败不影响 ERP 主流程，只记日志）。 */
+  private void syncToItem(ErpItemEntity entity) {
+    try {
+      itemSyncPort.syncItem(
+          entity.getItemCode(),
+          entity.getItemName(),
+          entity.getItemType(),
+          entity.getSpec(),
+          entity.getUnit(),
+          entity.getTraceType(),
+          entity.getShelfLifeDays(),
+          entity.getDefaultVersion(),
+          entity.getStandardCost(),
+          entity.getStatus(),
+          entity.getRemark());
+    } catch (Exception e) {
+      log.warn("[ERP 物料] 同步 MES 物料缓存失败 code={} err={}", entity.getItemCode(), e.getMessage());
+    }
+  }
+
   private void validatePurchaseFields(ErpItemEntity entity) {
     boolean hasPurchaseUnit =
         entity.getPurchaseUnit() != null && !entity.getPurchaseUnit().isBlank();
