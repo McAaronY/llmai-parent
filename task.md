@@ -1932,3 +1932,52 @@ MES 和 ERP 各有一套物料主数据（mes_item / erp_item），编码体系�
 ### 待办
 - mes_item 表数据已清空，表本身保留（避免 DROP TABLE 风险），后续可考虑删除
 - MES 物料页面「新建物料」按钮现在转发到 ERP 接口，功能正常但语义上 MES 不应自建物料——可考虑改为只读或跳转 ERP 物料页
+
+---
+
+## 2026-12-15 前端缺陷修复 + 工作中心建模文档
+
+### 状态：进行中
+
+### 用户提出的问题
+1. 流转卡跳转失败
+2. 追溯跳转有问题
+3. 「这么多追溯吗」（每行两个追溯按钮）
+4. 采购入库页 React 报错（渲染期 setState）
+5. 追溯页 TypeError（toLowerCase of undefined）
+6. 派工的「已派工」是什么意思，记录去哪查
+7. 工作中心列表里没有 50，50 是怎么来的
+8. 工作中心可以手输吗？要直接获取工作中心的值
+9. 一个工厂要建很多工作中心吗？生产线和工作中心怎么对齐
+
+### 已修复的前端缺陷（6 个，全部浏览器实测通过）
+
+| 缺陷 | 提交 | 根因 |
+|---|---|---|
+| 工单下钻缺 locale 前缀 → 404 | `76de4c6` | router.push 未拼 locale |
+| 流转卡追溯跳转缺 locale 前缀 | `8252187` | 硬编码 /mes/trace |
+| 每行两个「追溯」按钮 | `5a62bb5` | CARD_ACTION_KEYS 与独立按钮重复 |
+| locale 前缀重复 /zh/zh/ | `5a62bb5` | 展开覆盖；测试抓到 |
+| 采购入库渲染期 setState | `5ddf535` | useState 初始化器误当挂载钩子 |
+| 追溯页无参数访问崩溃 | `4a90fff` | 对象展开用 undefined 顶掉默认值 |
+
+### 工作中心派工缺陷（真实缺陷，已改代码未部署）
+
+- 现象：mes_operation_plan.work_center_id=50，但工作中心表只有 id 1/4/5/6/7
+- 根因：dispatch() 不校验外键存在性；前端派工弹窗是手填 number 输入框
+- 违反规范：AGENTS.md 第六章「关联存在性校验」
+- 后端：注入 MesWorkCenterMapper，新增 requireActiveWorkCenter()（不存在/停用均拒绝）
+- 前端：派工弹窗改用 Select，新增 use-work-center-options.ts
+- 验证：llmai-mes 61 tests 通过；tsc/eslint 通过
+
+### 新增文档
+- docs/mes/work-center-line-modeling.md —— 工作中心与生产线建模问题（含 center_type 注释与实现不符、workshop_id 悬空、无生产线表）
+- docs/mes/frontend-defect-log.md —— 前端缺陷台账（6 个缺陷的根因与预防）
+- docs/mes/process-flowchart.md —— 重写，按真实进度标记（此前多处结论过时）
+
+### 待办
+- [ ] 工作中心派工修复未部署到容器、未提交
+- [ ] work_center_id=50 脏数据待用户决定（保留 / 重置工序重新派工）
+- [ ] center_type 注释与实现不符待用户决定语义（资源类型 vs 执行方式）
+- [ ] 建议系统扫描所有 MES/ERP 页面的裸 URL 访问（见 frontend-defect-log.md 第四节）
+- [ ] ⑨ 成品完工入库（P0，待用户确认三个设计点）

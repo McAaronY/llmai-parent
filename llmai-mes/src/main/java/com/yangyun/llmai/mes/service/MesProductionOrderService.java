@@ -5,8 +5,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.mes.MesOperationPlanEntity;
 import com.yangyun.llmai.common.db.entity.mes.MesProductionOrderEntity;
+import com.yangyun.llmai.common.db.entity.mes.MesWorkCenterEntity;
 import com.yangyun.llmai.common.db.mapper.mes.MesOperationPlanMapper;
 import com.yangyun.llmai.common.db.mapper.mes.MesProductionOrderMapper;
+import com.yangyun.llmai.common.db.mapper.mes.MesWorkCenterMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
@@ -61,8 +63,28 @@ public class MesProductionOrderService {
 
   private final MesProductionOrderMapper orderMapper;
   private final MesOperationPlanMapper operationPlanMapper;
+  private final MesWorkCenterMapper workCenterMapper;
   private final ItemQueryPort itemQueryPort;
   private final MesAuditLogService auditLogService;
+
+  /**
+   * 校验工作中心存在且启用。
+   *
+   * <p>派工必须指定真实存在的工位：曾出现派工指向不存在的工作中心（如 id=50）， 导致匠间看板与产能统计查无此处。仅校验存在不够，停用工位同样不能派工。
+   *
+   * @param workCenterId 工作中心 ID
+   * @throws com.yangyun.llmai.common.web.BusinessException 不存在或已停用
+   */
+  private void requireActiveWorkCenter(Long workCenterId) {
+    MesWorkCenterEntity workCenter = workCenterMapper.selectById(workCenterId);
+    if (workCenter == null) {
+      throw BusinessException.badRequest("工作中心 %s 不存在".formatted(workCenterId));
+    }
+    if (!"active".equalsIgnoreCase(workCenter.getStatus())) {
+      throw BusinessException.badRequest(
+          "工作中心 %s 已停用（状态 %s），不允许派工".formatted(workCenter.getCenterCode(), workCenter.getStatus()));
+    }
+  }
 
   /**
    * 创建工单（草稿态）并同时落工序计划。
@@ -273,6 +295,7 @@ public class MesProductionOrderService {
     OperationPlanStatus from = OperationPlanStatus.of(plan.getStatus());
     OperationPlanStatus to =
         MesStateMachines.OPERATION_PLAN.requireTransition(from, OperationPlanStatus.DISPATCHED);
+    requireActiveWorkCenter(req.getWorkCenterId());
 
     plan.setWorkCenterId(req.getWorkCenterId());
     plan.setWorkGroupId(req.getWorkGroupId());
