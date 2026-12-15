@@ -5,7 +5,9 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.common.web.Resp;
 import com.yangyun.llmai.common.web.Result;
 import com.yangyun.llmai.mes.dto.ProductionOrderDtos;
+import com.yangyun.llmai.mes.dto.ShortageDtos;
 import com.yangyun.llmai.mes.service.MesProductionOrderService;
+import com.yangyun.llmai.mes.service.MesShortageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MesProductionOrderController {
 
   private final MesProductionOrderService orderService;
+  private final MesShortageService shortageService;
 
   @PostMapping
   @Operation(summary = "创建工单", description = "同时提交工序清单，工序与工单同事务写入")
@@ -130,6 +133,14 @@ public class MesProductionOrderController {
     return Resp.ok(orderService.getDetail(id));
   }
 
+  @GetMapping("/{id}/shortage")
+  @Operation(
+      summary = "查询工单缺料情况",
+      description = "按 BOM 展开用料需求并与全厂库存对比，返回缺什么、缺多少。" + "只提示不拦截：缺料不影响开工，车间可边生产边补料。")
+  public Result<ShortageDtos.ShortageResponse> getShortage(@PathVariable Long id) {
+    return Resp.ok(shortageService.calculate(id));
+  }
+
   @GetMapping
   @Operation(summary = "分页查询工单")
   public Result<PageResult<ProductionOrderDtos.OrderListItemResponse>> list(
@@ -141,7 +152,12 @@ public class MesProductionOrderController {
       @Parameter(description = "工单状态，如 DRAFT/RELEASED/IN_PROGRESS") @RequestParam(required = false)
           String status,
       @Parameter(description = "产出物料ID") @RequestParam(required = false) Long itemId,
-      @Parameter(description = "工单号模糊搜索") @RequestParam(required = false) String keyword) {
-    return Resp.ok(orderService.list(page, pageSize, status, itemId, keyword));
+      @Parameter(description = "工单号模糊搜索") @RequestParam(required = false) String keyword,
+      @Parameter(description = "排序字段：createdAt/priority/planQty/orderNo，默认 priority")
+          @RequestParam(required = false)
+          String sortBy,
+      @Parameter(description = "排序方向：asc/desc，默认 desc") @RequestParam(required = false)
+          String sortOrder) {
+    return Resp.ok(orderService.list(page, pageSize, status, itemId, keyword, sortBy, sortOrder));
   }
 }

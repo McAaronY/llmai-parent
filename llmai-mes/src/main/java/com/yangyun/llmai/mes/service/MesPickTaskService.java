@@ -151,53 +151,6 @@ public class MesPickTaskService {
   }
 
   /**
-   * 齐套校验：检查工单下所有领料任务是否都已领足。
-   *
-   * <p>校验时把每条任务的缺口写回 {@code checked_at}，便于车间看板显示「上次校验时间」。
-   *
-   * @param orderId 工单ID
-   * @return 齐套校验结果
-   */
-  public PickTaskDtos.KittingCheckResponse checkKitting(Long orderId) {
-    orderService.requireOrder(orderId);
-    List<MesPickTaskEntity> tasks = listByOrder(orderId);
-
-    List<PickTaskDtos.ShortageItem> shortages = new ArrayList<>();
-    for (MesPickTaskEntity task : tasks) {
-      if (STATUS_CANCELLED.equals(task.getStatus())) {
-        continue;
-      }
-      BigDecimal gap = task.getRequiredQty().subtract(nvl(task.getPickedQty()));
-      if (gap.compareTo(BigDecimal.ZERO) > 0) {
-        PickTaskDtos.ShortageItem shortage = new PickTaskDtos.ShortageItem();
-        shortage.setPickTaskId(task.getId());
-        shortage.setItemId(task.getItemId());
-        shortage.setRequiredQty(task.getRequiredQty());
-        shortage.setPickedQty(nvl(task.getPickedQty()));
-        shortage.setGapQty(gap);
-        shortages.add(shortage);
-      }
-    }
-
-    if (!shortages.isEmpty()) {
-      Date checkedAt = new Date();
-      for (MesPickTaskEntity task : tasks) {
-        task.setCheckedAt(checkedAt);
-        pickTaskMapper.updateById(task);
-      }
-    }
-
-    PickTaskDtos.KittingCheckResponse resp = new PickTaskDtos.KittingCheckResponse();
-    resp.setOrderId(orderId);
-    resp.setPassed(shortages.isEmpty());
-    resp.setShortageCount(shortages.size());
-    resp.setShortages(shortages);
-    resp.setCheckedAt(new Date());
-    log.info("[MES 领料] 齐套校验 工单={} 通过={} 缺料项={}", orderId, shortages.isEmpty(), shortages.size());
-    return resp;
-  }
-
-  /**
    * 取消领料任务。
    *
    * @param pickTaskId 领料任务ID

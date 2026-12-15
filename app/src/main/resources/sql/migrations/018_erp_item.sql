@@ -9,10 +9,10 @@
 --   现在 ERP 开工，物料主数据统一由本表承载。
 --
 -- 与 mes_item 的关系（重要）：
---   mes_item 保留但改为【只读缓存】，由本表同步而来。
---   原因：MES 需要脱离 ERP 独立运行（如车间断网），且 MES 大量存量代码
---   与外键引用 mes_item，直接废弃会牵连过广。
---   同步方向单一：erp_item → mes_item，禁止反向写回。
+--   mes_item 已废弃并删除。MES 物料统一查本表（erp_item），
+--   通过 ItemQueryPort 出站端口访问，MES 不再维护自己的物料表。
+--   历史背景：MES 早期自建 mes_item 属「ERP 未开工时的权宜」，
+--   曾计划保留为只读缓存同步，后改为直接废掉（方案 A），避免两张表不一致。
 --
 -- 注意：本表【没有 factory_id】。
 --   物料是集团级主数据，不属于某个工厂；
@@ -51,10 +51,10 @@ CREATE TABLE IF NOT EXISTS erp_item (
 
     standard_cost     DECIMAL(18, 4)        DEFAULT NULL COMMENT '标准成本，用于成本核算，非必填',
 
-    -- 状态用大写三态，与 mes_item 的小写两态（active/disabled）不同，这是刻意的：
+    -- 状态用大写三态（ERP 语义）：
     --   ERP 需要 OBSOLETE（淘汰）——物料停用后若仍在 BOM 中被引用，应能区分
-    --   「暂时不用」与「永久废弃」，MES 侧没有这个语义。
-    --   同步到 mes_item 时做映射：ACTIVE→active，INACTIVE/OBSOLETE→disabled。
+    --   「暂时不用」与「永久废弃」。
+    --   MES 侧通过 ErpItemQueryAdapter 做状态判断：ACTIVE 生效，其他不生效。
     status            VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE 启用 / INACTIVE 停用 / OBSOLETE 淘汰',
     remark            VARCHAR(500)          DEFAULT NULL COMMENT '备注',
 

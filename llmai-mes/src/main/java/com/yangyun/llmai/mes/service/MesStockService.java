@@ -328,7 +328,7 @@ public class MesStockService {
   }
 
   /**
-   * 查某库位上某物料的可用库存合计，供齐套校验用。
+   * 查某库位上某物料的可用库存合计，供领料、投料时校验库位旁的料是否够。
    *
    * <p>只统计 {@code NORMAL} 状态；待检、冻结的料即使账面有量也不能投料。 过滤条件全部下推到 SQL，不在内存里筛，否则库位物料多时会把整库拉到应用侧。
    *
@@ -340,6 +340,25 @@ public class MesStockService {
     LambdaQueryWrapper<MesStockEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesStockEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesStockEntity::getLocationId, locationId);
+    wrapper.eq(MesStockEntity::getItemId, itemId);
+    wrapper.eq(MesStockEntity::getStockStatus, STOCK_STATUS_NORMAL);
+    List<MesStockEntity> stocks = stockMapper.selectList(wrapper);
+    return stocks.stream()
+        .map(s -> s.getQtyOnHand().subtract(nvl(s.getQtyAllocated())))
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+  }
+
+  /**
+   * 查全厂某物料的可用库存合计（不限库位）。
+   *
+   * <p>用于缺料看板：车间关心「这个料厂里总共还有多少」， 而不是它具体在哪几个库位上。只统计 {@code NORMAL} 状态。
+   *
+   * @param itemId 物料ID
+   * @return 可用量合计，无库存返回 0
+   */
+  public BigDecimal sumAvailableByItem(Long itemId) {
+    LambdaQueryWrapper<MesStockEntity> wrapper = new LambdaQueryWrapper<>();
+    wrapper.eq(MesStockEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesStockEntity::getItemId, itemId);
     wrapper.eq(MesStockEntity::getStockStatus, STOCK_STATUS_NORMAL);
     List<MesStockEntity> stocks = stockMapper.selectList(wrapper);

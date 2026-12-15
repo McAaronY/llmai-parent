@@ -85,36 +85,4 @@ public class PickTaskDtos {
    * @param ids 新建领料任务ID列表，顺序与入参一致
    */
   public record BatchCreateResponse(List<Long> ids) {}
-
-  /** 齐套校验结果。 */
-  @Data
-  public static class KittingCheckResponse {
-
-    private Long orderId;
-
-    /** 齐套是否通过，false 表示仍有缺料。 */
-    private boolean passed;
-
-    /** 缺料的领料任务数。 */
-    private int shortageCount;
-
-    /** 缺料明细，齐套通过时为空列表。 */
-    private List<ShortageItem> shortages;
-
-    /** 校验时间。 */
-    private Date checkedAt;
-  }
-
-  /** 单条缺料明细。 */
-  @Data
-  public static class ShortageItem {
-
-    private Long pickTaskId;
-    private Long itemId;
-    private BigDecimal requiredQty;
-    private BigDecimal pickedQty;
-
-    /** 缺口数量 = 需求量 - 已领量。 */
-    private BigDecimal gapQty;
-  }
 }

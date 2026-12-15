@@ -1,6 +1,7 @@
 package com.yangyun.llmai.mes.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yangyun.llmai.common.db.PageQuery;
 import com.yangyun.llmai.common.db.entity.mes.MesOperationPlanEntity;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -330,6 +332,21 @@ public class MesProductionOrderService {
   }
 
   /**
+   * 允许排序的字段白名单：前端传什么字段名 → 实体 getter。
+   *
+   * <p>必须白名单：直接拼接前端传来的字段名会有 SQL 注入风险。
+   */
+  private static final Map<String, SFunction<MesProductionOrderEntity, ?>> SORTABLE_FIELDS =
+      Map.of(
+          "createdAt", MesProductionOrderEntity::getCreatedAt,
+          "priority", MesProductionOrderEntity::getPriority,
+          "planQty", MesProductionOrderEntity::getPlanQty,
+          "orderNo", MesProductionOrderEntity::getOrderNo);
+
+  /** 默认主排序字段：优先级高的在前（急单置顶） */
+  private static final String DEFAULT_SORT_FIELD = "priority";
+
+  /**
    * 分页查询工单。
    *
    * @param page 页码
@@ -337,23 +354,48 @@ public class MesProductionOrderService {
    * @param status 状态过滤，可为空
    * @param itemId 物料过滤，可为空
    * @param keyword 工单号模糊搜索，可为空
+   * @param sortBy 排序字段（白名单内），为空按 priority
+   * @param sortOrder 排序方向 asc/desc，为空按 desc
    * @return 分页结果
    */
   public PageResult<ProductionOrderDtos.OrderListItemResponse> list(
-      int page, int pageSize, String status, Long itemId, String keyword) {
+      int page,
+      int pageSize,
+      String status,
+      Long itemId,
+      String keyword,
+      String sortBy,
+      String sortOrder) {
     LambdaQueryWrapper<MesProductionOrderEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesProductionOrderEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(status != null && !status.isBlank(), MesProductionOrderEntity::getStatus, status);
     wrapper.eq(itemId != null, MesProductionOrderEntity::getItemId, itemId);
     wrapper.like(
         keyword != null && !keyword.isBlank(), MesProductionOrderEntity::getOrderNo, keyword);
-    wrapper.orderByDesc(MesProductionOrderEntity::getPriority);
-    wrapper.orderByDesc(MesProductionOrderEntity::getId);
+    applySorting(wrapper, sortBy, sortOrder);
     Page<MesProductionOrderEntity> result =
         orderMapper.selectPage(
             new Page<>(PageQuery.normalizePage(page), PageQuery.normalizePageSize(pageSize)),
             wrapper);
     return PageQuery.toPageResult(result, this::toOrderListItem);
+  }
+
+  /**
+   * 应用排序：白名单校验字段名 + id 兼作次级排序保证分页稳定。
+   *
+   * <p>次级排序必须用唯一列：仅按 createdAt 排序时，同秒创建的多条记录在分页 跳页时顺序不保证，会出现重复或遗漏。
+   *
+   * @param wrapper 查询条件
+   * @param sortBy 排序字段，不在白名单内时静回退默认值
+   * @param sortOrder 排序方向，仅 asc 以外的值一律当 desc
+   */
+  private void applySorting(
+      LambdaQueryWrapper<MesProductionOrderEntity> wrapper, String sortBy, String sortOrder) {
+    String field = SORTABLE_FIELDS.containsKey(sortBy) ? sortBy : DEFAULT_SORT_FIELD;
+    boolean ascending = "asc".equalsIgnoreCase(sortOrder);
+    wrapper.orderBy(true, ascending, SORTABLE_FIELDS.get(field));
+    // 同值时按 id 倒序（新建的在前），保证分页顺序稳定
+    wrapper.orderByDesc(MesProductionOrderEntity::getId);
   }
 
   /**

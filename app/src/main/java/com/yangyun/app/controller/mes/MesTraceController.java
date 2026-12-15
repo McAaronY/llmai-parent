@@ -129,10 +129,4 @@ public class MesTraceController {
     pickTaskService.cancel(id);
     return Resp.okMsg("ok");
   }
-
-  @GetMapping("/pick-tasks/kitting-check")
-  @Operation(summary = "齐套校验", description = "检查工单下所有领料任务是否已领足")
-  public Result<PickTaskDtos.KittingCheckResponse> checkKitting(@RequestParam Long orderId) {
-    return Resp.ok(pickTaskService.checkKitting(orderId));
-  }
 }
