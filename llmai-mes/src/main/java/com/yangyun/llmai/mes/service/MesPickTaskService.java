@@ -5,6 +5,7 @@ import com.yangyun.llmai.common.db.entity.mes.MesPickTaskEntity;
 import com.yangyun.llmai.common.db.mapper.mes.MesPickTaskMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.PickTaskConverter;
 import com.yangyun.llmai.mes.dto.PickTaskDtos;
 import com.yangyun.llmai.mes.dto.StockDtos;
 import java.math.BigDecimal;
@@ -50,6 +51,7 @@ public class MesPickTaskService {
   private final MesStockService stockService;
   private final MesProductionOrderService orderService;
   private final MesAuditLogService auditLogService;
+  private final PickTaskConverter pickTaskConverter;
 
   /**
    * 创建单条领料任务。
@@ -60,19 +62,12 @@ public class MesPickTaskService {
   @Transactional
   public Long create(PickTaskDtos.CreatePickTaskRequest req) {
     orderService.requireOrder(req.getOrderId());
-    MesPickTaskEntity entity = new MesPickTaskEntity();
+
+    // 使用 Converter 转换，消除 13 行样板代码
+    MesPickTaskEntity entity = pickTaskConverter.toEntity(req);
     entity.setTenantId(MesFactoryContext.currentTenantId());
     entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setOrderId(req.getOrderId());
-    entity.setOperationPlanId(req.getOperationPlanId());
-    entity.setItemId(req.getItemId());
-    entity.setRequiredQty(req.getRequiredQty());
-    entity.setPickedQty(BigDecimal.ZERO);
-    entity.setLocationId(req.getLocationId());
-    entity.setStatus(STATUS_PENDING);
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
+
     pickTaskMapper.insert(entity);
     auditLogService.record(BIZ_TYPE, entity.getId(), "CREATE", "需求量=" + req.getRequiredQty());
     log.info(

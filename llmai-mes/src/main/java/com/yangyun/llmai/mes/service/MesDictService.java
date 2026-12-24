@@ -8,6 +8,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesDictMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.DictConverter;
 import com.yangyun.llmai.mes.dto.DictDtos;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ public class MesDictService {
   private static final long GLOBAL_FACTORY_ID = 0L;
 
   private final MesDictMapper dictMapper;
+  private final DictConverter dictConverter;
   private final MesAuditLogService auditLogService;
 
   /**
@@ -52,20 +54,15 @@ public class MesDictService {
   @Transactional
   public Long create(DictDtos.CreateDictRequest req) {
     requireCodeAvailable(req.getDictType(), req.getDictCode(), null);
-    MesDictEntity entity = new MesDictEntity();
+
+    // 使用 Converter 转换，消除 12 行样板代码
+    MesDictEntity entity = dictConverter.toEntity(req);
+
+    // 注入上下文字段
     entity.setTenantId(MesFactoryContext.currentTenantId());
     // 本工厂自建的字典归本工厂，不写全局（factory_id=0），避免误改影响其他工厂
     entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setDictType(req.getDictType());
-    entity.setDictCode(req.getDictCode());
-    entity.setDictLabel(req.getDictLabel());
-    entity.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
-    entity.setParentCode(req.getParentCode());
-    entity.setExtAttr(req.getExtAttr());
-    entity.setStatus(STATUS_ACTIVE);
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
+
     dictMapper.insert(entity);
     log.info(
         "[MES 字典] 创建 id={} type={} code={}", entity.getId(), req.getDictType(), req.getDictCode());
@@ -85,25 +82,16 @@ public class MesDictService {
     if (GLOBAL_FACTORY_ID == entity.getFactoryId()) {
       throw BusinessException.badRequest("全局共享字典不允许修改");
     }
-    if (req.getDictLabel() != null) {
-      entity.setDictLabel(req.getDictLabel());
-    }
-    if (req.getSortOrder() != null) {
-      entity.setSortOrder(req.getSortOrder());
-    }
-    if (req.getParentCode() != null) {
-      entity.setParentCode(req.getParentCode());
-    }
-    if (req.getExtAttr() != null) {
-      entity.setExtAttr(req.getExtAttr());
-    }
+
+    // 使用 Converter 部分更新，自动忽略 null 值字段
+    dictConverter.updateEntity(req, entity);
+
+    // 状态需要校验
     if (req.getStatus() != null) {
       requireStatus(req.getStatus());
       entity.setStatus(req.getStatus());
     }
-    if (req.getRemark() != null) {
-      entity.setRemark(req.getRemark());
-    }
+
     entity.setUpdatedAt(new Date());
     dictMapper.updateById(entity);
     log.info("[MES 字典] 更新 id={}", id);
@@ -276,18 +264,6 @@ public class MesDictService {
 
   /** 实体转响应。 */
   private DictDtos.DictResponse toResponse(MesDictEntity e) {
-    DictDtos.DictResponse resp = new DictDtos.DictResponse();
-    resp.setId(e.getId());
-    resp.setDictType(e.getDictType());
-    resp.setDictCode(e.getDictCode());
-    resp.setDictLabel(e.getDictLabel());
-    resp.setSortOrder(e.getSortOrder());
-    resp.setParentCode(e.getParentCode());
-    resp.setExtAttr(e.getExtAttr());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return dictConverter.toResponse(e);
   }
 }

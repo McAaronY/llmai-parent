@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesStockTransactionMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.StockConverter;
 import com.yangyun.llmai.mes.dto.StockDtos;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -83,6 +84,7 @@ public class MesStockService {
 
   private final MesStockMapper stockMapper;
   private final MesStockTransactionMapper transactionMapper;
+  private final StockConverter stockConverter;
 
   /**
    * 入库：写流水 + 增加余额，同一事务。
@@ -543,41 +545,13 @@ public class MesStockService {
     return value == null ? BigDecimal.ZERO : value;
   }
 
-  /** 库存实体转响应，附带可用量。 */
+  /** 库存实体转响应（使用 Converter，含可用量计算）。 */
   private StockDtos.StockResponse toStockResponse(MesStockEntity e) {
-    StockDtos.StockResponse resp = new StockDtos.StockResponse();
-    resp.setId(e.getId());
-    resp.setItemId(e.getItemId());
-    resp.setBatchNo(e.getBatchNo());
-    resp.setSn(e.getSn());
-    resp.setLocationId(e.getLocationId());
-    resp.setQtyOnHand(e.getQtyOnHand());
-    resp.setQtyAllocated(e.getQtyAllocated());
-    resp.setQtyAvailable(e.getQtyOnHand().subtract(nvl(e.getQtyAllocated())));
-    resp.setStockStatus(e.getStockStatus());
-    resp.setExpireAt(e.getExpireAt());
-    resp.setRemark(e.getRemark());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return stockConverter.toResponse(e);
   }
 
-  /** 流水实体转响应。 */
+  /** 流水实体转响应（使用 Converter）。 */
   private StockDtos.StockTransactionResponse toTransResponse(MesStockTransactionEntity e) {
-    StockDtos.StockTransactionResponse resp = new StockDtos.StockTransactionResponse();
-    resp.setId(e.getId());
-    resp.setTransNo(e.getTransNo());
-    resp.setTransType(e.getTransType());
-    resp.setItemId(e.getItemId());
-    resp.setBatchNo(e.getBatchNo());
-    resp.setSn(e.getSn());
-    resp.setQty(e.getQty());
-    resp.setFromLocationId(e.getFromLocationId());
-    resp.setToLocationId(e.getToLocationId());
-    resp.setRefOrderId(e.getRefOrderId());
-    resp.setRefOperationPlanId(e.getRefOperationPlanId());
-    resp.setRefReportId(e.getRefReportId());
-    resp.setTransTime(e.getTransTime());
-    resp.setRemark(e.getRemark());
-    return resp;
+    return stockConverter.toTransResponse(e);
   }
 }

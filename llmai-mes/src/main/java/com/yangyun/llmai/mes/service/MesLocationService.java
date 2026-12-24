@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesStockMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.LocationConverter;
 import com.yangyun.llmai.mes.dto.MasterDataDtos;
 import java.util.Date;
 import java.util.List;
@@ -39,6 +40,7 @@ public class MesLocationService {
   private static final String TYPE_LINE_SIDE = "LINE_SIDE";
 
   private final MesLocationMapper locationMapper;
+  private final LocationConverter locationConverter;
   private final MesStockMapper stockMapper;
 
   /**
@@ -53,18 +55,12 @@ public class MesLocationService {
     if (TYPE_LINE_SIDE.equals(req.getLocationType()) && req.getWorkCenterId() == null) {
       throw BusinessException.badRequest("线边库位必须绑定工作中心");
     }
-    MesLocationEntity entity = new MesLocationEntity();
+
+    // 使用 Converter 转换，消除 12 行样板代码
+    MesLocationEntity entity = locationConverter.toEntity(req);
     entity.setTenantId(MesFactoryContext.currentTenantId());
     entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setLocationCode(req.getLocationCode());
-    entity.setLocationName(req.getLocationName());
-    entity.setWorkCenterId(req.getWorkCenterId());
-    entity.setLocationType(req.getLocationType());
-    entity.setMaxCapacity(req.getMaxCapacity());
-    entity.setStatus(STATUS_ACTIVE);
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
+
     locationMapper.insert(entity);
     log.info("[MES 库位] 创建库位 id={} code={}", entity.getId(), entity.getLocationCode());
     return entity.getId();
@@ -79,27 +75,18 @@ public class MesLocationService {
   @Transactional
   public void update(Long id, MasterDataDtos.UpdateLocationRequest req) {
     MesLocationEntity entity = requireLocation(id);
-    if (req.getLocationName() != null) {
-      entity.setLocationName(req.getLocationName());
-    }
-    if (req.getWorkCenterId() != null) {
-      entity.setWorkCenterId(req.getWorkCenterId());
-    }
-    if (req.getLocationType() != null) {
-      entity.setLocationType(req.getLocationType());
-    }
-    if (req.getMaxCapacity() != null) {
-      entity.setMaxCapacity(req.getMaxCapacity());
-    }
+
+    // 使用 Converter 部分更新，自动忽略 null 值字段
+    locationConverter.updateEntity(req, entity);
+
+    // 状态需要特殊校验
     if (req.getStatus() != null && !req.getStatus().equals(entity.getStatus())) {
       if (STATUS_DISABLED.equals(req.getStatus())) {
         requireStockEmpty(id, entity.getLocationCode());
       }
       entity.setStatus(req.getStatus());
     }
-    if (req.getRemark() != null) {
-      entity.setRemark(req.getRemark());
-    }
+
     entity.setUpdatedAt(new Date());
     locationMapper.updateById(entity);
     log.info("[MES 库位] 更新库位 id={}", id);
@@ -212,17 +199,6 @@ public class MesLocationService {
 
   /** 实体转响应。 */
   private MasterDataDtos.LocationResponse toResponse(MesLocationEntity e) {
-    MasterDataDtos.LocationResponse resp = new MasterDataDtos.LocationResponse();
-    resp.setId(e.getId());
-    resp.setLocationCode(e.getLocationCode());
-    resp.setLocationName(e.getLocationName());
-    resp.setWorkCenterId(e.getWorkCenterId());
-    resp.setLocationType(e.getLocationType());
-    resp.setMaxCapacity(e.getMaxCapacity());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return locationConverter.toResponse(e);
   }
 }

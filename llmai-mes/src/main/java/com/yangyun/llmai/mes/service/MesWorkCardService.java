@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesWorkCardMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.WorkCardConverter;
 import com.yangyun.llmai.mes.dto.WorkCardDtos;
 import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.MesStateMachines;
@@ -65,6 +66,7 @@ public class MesWorkCardService {
   private final MesProductionOrderService orderService;
   private final ItemQueryPort itemQueryPort;
   private final MesAuditLogService auditLogService;
+  private final WorkCardConverter workCardConverter;
 
   /**
    * 制卡。
@@ -78,18 +80,15 @@ public class MesWorkCardService {
     requireOrderReleasable(order);
     itemQueryPort.requireActiveItem(req.getItemId());
 
-    MesWorkCardEntity card = new MesWorkCardEntity();
+    // 使用 Converter 转换，消除 12 行样板代码
+    MesWorkCardEntity card = workCardConverter.toEntity(req);
     card.setTenantId(MesFactoryContext.currentTenantId());
     card.setFactoryId(MesFactoryContext.currentFactoryId());
+    // 卡号需要特殊处理：用户指定或自动生成
     card.setCardNo(resolveCardNo(req.getCardNo()));
-    card.setOrderId(req.getOrderId());
-    card.setItemId(req.getItemId());
-    card.setQty(req.getQty());
+    // 追溯键需要特殊处理：根据物料追溯类型决定填批次还是序列号
     applyTraceKeys(card, req.getBatchNo(), req.getSn(), req.getItemId());
-    card.setStatus(WorkCardStatus.PENDING.name());
-    card.setRemark(req.getRemark());
-    card.setIsDeleted(0);
-    card.setVersionNo(0);
+
     workCardMapper.insert(card);
     auditLogService.record(BIZ_TYPE, card.getId(), "CREATE", "卡号=" + card.getCardNo());
     log.info(
@@ -482,22 +481,8 @@ public class MesWorkCardService {
   }
 
   /** 实体转响应。 */
+  /** 实体转响应（使用 Converter）。 */
   private WorkCardDtos.WorkCardResponse toResponse(MesWorkCardEntity e) {
-    WorkCardDtos.WorkCardResponse resp = new WorkCardDtos.WorkCardResponse();
-    resp.setId(e.getId());
-    resp.setCardNo(e.getCardNo());
-    resp.setOrderId(e.getOrderId());
-    resp.setItemId(e.getItemId());
-    resp.setQty(e.getQty());
-    resp.setBatchNo(e.getBatchNo());
-    resp.setSn(e.getSn());
-    resp.setCurrentOpSeq(e.getCurrentOpSeq());
-    resp.setWorkCenterId(e.getWorkCenterId());
-    resp.setStatus(e.getStatus());
-    resp.setLastScanAt(e.getLastScanAt());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return workCardConverter.toResponse(e);
   }
 }

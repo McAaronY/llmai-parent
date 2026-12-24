@@ -8,6 +8,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesNonconformMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.NonconformConverter;
 import com.yangyun.llmai.mes.dto.NonconformDtos;
 import java.math.BigDecimal;
 import java.util.Date;
@@ -55,6 +56,7 @@ public class MesNonconformService {
 
   private final MesNonconformMapper nonconformMapper;
   private final MesAuditLogService auditLogService;
+  private final NonconformConverter nonconformConverter;
 
   /**
    * 登记不良明细。
@@ -66,22 +68,11 @@ public class MesNonconformService {
    */
   @Transactional
   public Long create(NonconformDtos.CreateNonconformRequest req) {
-    MesNonconformEntity entity = new MesNonconformEntity();
+    // 使用 Converter 转换，消除 15 行样板代码
+    MesNonconformEntity entity = nonconformConverter.toEntity(req);
     entity.setTenantId(MesFactoryContext.currentTenantId());
     entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setReportId(req.getReportId());
-    entity.setOrderId(req.getOrderId());
-    entity.setWorkCardId(req.getWorkCardId());
-    entity.setItemId(req.getItemId());
-    entity.setBatchNo(req.getBatchNo());
-    entity.setSn(req.getSn());
-    entity.setDefectCode(req.getDefectCode());
-    entity.setDefectDesc(req.getDefectDesc());
-    entity.setQty(req.getQty());
-    entity.setStatus(STATUS_OPEN);
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
+
     nonconformMapper.insert(entity);
     auditLogService.record(
         BIZ_TYPE, entity.getId(), "CREATE", "不良代码=" + req.getDefectCode() + " 数量=" + req.getQty());
@@ -227,22 +218,6 @@ public class MesNonconformService {
 
   /** 实体转响应。 */
   private NonconformDtos.NonconformResponse toResponse(MesNonconformEntity e) {
-    NonconformDtos.NonconformResponse resp = new NonconformDtos.NonconformResponse();
-    resp.setId(e.getId());
-    resp.setReportId(e.getReportId());
-    resp.setOrderId(e.getOrderId());
-    resp.setWorkCardId(e.getWorkCardId());
-    resp.setItemId(e.getItemId());
-    resp.setBatchNo(e.getBatchNo());
-    resp.setSn(e.getSn());
-    resp.setDefectCode(e.getDefectCode());
-    resp.setDefectDesc(e.getDefectDesc());
-    resp.setQty(e.getQty());
-    resp.setDisposition(e.getDisposition());
-    resp.setProcessInstanceId(e.getProcessInstanceId());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    return resp;
+    return nonconformConverter.toResponse(e);
   }
 }

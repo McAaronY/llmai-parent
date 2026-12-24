@@ -17,6 +17,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesNonconformMapper;
 import com.yangyun.llmai.common.db.mapper.mes.MesOperationPlanMapper;
 import com.yangyun.llmai.common.db.mapper.mes.MesOperationReportMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.mes.converter.OperationReportConverter;
 import com.yangyun.llmai.mes.dto.OperationReportDtos;
 import com.yangyun.llmai.mes.dto.StockDtos;
 import com.yangyun.llmai.mes.statemachine.OperationPlanStatus;
@@ -66,6 +67,9 @@ class MesOperationReportServiceTest {
 
   @BeforeEach
   void setUp() {
+    // 创建 Converter 实例（MapStruct 生成的实现类）
+    OperationReportConverter reportConverter =
+        org.mapstruct.factory.Mappers.getMapper(OperationReportConverter.class);
     reportService =
         new MesOperationReportService(
             reportMapper,
@@ -75,7 +79,8 @@ class MesOperationReportServiceTest {
             stockService,
             traceService,
             workCardService,
-            auditLogService);
+            auditLogService,
+            reportConverter);
   }
 
   /** 造一条人工报工请求，数量合法。 */

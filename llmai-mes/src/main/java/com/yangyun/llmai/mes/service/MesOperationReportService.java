@@ -15,6 +15,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesOperationReportMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.OperationReportConverter;
 import com.yangyun.llmai.mes.dto.OperationReportDtos;
 import com.yangyun.llmai.mes.dto.ProductionOrderDtos;
 import com.yangyun.llmai.mes.dto.StockDtos;
@@ -109,6 +110,7 @@ public class MesOperationReportService {
   private final MesTraceService traceService;
   private final MesWorkCardService workCardService;
   private final MesAuditLogService auditLogService;
+  private final OperationReportConverter reportConverter;
 
   /**
    * 报工：单事务内完成写报工、写不良、扣料、回写工序、生成追溯。
@@ -591,30 +593,6 @@ public class MesOperationReportService {
 
   /** 实体转响应。 */
   private OperationReportDtos.ReportResponse toResponse(MesOperationReportEntity e) {
-    OperationReportDtos.ReportResponse resp = new OperationReportDtos.ReportResponse();
-    resp.setId(e.getId());
-    resp.setReportNo(e.getReportNo());
-    resp.setOrderId(e.getOrderId());
-    resp.setOperationPlanId(e.getOperationPlanId());
-    resp.setWorkCardId(e.getWorkCardId());
-    resp.setWorkCenterId(e.getWorkCenterId());
-    resp.setOperatorId(e.getOperatorId());
-    resp.setRobotStationId(e.getRobotStationId());
-    resp.setExecSource(e.getExecSource());
-    resp.setQtyOk(e.getQtyOk());
-    resp.setQtyNg(e.getQtyNg());
-    resp.setQtyScrap(e.getQtyScrap());
-    resp.setQtyRework(e.getQtyRework());
-    resp.setLaborMinutes(e.getLaborMinutes());
-    resp.setMachineMinutes(e.getMachineMinutes());
-    resp.setStartTime(e.getStartTime());
-    resp.setEndTime(e.getEndTime());
-    resp.setRobotTaskId(e.getRobotTaskId());
-    resp.setRobotProgramVersion(e.getRobotProgramVersion());
-    resp.setParamSnapshot(e.getParamSnapshot());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    return resp;
+    return reportConverter.toResponse(e);
   }
 }

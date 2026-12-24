@@ -8,6 +8,7 @@ import com.yangyun.llmai.common.db.mapper.mes.MesWorkCenterMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.WorkCenterConverter;
 import com.yangyun.llmai.mes.dto.MasterDataDtos;
 import java.util.Date;
 import java.util.List;
@@ -34,6 +35,7 @@ public class MesWorkCenterService {
   private static final String STATUS_DISABLED = "disabled";
 
   private final MesWorkCenterMapper workCenterMapper;
+  private final WorkCenterConverter workCenterConverter;
 
   /**
    * 创建工作中心。
@@ -44,18 +46,14 @@ public class MesWorkCenterService {
   @Transactional
   public Long create(MasterDataDtos.CreateWorkCenterRequest req) {
     requireCodeAvailable(req.getCenterCode(), null);
-    MesWorkCenterEntity entity = new MesWorkCenterEntity();
+
+    // 使用 Converter 转换，消除 12 行样板代码
+    MesWorkCenterEntity entity = workCenterConverter.toEntity(req);
+
+    // 注入上下文字段（MapStruct 无法直接访问 ThreadLocal）
     entity.setTenantId(MesFactoryContext.currentTenantId());
     entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setWorkshopId(req.getWorkshopId());
-    entity.setCenterCode(req.getCenterCode());
-    entity.setCenterName(req.getCenterName());
-    entity.setCenterType(req.getCenterType());
-    entity.setCapacityPerHour(req.getCapacityPerHour());
-    entity.setStatus(STATUS_ACTIVE);
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
+
     workCenterMapper.insert(entity);
     log.info("[MES 工作中心] 创建 id={} code={}", entity.getId(), entity.getCenterCode());
     return entity.getId();
@@ -70,25 +68,16 @@ public class MesWorkCenterService {
   @Transactional
   public void update(Long id, MasterDataDtos.UpdateWorkCenterRequest req) {
     MesWorkCenterEntity entity = requireWorkCenter(id);
-    if (req.getWorkshopId() != null) {
-      entity.setWorkshopId(req.getWorkshopId());
-    }
-    if (req.getCenterName() != null) {
-      entity.setCenterName(req.getCenterName());
-    }
-    if (req.getCenterType() != null) {
-      entity.setCenterType(req.getCenterType());
-    }
-    if (req.getCapacityPerHour() != null) {
-      entity.setCapacityPerHour(req.getCapacityPerHour());
-    }
+
+    // 使用 Converter 部分更新，自动忽略 null 值字段
+    workCenterConverter.updateEntity(req, entity);
+
+    // 状态需要校验
     if (req.getStatus() != null) {
       requireStatus(req.getStatus());
       entity.setStatus(req.getStatus());
     }
-    if (req.getRemark() != null) {
-      entity.setRemark(req.getRemark());
-    }
+
     entity.setUpdatedAt(new Date());
     workCenterMapper.updateById(entity);
     log.info("[MES 工作中心] 更新 id={}", id);
@@ -192,19 +181,8 @@ public class MesWorkCenterService {
     return entity;
   }
 
-  /** 实体转响应。 */
+  /** 实体转响应（使用 Converter）。 */
   private MasterDataDtos.WorkCenterResponse toResponse(MesWorkCenterEntity e) {
-    MasterDataDtos.WorkCenterResponse resp = new MasterDataDtos.WorkCenterResponse();
-    resp.setId(e.getId());
-    resp.setWorkshopId(e.getWorkshopId());
-    resp.setCenterCode(e.getCenterCode());
-    resp.setCenterName(e.getCenterName());
-    resp.setCenterType(e.getCenterType());
-    resp.setCapacityPerHour(e.getCapacityPerHour());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return workCenterConverter.toResponse(e);
   }
 }

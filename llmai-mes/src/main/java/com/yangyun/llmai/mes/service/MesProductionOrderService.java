@@ -13,13 +13,12 @@ import com.yangyun.llmai.common.db.mapper.mes.MesWorkCenterMapper;
 import com.yangyun.llmai.common.web.BusinessException;
 import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
+import com.yangyun.llmai.mes.converter.ProductionOrderConverter;
 import com.yangyun.llmai.mes.dto.ProductionOrderDtos;
 import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.MesStateMachines;
 import com.yangyun.llmai.mes.statemachine.OperationPlanStatus;
 import com.yangyun.llmai.mes.statemachine.ProductionOrderStatus;
-import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -68,6 +67,7 @@ public class MesProductionOrderService {
   private final MesWorkCenterMapper workCenterMapper;
   private final ItemQueryPort itemQueryPort;
   private final MesAuditLogService auditLogService;
+  private final ProductionOrderConverter orderConverter;
 
   /**
    * 校验工作中心存在且启用。
@@ -102,29 +102,23 @@ public class MesProductionOrderService {
     requireOrderNoAvailable(req.getOrderNo());
     requireContiguousOpSeq(req.getOperations());
 
-    MesProductionOrderEntity order = new MesProductionOrderEntity();
+    // 使用 Converter 转换工单，消除 20 行样板代码
+    MesProductionOrderEntity order = orderConverter.toEntity(req);
     order.setTenantId(MesFactoryContext.currentTenantId());
     order.setFactoryId(MesFactoryContext.currentFactoryId());
-    order.setOrderNo(req.getOrderNo());
-    order.setSourceType(req.getSourceType());
-    order.setSourceNo(req.getSourceNo());
-    order.setItemId(req.getItemId());
-    order.setPlanQty(req.getPlanQty());
-    order.setItemVersion(req.getItemVersion());
-    order.setBomVersion(req.getBomVersion());
-    order.setRoutingVersion(req.getRoutingVersion());
-    order.setRobotProgramVersion(req.getRobotProgramVersion());
-    order.setPlanStartTime(req.getPlanStartTime());
-    order.setPlanEndTime(req.getPlanEndTime());
-    order.setPriority(req.getPriority() == null ? 0 : req.getPriority());
-    order.setStatus(ProductionOrderStatus.DRAFT.name());
-    order.setRemark(req.getRemark());
-    order.setIsDeleted(0);
-    order.setVersionNo(0);
+    // priority 默认值处理（Converter 无法处理三元表达式）
+    if (order.getPriority() == null) {
+      order.setPriority(0);
+    }
     orderMapper.insert(order);
 
+    // 使用 Converter 转换工序，消除 15 行样板代码
     for (ProductionOrderDtos.OperationRequest opReq : req.getOperations()) {
-      operationPlanMapper.insert(toOperationEntity(order.getId(), opReq));
+      MesOperationPlanEntity opEntity = orderConverter.toOperationEntity(opReq);
+      opEntity.setTenantId(MesFactoryContext.currentTenantId());
+      opEntity.setFactoryId(MesFactoryContext.currentFactoryId());
+      opEntity.setOrderId(order.getId());
+      operationPlanMapper.insert(opEntity);
     }
     auditLogService.record(
         BIZ_TYPE, order.getId(), "CREATE", "创建工单，工序数=" + req.getOperations().size());
@@ -149,40 +143,9 @@ public class MesProductionOrderService {
     MesProductionOrderEntity order = requireOrder(id);
     requireEditable(order);
 
-    if (req.getSourceType() != null) {
-      order.setSourceType(req.getSourceType());
-    }
-    if (req.getSourceNo() != null) {
-      order.setSourceNo(req.getSourceNo());
-    }
-    if (req.getPlanQty() != null) {
-      order.setPlanQty(req.getPlanQty());
-    }
-    // 版本快照必须能在草稿态补填：下达会校验它们齐全，否则工单永远卡在 DRAFT
-    if (req.getItemVersion() != null) {
-      order.setItemVersion(req.getItemVersion());
-    }
-    if (req.getBomVersion() != null) {
-      order.setBomVersion(req.getBomVersion());
-    }
-    if (req.getRoutingVersion() != null) {
-      order.setRoutingVersion(req.getRoutingVersion());
-    }
-    if (req.getRobotProgramVersion() != null) {
-      order.setRobotProgramVersion(req.getRobotProgramVersion());
-    }
-    if (req.getPlanStartTime() != null) {
-      order.setPlanStartTime(req.getPlanStartTime());
-    }
-    if (req.getPlanEndTime() != null) {
-      order.setPlanEndTime(req.getPlanEndTime());
-    }
-    if (req.getPriority() != null) {
-      order.setPriority(req.getPriority());
-    }
-    if (req.getRemark() != null) {
-      order.setRemark(req.getRemark());
-    }
+    // 使用 Converter 部分更新，自动忽略 null 值字段，消除 20 行 if 判断
+    orderConverter.updateEntity(req, order);
+
     requireValidPlanWindow(order);
     order.setUpdatedAt(new Date());
     orderMapper.updateById(order);
@@ -593,98 +556,18 @@ public class MesProductionOrderService {
     return plan;
   }
 
-  /** 请求工序转实体。 */
-  private MesOperationPlanEntity toOperationEntity(
-      Long orderId, ProductionOrderDtos.OperationRequest req) {
-    MesOperationPlanEntity entity = new MesOperationPlanEntity();
-    entity.setTenantId(MesFactoryContext.currentTenantId());
-    entity.setFactoryId(MesFactoryContext.currentFactoryId());
-    entity.setOrderId(orderId);
-    entity.setOpSeq(req.getOpSeq());
-    entity.setOpName(req.getOpName());
-    entity.setRoutingOperationId(req.getRoutingOperationId());
-    entity.setWorkCenterId(req.getWorkCenterId());
-    entity.setWorkGroupId(req.getWorkGroupId());
-    entity.setExecMode(req.getExecMode() == null ? "MANUAL" : req.getExecMode());
-    entity.setPlanQty(req.getPlanQty());
-    entity.setPlanStartTime(req.getPlanStartTime());
-    entity.setPlanEndTime(req.getPlanEndTime());
-    entity.setQtyOk(BigDecimal.ZERO);
-    entity.setQtyNg(BigDecimal.ZERO);
-    entity.setQtyRework(BigDecimal.ZERO);
-    entity.setStatus(OperationPlanStatus.PENDING_DISPATCH.name());
-    entity.setRemark(req.getRemark());
-    entity.setIsDeleted(0);
-    entity.setVersionNo(0);
-    return entity;
-  }
-
-  /** 工单实体转详情响应。 */
+  /** 工单实体转详情响应（使用 Converter）。 */
   private ProductionOrderDtos.OrderResponse toOrderResponse(MesProductionOrderEntity e) {
-    ProductionOrderDtos.OrderResponse resp = new ProductionOrderDtos.OrderResponse();
-    resp.setId(e.getId());
-    resp.setOrderNo(e.getOrderNo());
-    resp.setSourceType(e.getSourceType());
-    resp.setSourceNo(e.getSourceNo());
-    resp.setItemId(e.getItemId());
-    resp.setPlanQty(e.getPlanQty());
-    resp.setItemVersion(e.getItemVersion());
-    resp.setBomVersion(e.getBomVersion());
-    resp.setRoutingVersion(e.getRoutingVersion());
-    resp.setRobotProgramVersion(e.getRobotProgramVersion());
-    resp.setPlanStartTime(e.getPlanStartTime());
-    resp.setPlanEndTime(e.getPlanEndTime());
-    resp.setActualStartTime(e.getActualStartTime());
-    resp.setActualEndTime(e.getActualEndTime());
-    resp.setPriority(e.getPriority());
-    resp.setStatus(e.getStatus());
-    resp.setProcessInstanceId(e.getProcessInstanceId());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    resp.setOperations(new ArrayList<>());
-    return resp;
+    return orderConverter.toOrderResponse(e);
   }
 
-  /** 工单实体转列表项响应。 */
+  /** 工单实体转列表项响应（使用 Converter）。 */
   private ProductionOrderDtos.OrderListItemResponse toOrderListItem(MesProductionOrderEntity e) {
-    ProductionOrderDtos.OrderListItemResponse resp =
-        new ProductionOrderDtos.OrderListItemResponse();
-    resp.setId(e.getId());
-    resp.setOrderNo(e.getOrderNo());
-    resp.setSourceType(e.getSourceType());
-    resp.setSourceNo(e.getSourceNo());
-    resp.setItemId(e.getItemId());
-    resp.setPlanQty(e.getPlanQty());
-    resp.setPlanStartTime(e.getPlanStartTime());
-    resp.setPlanEndTime(e.getPlanEndTime());
-    resp.setPriority(e.getPriority());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    resp.setCreatedAt(e.getCreatedAt());
-    resp.setUpdatedAt(e.getUpdatedAt());
-    return resp;
+    return orderConverter.toListItemResponse(e);
   }
 
-  /** 工序实体转响应。 */
+  /** 工序实体转响应（使用 Converter）。 */
   private ProductionOrderDtos.OperationResponse toOperationResponse(MesOperationPlanEntity e) {
-    ProductionOrderDtos.OperationResponse resp = new ProductionOrderDtos.OperationResponse();
-    resp.setId(e.getId());
-    resp.setOrderId(e.getOrderId());
-    resp.setOpSeq(e.getOpSeq());
-    resp.setOpName(e.getOpName());
-    resp.setRoutingOperationId(e.getRoutingOperationId());
-    resp.setWorkCenterId(e.getWorkCenterId());
-    resp.setWorkGroupId(e.getWorkGroupId());
-    resp.setExecMode(e.getExecMode());
-    resp.setPlanQty(e.getPlanQty());
-    resp.setPlanStartTime(e.getPlanStartTime());
-    resp.setPlanEndTime(e.getPlanEndTime());
-    resp.setQtyOk(e.getQtyOk());
-    resp.setQtyNg(e.getQtyNg());
-    resp.setQtyRework(e.getQtyRework());
-    resp.setStatus(e.getStatus());
-    resp.setRemark(e.getRemark());
-    return resp;
+    return orderConverter.toOperationResponse(e);
   }
 }

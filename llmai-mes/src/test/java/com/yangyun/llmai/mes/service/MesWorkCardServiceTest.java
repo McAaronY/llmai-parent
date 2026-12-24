@@ -15,6 +15,7 @@ import com.yangyun.llmai.common.db.entity.mes.MesProductionOrderEntity;
 import com.yangyun.llmai.common.db.entity.mes.MesWorkCardEntity;
 import com.yangyun.llmai.common.db.mapper.mes.MesWorkCardMapper;
 import com.yangyun.llmai.common.web.BusinessException;
+import com.yangyun.llmai.mes.converter.WorkCardConverter;
 import com.yangyun.llmai.mes.dto.WorkCardDtos;
 import com.yangyun.llmai.mes.port.ItemQueryPort;
 import com.yangyun.llmai.mes.statemachine.ProductionOrderStatus;
@@ -51,8 +52,12 @@ class MesWorkCardServiceTest {
 
   @BeforeEach
   void setUp() {
+    // 创建 Converter 实例（MapStruct 生成的实现类）
+    WorkCardConverter workCardConverter =
+        org.mapstruct.factory.Mappers.getMapper(WorkCardConverter.class);
     workCardService =
-        new MesWorkCardService(workCardMapper, orderService, itemQueryPort, auditLogService);
+        new MesWorkCardService(
+            workCardMapper, orderService, itemQueryPort, auditLogService, workCardConverter);
   }
 
   /** 造一张待加工、未定位工序的流转卡。 */
