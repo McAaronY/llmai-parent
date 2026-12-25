@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.WorkCenterConverter;
 import com.yangyun.llmai.mes.dto.MasterDataDtos;
+import com.yangyun.llmai.mes.statemachine.MesEnableStatus;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -27,12 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MesWorkCenterService {
-
-  /** 启用状态。 */
-  private static final String STATUS_ACTIVE = "active";
-
-  /** 停用状态。 */
-  private static final String STATUS_DISABLED = "disabled";
 
   private final MesWorkCenterMapper workCenterMapper;
   private final WorkCenterConverter workCenterConverter;
@@ -134,7 +129,7 @@ public class MesWorkCenterService {
   public List<MesWorkCenterEntity> listActive() {
     LambdaQueryWrapper<MesWorkCenterEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesWorkCenterEntity::getFactoryId, MesFactoryContext.currentFactoryId());
-    wrapper.eq(MesWorkCenterEntity::getStatus, STATUS_ACTIVE);
+    wrapper.eq(MesWorkCenterEntity::getStatus, MesEnableStatus.ACTIVE.getCode());
     wrapper.orderByAsc(MesWorkCenterEntity::getCenterCode);
     return workCenterMapper.selectList(wrapper);
   }
@@ -147,7 +142,7 @@ public class MesWorkCenterService {
    */
   public MesWorkCenterEntity requireActiveWorkCenter(Long id) {
     MesWorkCenterEntity entity = requireWorkCenter(id);
-    if (!STATUS_ACTIVE.equals(entity.getStatus())) {
+    if (!MesEnableStatus.ACTIVE.getCode().equals(entity.getStatus())) {
       throw BusinessException.badRequest("工作中心 %s 已停用，不能派工".formatted(entity.getCenterCode()));
     }
     return entity;
@@ -155,7 +150,8 @@ public class MesWorkCenterService {
 
   /** 状态取值校验。 */
   private void requireStatus(String status) {
-    if (!STATUS_ACTIVE.equals(status) && !STATUS_DISABLED.equals(status)) {
+    if (!MesEnableStatus.ACTIVE.getCode().equals(status)
+        && !MesEnableStatus.DISABLED.getCode().equals(status)) {
       throw BusinessException.badRequest("状态不合法，仅支持 active/disabled");
     }
   }

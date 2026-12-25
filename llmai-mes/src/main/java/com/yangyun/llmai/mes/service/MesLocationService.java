@@ -12,6 +12,7 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.LocationConverter;
 import com.yangyun.llmai.mes.dto.MasterDataDtos;
+import com.yangyun.llmai.mes.statemachine.MesEnableStatus;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -29,12 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MesLocationService {
-
-  /** 启用状态。 */
-  private static final String STATUS_ACTIVE = "active";
-
-  /** 停用状态。 */
-  private static final String STATUS_DISABLED = "disabled";
 
   /** 库位类型：线边库。 */
   private static final String TYPE_LINE_SIDE = "LINE_SIDE";
@@ -81,7 +76,7 @@ public class MesLocationService {
 
     // 状态需要特殊校验
     if (req.getStatus() != null && !req.getStatus().equals(entity.getStatus())) {
-      if (STATUS_DISABLED.equals(req.getStatus())) {
+      if (MesEnableStatus.DISABLED.getCode().equals(req.getStatus())) {
         requireStockEmpty(id, entity.getLocationCode());
       }
       entity.setStatus(req.getStatus());
@@ -145,7 +140,7 @@ public class MesLocationService {
   public List<MesLocationEntity> listActive() {
     LambdaQueryWrapper<MesLocationEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesLocationEntity::getFactoryId, MesFactoryContext.currentFactoryId());
-    wrapper.eq(MesLocationEntity::getStatus, STATUS_ACTIVE);
+    wrapper.eq(MesLocationEntity::getStatus, MesEnableStatus.ACTIVE.getCode());
     wrapper.orderByAsc(MesLocationEntity::getLocationCode);
     return locationMapper.selectList(wrapper);
   }
@@ -158,7 +153,7 @@ public class MesLocationService {
    */
   public MesLocationEntity requireActiveLocation(Long id) {
     MesLocationEntity entity = requireLocation(id);
-    if (!STATUS_ACTIVE.equals(entity.getStatus())) {
+    if (!MesEnableStatus.ACTIVE.getCode().equals(entity.getStatus())) {
       throw BusinessException.badRequest("库位 %s 已停用，不能存放物料".formatted(entity.getLocationCode()));
     }
     return entity;

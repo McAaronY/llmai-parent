@@ -12,6 +12,7 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.StockConverter;
 import com.yangyun.llmai.mes.dto.StockDtos;
+import com.yangyun.llmai.mes.statemachine.StockStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -42,7 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class MesStockService {
 
   /** 库存状态：正常，唯一可投料的状态。 */
-  private static final String STOCK_STATUS_NORMAL = "NORMAL";
 
   /** 未启用批次或序列号时写入的唯一索引占位值，不能为 NULL。 */
   private static final String EMPTY_KEY = "";
@@ -183,7 +183,7 @@ public class MesStockService {
     }
     MesStockEntity to =
         loadOrCreateStock(
-            req.getItemId(), batchNo, sn, req.getToLocationId(), STOCK_STATUS_NORMAL, null);
+            req.getItemId(), batchNo, sn, req.getToLocationId(), StockStatus.NORMAL.name(), null);
     if (stockMapper.increaseQty(to.getId(), req.getQty()) == 0) {
       throw BusinessException.badRequest("目标库位入账失败，请重试");
     }
@@ -224,7 +224,7 @@ public class MesStockService {
 
     MesStockEntity stock =
         loadOrCreateStock(
-            req.getItemId(), batchNo, sn, req.getLocationId(), STOCK_STATUS_NORMAL, null);
+            req.getItemId(), batchNo, sn, req.getLocationId(), StockStatus.NORMAL.name(), null);
     int affected;
     if (delta.signum() > 0) {
       affected = stockMapper.increaseQty(stock.getId(), delta);
@@ -343,7 +343,7 @@ public class MesStockService {
     wrapper.eq(MesStockEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesStockEntity::getLocationId, locationId);
     wrapper.eq(MesStockEntity::getItemId, itemId);
-    wrapper.eq(MesStockEntity::getStockStatus, STOCK_STATUS_NORMAL);
+    wrapper.eq(MesStockEntity::getStockStatus, StockStatus.NORMAL.name());
     List<MesStockEntity> stocks = stockMapper.selectList(wrapper);
     return stocks.stream()
         .map(s -> s.getQtyOnHand().subtract(nvl(s.getQtyAllocated())))
@@ -362,7 +362,7 @@ public class MesStockService {
     LambdaQueryWrapper<MesStockEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesStockEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesStockEntity::getItemId, itemId);
-    wrapper.eq(MesStockEntity::getStockStatus, STOCK_STATUS_NORMAL);
+    wrapper.eq(MesStockEntity::getStockStatus, StockStatus.NORMAL.name());
     List<MesStockEntity> stocks = stockMapper.selectList(wrapper);
     return stocks.stream()
         .map(s -> s.getQtyOnHand().subtract(nvl(s.getQtyAllocated())))
@@ -451,7 +451,7 @@ public class MesStockService {
   private MesStockEntity requireNormalStock(
       Long itemId, String batchNo, String sn, Long locationId) {
     MesStockEntity stock = requireStock(itemId, batchNo, sn, locationId);
-    if (!STOCK_STATUS_NORMAL.equals(stock.getStockStatus())) {
+    if (!StockStatus.NORMAL.name().equals(stock.getStockStatus())) {
       throw BusinessException.badRequest("库存状态为 %s，非正常状态不允许出库".formatted(stock.getStockStatus()));
     }
     return stock;
@@ -484,7 +484,7 @@ public class MesStockService {
     stock.setLocationId(locationId);
     stock.setQtyOnHand(BigDecimal.ZERO);
     stock.setQtyAllocated(BigDecimal.ZERO);
-    stock.setStockStatus(stockStatus == null ? STOCK_STATUS_NORMAL : stockStatus);
+    stock.setStockStatus(stockStatus == null ? StockStatus.NORMAL.name() : stockStatus);
     stock.setExpireAt(expireAt);
     stock.setIsDeleted(0);
     stock.setVersionNo(0);

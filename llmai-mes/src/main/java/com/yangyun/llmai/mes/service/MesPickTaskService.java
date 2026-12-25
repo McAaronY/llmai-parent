@@ -8,6 +8,7 @@ import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.PickTaskConverter;
 import com.yangyun.llmai.mes.dto.PickTaskDtos;
 import com.yangyun.llmai.mes.dto.StockDtos;
+import com.yangyun.llmai.mes.statemachine.PickTaskStatus;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Date;
@@ -34,18 +35,6 @@ public class MesPickTaskService {
 
   /** 审计日志业务类型。 */
   private static final String BIZ_TYPE = "PICK_TASK";
-
-  /** 状态：待领料。 */
-  private static final String STATUS_PENDING = "PENDING";
-
-  /** 状态：部分领料。 */
-  private static final String STATUS_PARTIAL = "PARTIAL";
-
-  /** 状态：已齐套。 */
-  private static final String STATUS_COMPLETED = "COMPLETED";
-
-  /** 状态：取消。 */
-  private static final String STATUS_CANCELLED = "CANCELLED";
 
   private final MesPickTaskMapper pickTaskMapper;
   private final MesStockService stockService;
@@ -100,10 +89,10 @@ public class MesPickTaskService {
   @Transactional
   public void pick(Long pickTaskId, PickTaskDtos.PickRequest req) {
     MesPickTaskEntity task = requireTask(pickTaskId);
-    if (STATUS_CANCELLED.equals(task.getStatus())) {
+    if (PickTaskStatus.CANCELLED.name().equals(task.getStatus())) {
       throw BusinessException.badRequest("领料任务已取消，不能继续领料");
     }
-    if (STATUS_COMPLETED.equals(task.getStatus())) {
+    if (PickTaskStatus.COMPLETED.name().equals(task.getStatus())) {
       throw BusinessException.badRequest("领料任务已齐套，无需重复领料");
     }
 
@@ -129,7 +118,7 @@ public class MesPickTaskService {
     BigDecimal newPicked = picked.add(req.getPickedQty());
     task.setPickedQty(newPicked);
     boolean allPicked = newPicked.compareTo(task.getRequiredQty()) >= 0;
-    String toStatus = allPicked ? STATUS_COMPLETED : STATUS_PARTIAL;
+    String toStatus = allPicked ? PickTaskStatus.COMPLETED.name() : PickTaskStatus.PARTIAL.name();
     task.setStatus(toStatus);
     task.setCheckedAt(new Date());
     task.setUpdatedAt(new Date());
@@ -153,17 +142,18 @@ public class MesPickTaskService {
   @Transactional
   public void cancel(Long pickTaskId) {
     MesPickTaskEntity task = requireTask(pickTaskId);
-    if (STATUS_COMPLETED.equals(task.getStatus())) {
+    if (PickTaskStatus.COMPLETED.name().equals(task.getStatus())) {
       throw BusinessException.badRequest("已齐套的领料任务不能取消");
     }
-    if (STATUS_CANCELLED.equals(task.getStatus())) {
+    if (PickTaskStatus.CANCELLED.name().equals(task.getStatus())) {
       throw BusinessException.badRequest("领料任务已取消");
     }
     String from = task.getStatus();
-    task.setStatus(STATUS_CANCELLED);
+    task.setStatus(PickTaskStatus.CANCELLED.name());
     task.setUpdatedAt(new Date());
     pickTaskMapper.updateById(task);
-    auditLogService.recordTransition(BIZ_TYPE, pickTaskId, "CANCEL", from, STATUS_CANCELLED, null);
+    auditLogService.recordTransition(
+        BIZ_TYPE, pickTaskId, "CANCEL", from, PickTaskStatus.CANCELLED.name(), null);
     log.info("[MES 领料] 取消领料任务 id={}", pickTaskId);
   }
 
@@ -188,7 +178,7 @@ public class MesPickTaskService {
    */
   public List<MesPickTaskEntity> listShortageByOrder(Long orderId) {
     return listByOrder(orderId).stream()
-        .filter(t -> !STATUS_CANCELLED.equals(t.getStatus()))
+        .filter(t -> !PickTaskStatus.CANCELLED.name().equals(t.getStatus()))
         .filter(t -> nvl(t.getPickedQty()).compareTo(t.getRequiredQty()) < 0)
         .toList();
   }

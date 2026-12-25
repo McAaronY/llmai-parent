@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.NonconformConverter;
 import com.yangyun.llmai.mes.dto.NonconformDtos;
+import com.yangyun.llmai.mes.statemachine.NonconformStatus;
 import java.math.BigDecimal;
 import java.util.Date;
 import java.util.List;
@@ -38,15 +39,6 @@ public class MesNonconformService {
 
   /** 审计日志业务类型。 */
   private static final String BIZ_TYPE = "NONCONFORM";
-
-  /** 状态：待处理。 */
-  private static final String STATUS_OPEN = "OPEN";
-
-  /** 状态：处置中。 */
-  private static final String STATUS_DISPOSING = "DISPOSING";
-
-  /** 状态：已关闭。 */
-  private static final String STATUS_CLOSED = "CLOSED";
 
   /** 处置方式：让步接收。 */
   private static final String DISPOSITION_CONCESSION = "CONCESSION";
@@ -89,15 +81,15 @@ public class MesNonconformService {
   @Transactional
   public void submitDisposition(Long id) {
     MesNonconformEntity entity = requireNonconform(id);
-    if (!STATUS_OPEN.equals(entity.getStatus())) {
+    if (!NonconformStatus.OPEN.name().equals(entity.getStatus())) {
       throw BusinessException.badRequest("当前状态 %s 不允许提交处置".formatted(entity.getStatus()));
     }
     String from = entity.getStatus();
-    entity.setStatus(STATUS_DISPOSING);
+    entity.setStatus(NonconformStatus.DISPOSING.name());
     entity.setUpdatedAt(new Date());
     nonconformMapper.updateById(entity);
     auditLogService.recordTransition(
-        BIZ_TYPE, id, "SUBMIT_DISPOSITION", from, STATUS_DISPOSING, null);
+        BIZ_TYPE, id, "SUBMIT_DISPOSITION", from, NonconformStatus.DISPOSING.name(), null);
     log.info("[MES 不良] 提交处置 id={}", id);
   }
 
@@ -110,7 +102,7 @@ public class MesNonconformService {
   @Transactional
   public void applyDisposition(Long id, NonconformDtos.DispositionRequest req) {
     MesNonconformEntity entity = requireNonconform(id);
-    if (STATUS_CLOSED.equals(entity.getStatus())) {
+    if (NonconformStatus.CLOSED.name().equals(entity.getStatus())) {
       throw BusinessException.badRequest("该不良记录已处置完成，不能重复回写");
     }
     if (!Objects.equals(entity.getProcessInstanceId(), req.getProcessInstanceId())
@@ -121,14 +113,19 @@ public class MesNonconformService {
     String from = entity.getStatus();
     entity.setDisposition(req.getDisposition());
     entity.setProcessInstanceId(req.getProcessInstanceId());
-    entity.setStatus(STATUS_CLOSED);
+    entity.setStatus(NonconformStatus.CLOSED.name());
     if (req.getRemark() != null) {
       entity.setRemark(req.getRemark());
     }
     entity.setUpdatedAt(new Date());
     nonconformMapper.updateById(entity);
     auditLogService.recordTransition(
-        BIZ_TYPE, id, "APPLY_DISPOSITION", from, STATUS_CLOSED, "处置方式=" + req.getDisposition());
+        BIZ_TYPE,
+        id,
+        "APPLY_DISPOSITION",
+        from,
+        NonconformStatus.CLOSED.name(),
+        "处置方式=" + req.getDisposition());
     log.info("[MES 不良] 回写处置结论 id={} 处置={}", id, req.getDisposition());
   }
 
@@ -202,7 +199,7 @@ public class MesNonconformService {
     LambdaQueryWrapper<MesNonconformEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesNonconformEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesNonconformEntity::getOrderId, orderId);
-    wrapper.ne(MesNonconformEntity::getStatus, STATUS_CLOSED);
+    wrapper.ne(MesNonconformEntity::getStatus, NonconformStatus.CLOSED.name());
     return nonconformMapper.selectCount(wrapper);
   }
 

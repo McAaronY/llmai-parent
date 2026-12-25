@@ -10,6 +10,7 @@ import com.yangyun.llmai.common.web.PageResult;
 import com.yangyun.llmai.mes.context.MesFactoryContext;
 import com.yangyun.llmai.mes.converter.DictConverter;
 import com.yangyun.llmai.mes.dto.DictDtos;
+import com.yangyun.llmai.mes.statemachine.MesEnableStatus;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,12 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MesDictService {
-
-  /** 启用状态。 */
-  private static final String STATUS_ACTIVE = "active";
-
-  /** 停用状态。 */
-  private static final String STATUS_DISABLED = "disabled";
 
   /** 全局共享字典的工厂ID约定值。 */
   private static final long GLOBAL_FACTORY_ID = 0L;
@@ -110,14 +105,19 @@ public class MesDictService {
     if (GLOBAL_FACTORY_ID == entity.getFactoryId()) {
       throw BusinessException.badRequest("全局共享字典不允许停用");
     }
-    if (STATUS_DISABLED.equals(entity.getStatus())) {
+    if (MesEnableStatus.DISABLED.getCode().equals(entity.getStatus())) {
       throw BusinessException.badRequest("该字典项已停用");
     }
-    entity.setStatus(STATUS_DISABLED);
+    entity.setStatus(MesEnableStatus.DISABLED.getCode());
     entity.setUpdatedAt(new Date());
     dictMapper.updateById(entity);
     auditLogService.recordTransition(
-        "DICT", id, "DISABLE", STATUS_ACTIVE, STATUS_DISABLED, "编码=" + entity.getDictCode());
+        "DICT",
+        id,
+        "DISABLE",
+        MesEnableStatus.ACTIVE.getCode(),
+        MesEnableStatus.DISABLED.getCode(),
+        "编码=" + entity.getDictCode());
     log.info("[MES 字典] 停用 id={} code={}", id, entity.getDictCode());
   }
 
@@ -207,7 +207,7 @@ public class MesDictService {
     }
     LambdaQueryWrapper<MesDictEntity> wrapper = visibleWrapper(dictType);
     wrapper.eq(MesDictEntity::getDictCode, dictCode);
-    wrapper.eq(MesDictEntity::getStatus, STATUS_ACTIVE);
+    wrapper.eq(MesDictEntity::getStatus, MesEnableStatus.ACTIVE.getCode());
     if (dictMapper.selectCount(wrapper) == 0) {
       throw BusinessException.badRequest("字典 %s 下不存在启用中的编码 %s".formatted(dictType, dictCode));
     }
@@ -243,7 +243,8 @@ public class MesDictService {
 
   /** 状态取值校验。 */
   private void requireStatus(String status) {
-    if (!STATUS_ACTIVE.equals(status) && !STATUS_DISABLED.equals(status)) {
+    if (!MesEnableStatus.ACTIVE.getCode().equals(status)
+        && !MesEnableStatus.DISABLED.getCode().equals(status)) {
       throw BusinessException.badRequest("状态不合法，仅支持 active/disabled");
     }
   }

@@ -19,7 +19,9 @@ import com.yangyun.llmai.mes.converter.OperationReportConverter;
 import com.yangyun.llmai.mes.dto.OperationReportDtos;
 import com.yangyun.llmai.mes.dto.ProductionOrderDtos;
 import com.yangyun.llmai.mes.dto.StockDtos;
+import com.yangyun.llmai.mes.statemachine.NonconformStatus;
 import com.yangyun.llmai.mes.statemachine.OperationPlanStatus;
+import com.yangyun.llmai.mes.statemachine.OperationReportStatus;
 import com.yangyun.llmai.mes.statemachine.ProductionOrderStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -73,18 +75,6 @@ public class MesOperationReportService {
 
   /** 执行来源：设备直连。 */
   private static final String EXEC_SOURCE_PLC = "PLC";
-
-  /** 状态：已确认。 */
-  private static final String STATUS_CONFIRMED = "CONFIRMED";
-
-  /** 状态：已冲销。 */
-  private static final String STATUS_REVERSED = "REVERSED";
-
-  /** 不良状态：待处理。 */
-  private static final String NONCONFORM_STATUS_OPEN = "OPEN";
-
-  /** 不良状态：已关闭。 */
-  private static final String NONCONFORM_STATUS_CLOSED = "CLOSED";
 
   /** 追溯对象类型：批次。 */
   private static final String TRACE_TYPE_BATCH = "BATCH";
@@ -181,7 +171,7 @@ public class MesOperationReportService {
   @Transactional
   public void reverse(Long id, OperationReportDtos.ReverseRequest req) {
     MesOperationReportEntity report = requireReport(id);
-    if (STATUS_REVERSED.equals(report.getStatus())) {
+    if (OperationReportStatus.REVERSED.name().equals(report.getStatus())) {
       throw BusinessException.badRequest("该报工已冲销，不能重复冲销");
     }
 
@@ -201,7 +191,7 @@ public class MesOperationReportService {
       operationPlanMapper.updateById(plan);
     }
 
-    report.setStatus(STATUS_REVERSED);
+    report.setStatus(OperationReportStatus.REVERSED.name());
     report.setRemark("冲销原因：" + req.getReason());
     report.setUpdatedAt(new Date());
     reportMapper.updateById(report);
@@ -259,7 +249,7 @@ public class MesOperationReportService {
     LambdaQueryWrapper<MesOperationReportEntity> wrapper = new LambdaQueryWrapper<>();
     wrapper.eq(MesOperationReportEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     wrapper.eq(MesOperationReportEntity::getOperationPlanId, operationPlanId);
-    wrapper.eq(MesOperationReportEntity::getStatus, STATUS_CONFIRMED);
+    wrapper.eq(MesOperationReportEntity::getStatus, OperationReportStatus.CONFIRMED.name());
     return reportMapper.selectList(wrapper);
   }
 
@@ -384,7 +374,7 @@ public class MesOperationReportService {
     report.setRobotTaskId(req.getRobotTaskId());
     report.setRobotProgramVersion(req.getRobotProgramVersion());
     report.setParamSnapshot(req.getParamSnapshot());
-    report.setStatus(STATUS_CONFIRMED);
+    report.setStatus(OperationReportStatus.CONFIRMED.name());
     report.setRemark(req.getRemark());
     report.setIsDeleted(0);
     report.setVersionNo(0);
@@ -410,7 +400,7 @@ public class MesOperationReportService {
       entity.setDefectCode(item.getDefectCode());
       entity.setDefectDesc(item.getDefectDesc());
       entity.setQty(item.getQty());
-      entity.setStatus(NONCONFORM_STATUS_OPEN);
+      entity.setStatus(NonconformStatus.OPEN.name());
       entity.setRemark(item.getRemark());
       entity.setIsDeleted(0);
       entity.setVersionNo(0);
@@ -535,10 +525,10 @@ public class MesOperationReportService {
     wrapper.eq(MesNonconformEntity::getFactoryId, MesFactoryContext.currentFactoryId());
     List<MesNonconformEntity> records = nonconformMapper.selectList(wrapper);
     for (MesNonconformEntity record : records) {
-      if (NONCONFORM_STATUS_CLOSED.equals(record.getStatus())) {
+      if (NonconformStatus.CLOSED.name().equals(record.getStatus())) {
         continue;
       }
-      record.setStatus(NONCONFORM_STATUS_CLOSED);
+      record.setStatus(NonconformStatus.CLOSED.name());
       record.setRemark("报工冲销：" + reason);
       record.setUpdatedAt(new Date());
       nonconformMapper.updateById(record);
