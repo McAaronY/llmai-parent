@@ -262,12 +262,7 @@ public class MesProductionOrderService {
         MesStateMachines.OPERATION_PLAN.requireTransition(from, OperationPlanStatus.DISPATCHED);
     requireActiveWorkCenter(req.getWorkCenterId());
 
-    plan.setWorkCenterId(req.getWorkCenterId());
-    plan.setWorkGroupId(req.getWorkGroupId());
-    plan.setExecMode(req.getExecMode() == null ? "MANUAL" : req.getExecMode());
-    if (req.getRemark() != null) {
-      plan.setRemark(req.getRemark());
-    }
+    orderConverter.updateDispatch(req, plan);
     plan.setStatus(to.name());
     plan.setUpdatedAt(new Date());
     operationPlanMapper.updateById(plan);
@@ -469,16 +464,8 @@ public class MesProductionOrderService {
     if (req.getVersionNo() != null && !Objects.equals(req.getVersionNo(), order.getVersionNo())) {
       throw BusinessException.badRequest("工单已被他人修改，请刷新后重试");
     }
+    orderConverter.updateTransition(req, order);
     order.setStatus(to.name());
-    if (req.getRemark() != null) {
-      order.setRemark(req.getRemark());
-    }
-    if (req.getRobotProgramVersion() != null) {
-      order.setRobotProgramVersion(req.getRobotProgramVersion());
-    }
-    if (req.getProcessInstanceId() != null) {
-      order.setProcessInstanceId(req.getProcessInstanceId());
-    }
     order.setUpdatedAt(new Date());
     orderMapper.updateById(order);
   }

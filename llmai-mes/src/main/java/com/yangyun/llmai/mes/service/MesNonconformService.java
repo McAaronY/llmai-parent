@@ -111,12 +111,8 @@ public class MesNonconformService {
     }
 
     String from = entity.getStatus();
-    entity.setDisposition(req.getDisposition());
-    entity.setProcessInstanceId(req.getProcessInstanceId());
+    nonconformConverter.updateDisposition(req, entity);
     entity.setStatus(NonconformStatus.CLOSED.name());
-    if (req.getRemark() != null) {
-      entity.setRemark(req.getRemark());
-    }
     entity.setUpdatedAt(new Date());
     nonconformMapper.updateById(entity);
     auditLogService.recordTransition(

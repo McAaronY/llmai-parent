@@ -91,4 +91,58 @@ public interface ProductionOrderConverter {
 
   /** 工序实体 → 工序响应。 */
   ProductionOrderDtos.OperationResponse toOperationResponse(MesOperationPlanEntity entity);
+
+  /**
+   * 派工请求 → 工序实体（部分更新）。
+   *
+   * <p>仅覆盖非空字段（workCenterId、workGroupId、execMode、remark），保留原值。 状态与更新时间由 Service 层在状态机校验后设置。
+   */
+  @org.mapstruct.BeanMapping(
+      nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+  @Mapping(target = "id", ignore = true)
+  @Mapping(target = "tenantId", ignore = true)
+  @Mapping(target = "factoryId", ignore = true)
+  @Mapping(target = "orderId", ignore = true)
+  @Mapping(target = "opSeq", ignore = true)
+  @Mapping(target = "opName", ignore = true)
+  @Mapping(target = "routingOperationId", ignore = true)
+  @Mapping(target = "planQty", ignore = true)
+  @Mapping(target = "planStartTime", ignore = true)
+  @Mapping(target = "planEndTime", ignore = true)
+  @Mapping(target = "qtyOk", ignore = true)
+  @Mapping(target = "qtyNg", ignore = true)
+  @Mapping(target = "qtyRework", ignore = true)
+  @Mapping(target = "status", ignore = true)
+  @Mapping(target = "isDeleted", ignore = true)
+  @Mapping(target = "versionNo", ignore = true)
+  @Mapping(target = "createdAt", ignore = true)
+  @Mapping(target = "updatedAt", ignore = true)
+  @Mapping(
+      target = "execMode",
+      expression = "java(req.getExecMode() == null ? \"MANUAL\" : req.getExecMode())")
+  void updateDispatch(
+      ProductionOrderDtos.DispatchRequest req, @MappingTarget MesOperationPlanEntity plan);
+
+  /**
+   * 状态流转请求 → 工单实体（部分更新）。
+   *
+   * <p>仅覆盖非空字段（remark、robotProgramVersion、processInstanceId），保留原值。 状态与更新时间由 Service
+   * 层在状态机校验后设置；versionNo 仅用于乐观并发校验，不回写。
+   */
+  @org.mapstruct.BeanMapping(
+      nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+  @Mapping(target = "id", ignore = true)
+  @Mapping(target = "tenantId", ignore = true)
+  @Mapping(target = "factoryId", ignore = true)
+  @Mapping(target = "orderNo", ignore = true)
+  @Mapping(target = "itemId", ignore = true)
+  @Mapping(target = "status", ignore = true)
+  @Mapping(target = "isDeleted", ignore = true)
+  @Mapping(target = "versionNo", ignore = true)
+  @Mapping(target = "createdAt", ignore = true)
+  @Mapping(target = "updatedAt", ignore = true)
+  @Mapping(target = "actualStartTime", ignore = true)
+  @Mapping(target = "actualEndTime", ignore = true)
+  void updateTransition(
+      ProductionOrderDtos.TransitionRequest req, @MappingTarget MesProductionOrderEntity order);
 }
